@@ -139,6 +139,7 @@ public class ChatbotServer {
                 // Route to AI when attachments are present, or local matching found nothing, weak match, or for jokes.
                 boolean needsAi = (!attachments.isEmpty() || "fallback".equals(result.intent) || "joke".equals(result.intent) || !ChatEngine.isConfident(result))
                         && !"jarvis_video_edit".equals(result.intent)
+                        && !"jarvis_generate_image".equals(result.intent)
                         && aiClient.isConfigured();
 
                 if (needsAi) {
@@ -164,11 +165,19 @@ public class ChatbotServer {
                             actionExecuted = "Screenshot: " + target;
                         }
                     } else if ("play".equals(actionExecuted)) {
-                        actionExecuted = "Playing Music";
+                        String lowerMsg = message.toLowerCase();
+                        if (lowerMsg.contains("trailer") || lowerMsg.contains("movie") || lowerMsg.contains("teaser") 
+                                || lowerMsg.contains("scene") || lowerMsg.contains("clip") || lowerMsg.contains("video")) {
+                            actionExecuted = "Playing Video";
+                        } else {
+                            actionExecuted = "Playing Music";
+                        }
                     } else if ("spotify".equals(actionExecuted)) {
                         actionExecuted = "Spotify Music";
                     } else if ("video_edit".equals(actionExecuted)) {
                         actionExecuted = "Video Transformation Completed";
+                    } else if ("generate_image".equals(actionExecuted)) {
+                        actionExecuted = "AI Image Generated";
                     }
                 }
 
@@ -638,6 +647,10 @@ public class ChatbotServer {
             case "video_edit":
                 executionResult = SystemController.executeVideoEdit(param);
                 actionName = "Video Transformation Completed";
+                break;
+            case "generate_image":
+                executionResult = SystemController.generateImage(param);
+                actionName = "AI Image Generated";
                 break;
             default:
                 break;

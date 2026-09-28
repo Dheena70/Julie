@@ -385,6 +385,10 @@ function escapeHtml(str) {
 
 function formatMessage(text) {
   let escaped = escapeHtml(text);
+  // Markdown images: ![alt](url)
+  escaped = escaped.replace(/!\[(.*?)\]\((.*?)\)/g, function(match, alt, url) {
+    return '<div class="generated-image-card"><img src="' + url + '" alt="' + alt + '" class="generated-ai-img" onclick="openLightbox(\'' + url + '\', \'' + alt + '\')"/><span class="img-caption">' + alt + '</span></div>';
+  });
   escaped = escaped.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
   escaped = escaped.replace(/\*(.*?)\*/g, '<em>$1</em>');
   escaped = escaped.replace(/`([^`]+)`/g, '<code>$1</code>');

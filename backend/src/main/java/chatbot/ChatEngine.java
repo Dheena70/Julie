@@ -148,6 +148,18 @@ public class ChatEngine {
                 return new ChatResult(SystemController.executeVideoEdit(message), "jarvis_video_edit", 1.0);
             }
 
+            boolean isImageGen = lower.contains("create a picture") || lower.contains("create picture")
+                    || lower.contains("generate image") || lower.contains("generate picture")
+                    || lower.contains("draw a picture") || lower.contains("draw picture")
+                    || lower.contains("draw an image") || lower.contains("make a picture")
+                    || lower.contains("picture create") || lower.contains("image create")
+                    || (lower.contains("picture") && (lower.contains("create") || lower.contains("draw") || lower.contains("generate") || lower.contains("make")))
+                    || (lower.contains("image") && (lower.contains("create") || lower.contains("draw") || lower.contains("generate") || lower.contains("make")));
+
+            if (isImageGen) {
+                return new ChatResult(SystemController.generateImage(message), "jarvis_generate_image", 1.0);
+            }
+
             boolean isSpotify = lower.contains("spotify");
             boolean isYouTube = lower.contains("youtube") || lower.contains("you tube");
             boolean isSongRequest = isYouTube || isSpotify
