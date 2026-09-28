@@ -140,6 +140,7 @@ public class ChatbotServer {
                 boolean needsAi = (!attachments.isEmpty() || "fallback".equals(result.intent) || "joke".equals(result.intent) || !ChatEngine.isConfident(result))
                         && !"jarvis_video_edit".equals(result.intent)
                         && !"jarvis_generate_image".equals(result.intent)
+                        && !"jarvis_3d_water".equals(result.intent)
                         && aiClient.isConfigured();
 
                 if (needsAi) {
@@ -178,6 +179,8 @@ public class ChatbotServer {
                         actionExecuted = "Video Transformation Completed";
                     } else if ("generate_image".equals(actionExecuted)) {
                         actionExecuted = "AI Image Generated";
+                    } else if ("3d_water".equals(actionExecuted)) {
+                        actionExecuted = "3D Simulation Active";
                     }
                 }
 

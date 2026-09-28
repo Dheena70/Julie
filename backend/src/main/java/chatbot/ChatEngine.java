@@ -160,6 +160,13 @@ public class ChatEngine {
                 return new ChatResult(SystemController.generateImage(message), "jarvis_generate_image", 1.0);
             }
 
+            boolean is3DWater = lower.contains("3d water") || lower.contains("water 3d")
+                    || (lower.contains("3d") && (lower.contains("water") || lower.contains("wave") || lower.contains("ocean") || lower.contains("simulation")));
+            if (is3DWater) {
+                SystemController.openUrl("http://localhost:5000/water3d.html");
+                return new ChatResult("Opening interactive 3D Water Simulation for you right now, Sir! 🌊\n\nYou can click and drag on the water surface to spawn real-time 3D ripples, adjust wave amplitude & speed, change color themes (Ocean, Emerald Lagoon, Sunset, Midnight), and add/remove floating 3D objects live!", "jarvis_3d_water", 1.0);
+            }
+
             boolean isSpotify = lower.contains("spotify");
             boolean isYouTube = lower.contains("youtube") || lower.contains("you tube");
             boolean isSongRequest = isYouTube || isSpotify
