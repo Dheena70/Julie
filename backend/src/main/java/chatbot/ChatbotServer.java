@@ -655,6 +655,11 @@ public class ChatbotServer {
                 executionResult = SystemController.generateImage(param);
                 actionName = "AI Image Generated";
                 break;
+            case "show_3d":
+            case "3d_water":
+                executionResult = SystemController.openUrl("http://localhost:5000/water3d.html");
+                actionName = "3D Simulation Active";
+                break;
             default:
                 break;
         }

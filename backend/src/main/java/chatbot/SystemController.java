@@ -994,9 +994,12 @@ public class SystemController {
      */
     public static String generateImage(String prompt) {
         String cleanPrompt = prompt.trim()
-                .replaceAll("(?i)^(?:ok|please|jarvis|hey)?\\s*(?:create|generate|make|draw)\\s+(?:a|an|one)?\\s*(?:picture|image|photo|drawing|art)?\\s*(?:of|with|for)?\\s*", "")
+                .replaceAll("(?i)^(?:ok|please|jarvis|hey|dei|bro|ji)?\\s*(?:oru|konjam|nalla)?\\s*(?:create|generate|make|draw|varanji|varai)?\\s*(?:a|an|one)?\\s*(?:picture|image|photo|drawing|art|padam)?\\s*(?:of|with|for)?\\s*", "")
+                .replaceAll("(?i)\\s*(?:create\\s+panni\\s+tharuviya|create\\s+pannu|create\\s+panu|panni\\s+tharuviya|panni\\s+kattu|panni\\s+kaatu|pannu|panu|podu|kaatu|kattu|tharuviya|drawing\\s+pannu|varanji\\s+kattu|varai)\\s*$", "")
+                .replaceAll("(?i)^(?:oru|konjam|nalla)\\s+", "")
+                .replaceAll("(?i)\\b(?:image|picture|photo|drawing|padam)\\b", "")
                 .trim();
-        if (cleanPrompt.isEmpty()) {
+        if (cleanPrompt.isEmpty() || cleanPrompt.equalsIgnoreCase("a") || cleanPrompt.equalsIgnoreCase("the")) {
             cleanPrompt = "fantasy creature";
         }
 
