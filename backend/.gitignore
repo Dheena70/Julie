@@ -12,6 +12,7 @@ jarvis_vault.enc
 .env
 
 # Personal runtime data
+temp/
 data/chat_log.csv
 data/all_contacts.json
 data/emergency_contacts.json
