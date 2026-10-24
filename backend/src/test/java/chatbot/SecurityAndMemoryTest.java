@@ -1,0 +1,128 @@
+package chatbot;
+
+import java.io.File;
+import java.util.Map;
+
+/**
+ * Unit and integration tests for MemoryVault (AES-GCM-256) and SecurityGuard (Zero-Trust sandbox).
+ */
+public class SecurityAndMemoryTest {
+
+    private static int passed = 0;
+    private static int failed = 0;
+
+    private static void check(String desc, Object expected, Object actual) {
+        boolean match = (expected == null && actual == null) || (expected != null && expected.equals(actual));
+        if (match) {
+            System.out.println("[PASS] " + desc);
+            passed++;
+        } else {
+            System.err.println("[FAIL] " + desc + " => Expected: <" + expected + ">, Got: <" + actual + ">");
+            failed++;
+        }
+    }
+
+    public static void main(String[] args) {
+        testMemoryVault();
+        testSecurityGuard();
+        testChatEngineIntegration();
+
+        System.out.println("\nSecurity & Memory Tests: " + passed + " passed, " + failed + " failed.");
+        if (failed > 0) {
+            System.exit(1);
+        }
+    }
+
+    private static void testMemoryVault() {
+        MemoryVault vault = MemoryVault.getInstance();
+
+        // 1. Remember and Recall
+        vault.remember("favorite_music", "Anirudh Ravichander");
+        check("Memory recall returns saved value", "Anirudh Ravichander", vault.recall("favorite_music"));
+
+        vault.remember("user_pet", "Thor");
+        check("Memory recall for pet", "Thor", vault.recall("user_pet"));
+
+        // 2. Encryption on disk test
+        File file = new File("jarvis_vault.enc");
+        check("Encrypted vault file exists on disk", true, file.exists());
+        check("Encrypted vault file has non-zero size", true, file.length() > 16);
+
+        // 3. Natural Language Memory Learning
+        String learnReply = vault.processNaturalLanguageMemory("remember that my sister name is Priya");
+        check("Natural language memory learning confirmation", true, learnReply != null && learnReply.contains("Priya"));
+        check("Derived memory key recall", "sister name is Priya", vault.recall("user_name") != null ? vault.recall("user_name") : vault.search("Priya").values().iterator().next());
+
+        // 4. Natural Language Recall
+        String recallReply = vault.processNaturalLanguageMemory("what do you remember about me?");
+        check("Natural language memory recall", true, recallReply != null && recallReply.contains("Anirudh"));
+
+        // 5. Context Summary for Gemini injection
+        String summary = vault.getContextSummary();
+        check("Context summary contains user memory", true, summary.contains("Anirudh Ravichander"));
+    }
+
+    private static void testSecurityGuard() {
+        SecurityGuard guard = SecurityGuard.getInstance();
+
+        // 1. Safe actions should be allowed immediately
+        SecurityGuard.SecurityAssessment safe1 = guard.assessAction("battery", "");
+        check("Battery action is SAFE", SecurityGuard.RiskLevel.SAFE, safe1.riskLevel);
+        check("Battery action allowed immediately", true, safe1.allowedImmediately);
+
+        SecurityGuard.SecurityAssessment safe2 = guard.assessAction("search_youtube", "leo songs");
+        check("YouTube action is SAFE", SecurityGuard.RiskLevel.SAFE, safe2.riskLevel);
+        check("YouTube action allowed immediately", true, safe2.allowedImmediately);
+
+        // 2. Destructive actions MUST be blocked and require human approval
+        SecurityGuard.SecurityAssessment danger1 = guard.assessAction("powershell", "rmdir /s /q C:\\test");
+        check("rmdir /s /q is HIGH_DESTRUCTIVE", SecurityGuard.RiskLevel.HIGH_DESTRUCTIVE, danger1.riskLevel);
+        check("rmdir /s /q NOT allowed immediately", false, danger1.allowedImmediately);
+        check("Approval token generated", true, danger1.approvalToken != null && danger1.approvalToken.startsWith("sec_"));
+
+        SecurityGuard.SecurityAssessment danger2 = guard.assessAction("powershell", "Remove-Item -Recurse -Force C:\\temp");
+        check("Remove-Item -Recurse is HIGH_DESTRUCTIVE", SecurityGuard.RiskLevel.HIGH_DESTRUCTIVE, danger2.riskLevel);
+        check("Remove-Item -Recurse NOT allowed immediately", false, danger2.allowedImmediately);
+
+        SecurityGuard.SecurityAssessment danger3 = guard.assessAction("delete_folder", "C:\\projects");
+        check("delete_folder is HIGH_DESTRUCTIVE", SecurityGuard.RiskLevel.HIGH_DESTRUCTIVE, danger3.riskLevel);
+        check("delete_folder NOT allowed immediately", false, danger3.allowedImmediately);
+
+        // 3. Human Approval Workflow
+        SecurityGuard.PendingAction approved = guard.approveAction(danger1.approvalToken);
+        check("Pending action approved via valid token", true, approved != null);
+        check("Approved action matches target command", "rmdir /s /q C:\\test", approved != null ? approved.parameter : null);
+
+        // Double approval should fail (single-use token)
+        SecurityGuard.PendingAction doubleApprove = guard.approveAction(danger1.approvalToken);
+        check("Re-using token fails (single use)", null, doubleApprove);
+
+        // 4. Human Rejection Workflow
+        boolean rejected = guard.rejectAction(danger2.approvalToken);
+        check("Pending action rejected via valid token", true, rejected);
+
+        // 5. Audit Log verification
+        var logs = guard.getRecentAuditLogs(10);
+        check("Audit log records security events", true, !logs.isEmpty());
+    }
+
+    private static void testChatEngineIntegration() {
+        try {
+            ChatEngine engine = new ChatEngine("data/intents.csv");
+
+            // Test Natural Language Memory in ChatEngine
+            ChatEngine.ChatResult res1 = engine.getResponse("remember my favorite car is Tesla Model S");
+            check("ChatEngine catches remember command", "jarvis_memory", res1.intent);
+            check("Memory saved in vault", "favorite car is Tesla Model S", MemoryVault.getInstance().recall("favorite_car"));
+
+            // Test Security Audit Log Query
+            ChatEngine.ChatResult res2 = engine.getResponse("show security audit logs");
+            check("ChatEngine catches security audit query", "jarvis_security_audit", res2.intent);
+            check("Audit trail returned in reply", true, res2.reply.contains("ZERO-TRUST SECURITY AUDIT TRAIL"));
+
+        } catch (Exception e) {
+            System.err.println("ChatEngine test failed: " + e.getMessage());
+            failed++;
+        }
+    }
+}

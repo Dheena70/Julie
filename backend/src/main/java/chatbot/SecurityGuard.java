@@ -1,0 +1,208 @@
+package chatbot;
+
+import java.io.File;
+import java.io.FileWriter;
+import java.io.PrintWriter;
+import java.security.SecureRandom;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
+
+/**
+ * SecurityGuard provides intelligent permission boundaries, threat detection,
+ * action sandboxing, and Human-in-the-Loop approval workflows for Jarvis OS automation.
+ */
+public class SecurityGuard {
+
+    public enum RiskLevel {
+        SAFE,
+        MEDIUM,
+        HIGH_DESTRUCTIVE
+    }
+
+    public static class PendingAction {
+        public final String token;
+        public final String actionType;
+        public final String parameter;
+        public final String description;
+        public final RiskLevel riskLevel;
+        public final long timestamp;
+
+        public PendingAction(String token, String actionType, String parameter, String description, RiskLevel riskLevel) {
+            this.token = token;
+            this.actionType = actionType;
+            this.parameter = parameter;
+            this.description = description;
+            this.riskLevel = riskLevel;
+            this.timestamp = System.currentTimeMillis();
+        }
+
+        public boolean isExpired() {
+            // Expires in 60 seconds if not approved by user
+            return System.currentTimeMillis() - timestamp > 60_000;
+        }
+    }
+
+    public static class SecurityAssessment {
+        public final RiskLevel riskLevel;
+        public final boolean allowedImmediately;
+        public final String reason;
+        public final String approvalToken;
+
+        public SecurityAssessment(RiskLevel riskLevel, boolean allowedImmediately, String reason, String approvalToken) {
+            this.riskLevel = riskLevel;
+            this.allowedImmediately = allowedImmediately;
+            this.reason = reason;
+            this.approvalToken = approvalToken;
+        }
+    }
+
+    private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
+    // Dangerous patterns in shell / powershell
+    private static final Pattern DESTRUCTIVE_SHELL_PATTERNS = Pattern.compile(
+        "(?i)\\b(rmdir|rd|del|erase|Remove-Item|ri|rm)\\b.*(/s|/q|-recurse|-force|\\*)|" +
+        "\\b(format|diskpart|bcdedit|reg\\s+delete|vssadmin|wbadmin)\\b|" +
+        "\\b(shutdown|restart-computer|Stop-Computer)\\b|" +
+        "\\b(net\\s+user|net\\s+localgroup)\\b.*(/add|/delete)|" +
+        "\\b(taskkill)\\b.*(/f|explorer|csrss|winlogon|svchost)|" +
+        "(iex|Invoke-Expression|downloadstring|encodedcommand)",
+        Pattern.CASE_INSENSITIVE
+    );
+
+    private static final SecurityGuard INSTANCE = new SecurityGuard();
+    public static SecurityGuard getInstance() { return INSTANCE; }
+
+    private final Map<String, PendingAction> pendingActions = new ConcurrentHashMap<>();
+    private final List<String> auditLogs = Collections.synchronizedList(new ArrayList<>());
+    private final SecureRandom random = new SecureRandom();
+
+    private SecurityGuard() {
+        logAudit("SecurityGuard initialized with Zero-Trust Human-in-the-Loop sandbox.");
+    }
+
+    /**
+     * Evaluates the risk of an intended action.
+     * Returns whether the action is safe to run immediately or requires user approval.
+     */
+    public SecurityAssessment assessAction(String actionType, String param) {
+        if (actionType == null) {
+            return new SecurityAssessment(RiskLevel.SAFE, true, "No action type", null);
+        }
+
+        String type = actionType.trim().toLowerCase();
+        String p = param != null ? param.trim() : "";
+
+        // 1. High-risk destructive commands
+        if ("powershell".equals(type) || "shell".equals(type)) {
+            if (DESTRUCTIVE_SHELL_PATTERNS.matcher(p).find()) {
+                String token = generateToken();
+                String desc = "Potentially destructive shell command: " + p;
+                pendingActions.put(token, new PendingAction(token, type, p, desc, RiskLevel.HIGH_DESTRUCTIVE));
+                logAudit("BLOCKED / HELD FOR APPROVAL: " + desc + " [Token: " + token + "]");
+                return new SecurityAssessment(RiskLevel.HIGH_DESTRUCTIVE, false, desc, token);
+            }
+        }
+
+        if ("delete_file".equals(type) || "delete_folder".equals(type) || "format".equals(type)) {
+            String token = generateToken();
+            String desc = "File or directory deletion request on target: " + p;
+            pendingActions.put(token, new PendingAction(token, type, p, desc, RiskLevel.HIGH_DESTRUCTIVE));
+            logAudit("HELD FOR APPROVAL: " + desc + " [Token: " + token + "]");
+            return new SecurityAssessment(RiskLevel.HIGH_DESTRUCTIVE, false, desc, token);
+        }
+
+        // 2. Medium risk actions (open/close apps, radios, create folders)
+        if ("close_app".equals(type)) {
+            String target = p.toLowerCase();
+            if (target.contains("explorer") || target.contains("system") || target.contains("svchost") || target.contains("antigravity")) {
+                String token = generateToken();
+                String desc = "Attempted closure of core or IDE process: " + p;
+                pendingActions.put(token, new PendingAction(token, type, p, desc, RiskLevel.HIGH_DESTRUCTIVE));
+                logAudit("HELD FOR APPROVAL: " + desc);
+                return new SecurityAssessment(RiskLevel.HIGH_DESTRUCTIVE, false, desc, token);
+            }
+            logAudit("Allowed medium action: close_app -> " + p);
+            return new SecurityAssessment(RiskLevel.MEDIUM, true, "Standard app close", null);
+        }
+
+        if ("create_folder".equals(type) || "create_note".equals(type) || "toggle_wifi".equals(type) || "toggle_bluetooth".equals(type)) {
+            logAudit("Allowed medium action: " + type + " -> " + p);
+            return new SecurityAssessment(RiskLevel.MEDIUM, true, "Standard utility action", null);
+        }
+
+        // 3. Safe actions (Read-only, Spotify, YouTube, Volume, Battery, Screenshot, 3D, Image Gen)
+        logAudit("Allowed safe action: " + type + (p.isEmpty() ? "" : " [" + p + "]"));
+        return new SecurityAssessment(RiskLevel.SAFE, true, "Safe read-only or authorized entertainment action", null);
+    }
+
+    /**
+     * Approves and returns a pending high-risk action for execution.
+     */
+    public PendingAction approveAction(String token) {
+        if (token == null || token.isBlank()) return null;
+        PendingAction action = pendingActions.remove(token.trim());
+        if (action == null || action.isExpired()) {
+            logAudit("Action approval rejected or expired for token: " + token);
+            return null;
+        }
+        logAudit("HUMAN APPROVED ACTION: " + action.description);
+        return action;
+    }
+
+    /**
+     * Cancels / rejects a pending action.
+     */
+    public boolean rejectAction(String token) {
+        if (token == null) return false;
+        PendingAction action = pendingActions.remove(token.trim());
+        if (action != null) {
+            logAudit("HUMAN REJECTED ACTION: " + action.description);
+            return true;
+        }
+        return false;
+    }
+
+    public List<PendingAction> getPendingActions() {
+        cleanExpiredActions();
+        return new ArrayList<>(pendingActions.values());
+    }
+
+    public List<String> getRecentAuditLogs(int count) {
+        synchronized (auditLogs) {
+            int size = auditLogs.size();
+            int from = Math.max(0, size - count);
+            return new ArrayList<>(auditLogs.subList(from, size));
+        }
+    }
+
+    private void cleanExpiredActions() {
+        pendingActions.entrySet().removeIf(e -> e.getValue().isExpired());
+    }
+
+    private String generateToken() {
+        byte[] bytes = new byte[16];
+        random.nextBytes(bytes);
+        StringBuilder sb = new StringBuilder("sec_");
+        for (byte b : bytes) {
+            sb.append(String.format("%02x", b));
+        }
+        return sb.toString();
+    }
+
+    private void logAudit(String message) {
+        String entry = "[" + LocalDateTime.now().format(TIME_FMT) + "] " + message;
+        auditLogs.add(entry);
+        if (auditLogs.size() > 500) {
+            auditLogs.remove(0);
+        }
+        try {
+            File logFile = new File("security_audit.log");
+            try (PrintWriter out = new PrintWriter(new FileWriter(logFile, true))) {
+                out.println(entry);
+            }
+        } catch (Exception ignored) {}
+    }
+}

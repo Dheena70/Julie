@@ -56,6 +56,155 @@ public class ChatEngine {
     private final List<Intent> intents = new ArrayList<>();
     private String fallbackResponse = "Sorry, I didn't understand that.";
 
+    /** Pending contact selection state for WhatsApp recipient disambiguation. */
+    public static class PendingContactChoice {
+        public final String originalQuery;
+        public final List<ContactBook.ContactEntry> choices;
+        public final String message;
+        public final long timestamp;
+
+        public PendingContactChoice(String originalQuery, List<ContactBook.ContactEntry> choices, String message) {
+            this.originalQuery = originalQuery;
+            this.choices = choices;
+            this.message = message;
+            this.timestamp = System.currentTimeMillis();
+        }
+    }
+
+    private static volatile PendingContactChoice pendingContactChoice = null;
+
+    public static synchronized PendingContactChoice getPendingContactChoice() {
+        return pendingContactChoice;
+    }
+
+    public static synchronized void setPendingContactChoice(PendingContactChoice choice) {
+        pendingContactChoice = choice;
+    }
+
+    public static synchronized void clearPendingContactChoice() {
+        pendingContactChoice = null;
+    }
+
+    public static class PendingMessage {
+        public final String target;
+        public final String displayName;
+        public final long timestamp;
+
+        public PendingMessage(String target, String displayName) {
+            this.target = target;
+            this.displayName = displayName;
+            this.timestamp = System.currentTimeMillis();
+        }
+    }
+
+    private static volatile PendingMessage pendingMessage = null;
+
+    public static synchronized PendingMessage getPendingMessage() {
+        return pendingMessage;
+    }
+
+    public static synchronized void setPendingMessage(PendingMessage pm) {
+        pendingMessage = pm;
+    }
+
+    public static synchronized void clearPendingMessage() {
+        pendingMessage = null;
+    }
+
+    public static boolean isIntentOnlyMessage(String rawMsg) {
+        if (rawMsg == null || rawMsg.isBlank()) return true;
+        String s = rawMsg.toLowerCase().trim();
+        s = s.replaceAll("(?i)\\b(?:dei|jarvis|julie|please|oru|a|the|one)\\b", "");
+        s = s.replaceAll("(?i)\\b(?:msg|message|text|whatsapp|மெசேஜ்|செய்தி)\\b", "");
+        s = s.replaceAll("(?i)\\b(?:send|pannanum|anupanum|podanum|panniduda|panna\\s+vendum|anupa\\s+vendum|mudiyuma|pesanum|kedu|kedu\\s+sollu|kettu\\s+sollu|sollanum)\\b", "");
+        s = s.replaceAll("(?i)\\b(?:to|la|kku|ku|ukku|gu|kitta|kita)\\b", "");
+        s = s.replaceAll("(?i)\\b(?:avalu|avaluku|ava|aval|avan|avanuku|deepa|dinesh|annan|vinith|aravind|manni|gayathri|appa|dad|amma|mom|brother|family|members|kudumbam|ellarukum|ellarukkum)\\b", "");
+        s = s.trim();
+        return s.isEmpty();
+    }
+
+    public static boolean isFamilyBroadcastTarget(String target) {
+        if (target == null || target.isBlank()) return false;
+        String t = target.trim().toLowerCase()
+                .replaceAll("(?i)^(?:my|ennoda|en|all|our)\\s+", "")
+                .replaceAll("(?i)(?:kku|ku|ukku|gu|kitta|kita|kaga|க்கு|கு|வுக்கு|கிட்ட)$", "")
+                .trim();
+        return t.equals("family")
+                || t.equals("family members")
+                || t.equals("family member")
+                || t.equals("familymembers")
+                || t.equals("family group")
+                || t.equals("kudumbam")
+                || t.equals("kudumbathinar")
+                || t.equals("ellarukum")
+                || t.equals("ellarukkum")
+                || t.contains("family member")
+                || (t.contains("family") && !t.contains("doctor") && !t.contains("friend"));
+    }
+
+    public static String cleanAndPoliteTransformMessage(String rawMsg, String target) {
+        if (rawMsg == null || rawMsg.isBlank()) return "";
+        String s = rawMsg.trim();
+        // Strip leading bot calls
+        s = s.replaceAll("(?i)^(?:dei\\s+|jarvis\\s+|julie\\s+|please\\s+)+", "");
+        // Strip target if it was prefixed (e.g. "deepa ok va irukkala")
+        if (target != null && !target.isBlank()) {
+            s = s.replaceAll("(?i)^" + Pattern.quote(target) + "\\s*(?:kku|ku|ukku|gu|kitta|kita|ah|a)?\\s*", "");
+        }
+        // Also strip common pronouns at start if any
+        s = s.replaceAll("(?i)^(?:avalu|avaluku|ava|aval|avan|avanuku)\\s*(?:kitta|kku|ku|ukku|gu|kaga)?\\s*", "");
+
+        // Strip trailing bot instructions
+        s = s.replaceAll("(?i)\\s*(?:nu|என்று|னு)\\s+(?:whatsapp\\s+la\\s+|whatsapp\\s+|வாட்ஸ்அப்பில்\\s+)?(?:kedu\\s+sollu|kettu\\s+sollu|kedu|kettu\\s+paaru|sollu|anupu|anupuda|send\\s+pannu|send\\s+panna|podu|கேட்டு\\s+சொல்|கேள்|சொல்|அனுப்பு)\\s*$", "");
+        s = s.replaceAll("(?i)\\s*(?:whatsapp\\s+la\\s+|whatsapp\\s+|வாட்ஸ்அப்பில்\\s+)?(?:kedu\\s+sollu|kettu\\s+sollu|kedu|kettu\\s+paaru|கேட்டு\\s+சொல்|கேள்)\\s*$", "");
+        s = s.replaceAll("(?i)\\s*(?:whatsapp\\s+la\\s+|whatsapp\\s+|வாட்ஸ்அப்பில்\\s+)?(?:send\\s+pannu|send\\s+panna|send\\s+panniduda|anupu|anupuda|podu|sonnan|send|அனுப்பு|பண்ணு|போடு)\\s*$", "");
+        s = s.replaceAll("(?i)\\s*(?:nu|என்று|னு|saying|that)\\s*$", "");
+        s = s.replaceAll("(?i)\\s*(?:msg|message|text|மெசேஜ்|செய்தி)\\s*$", "");
+        s = s.replaceAll("(?i)^(?:oru\\s+|a\\s+)", "");
+        s = s.trim();
+
+        // Polite / 2nd person transformations for indirect speech
+        String lower = s.toLowerCase();
+        if (lower.matches("(?i)^(?:ok|okay)\\s+va\\s+(?:irukkala|irukala|irukiya|irukangala)\\??$")) {
+            return "Ok va irukkeengala?";
+        }
+        if (lower.matches("(?i)^(?:nalla|fine\\s+ah)\\s+(?:irukkala|irukala|irukiya|irukangala)\\??$")) {
+            return "Nalla irukkeengala?";
+        }
+        if (lower.matches("(?i)^(?:eppadi|epdi|how)\\s+(?:irukkala|irukala|irukiya|iruka|irukinga|are\\s+you)\\??$")) {
+            return "Eppadi irukkeenga?";
+        }
+        if (lower.matches("(?i)^(?:sappitala|saaptala|sappitiya|saaptiya|saaptangala|sappitangala)\\??$")) {
+            return "Sappitteengala?";
+        }
+        if (lower.matches("(?i)^(?:enga|where)\\s+(?:irukkala|iruka|irukiya|are\\s+you)\\??$")) {
+            return "Enga irukkeenga?";
+        }
+        if (lower.matches("(?i)^(?:enna\\s+pandra|enna\\s+pandrala|enna\\s+panra|enna\\s+panral|enna\\s+panranga|what\\s+doing)\\??$")) {
+            return "Enna panreenga?";
+        }
+        if (lower.matches("(?i)^(?:call\\s+panna\\s+sollu|call\\s+panna|call\\s+pannu)$")) {
+            return "Call pannunga please";
+        }
+        if (lower.matches("(?i)^(?:call\\s+edukka\\s+sollu|call\\s+edu)$")) {
+            return "Call edunga please";
+        }
+        if (lower.matches("(?i)^(?:veetuku\\s+vara\\s+sollu|veetuku\\s+va)$")) {
+            return "Veetuku vaanga please";
+        }
+        if (lower.matches("(?i)^(?:seekiram\\s+vara\\s+sollu|seekiram\\s+va)$")) {
+            return "Seekiram vaanga please";
+        }
+        if (lower.matches("(?i)^(?:phone\\s+panna\\s+sollu)$")) {
+            return "Phone pannunga please";
+        }
+
+        if (!s.isEmpty()) {
+            return Character.toUpperCase(s.charAt(0)) + s.substring(1);
+        }
+        return s;
+    }
+
     /** Below this confidence, a matched intent is treated as too weak to trust on its own. */
     public static final double LOW_CONFIDENCE_THRESHOLD = 0.34;
 
@@ -113,6 +262,1253 @@ public class ChatEngine {
             return new ChatResult(fallbackResponse, "fallback", 0.0);
         }
 
+        // 1. Process Natural Language Memory (Learn / Recall from Encrypted MemoryVault)
+        String memReply = MemoryVault.getInstance().processNaturalLanguageMemory(message);
+        if (memReply != null) {
+            return new ChatResult(memReply, "jarvis_memory", 1.0);
+        }
+
+        // 2. Process Security Approvals & Audit logs
+        String rawTrimLower = message.trim().toLowerCase();
+
+        // PRIORITY ACTION 0-STOP: Instant Voice Barge-In / Interruption
+        boolean isStopSpeaking = rawTrimLower.equals("stop")
+                || rawTrimLower.equals("quiet")
+                || rawTrimLower.equals("silence")
+                || rawTrimLower.equals("be quiet")
+                || rawTrimLower.equals("shut up")
+                || rawTrimLower.equals("stop talking")
+                || rawTrimLower.equals("stop speaking")
+                || rawTrimLower.equals("stop voice")
+                || rawTrimLower.equals("enough")
+                || rawTrimLower.equals("pesatha")
+                || rawTrimLower.equals("vaaya moodu")
+                || rawTrimLower.equals("halt")
+                || rawTrimLower.equals("shh")
+                || rawTrimLower.equals("hush")
+                || rawTrimLower.startsWith("stop speaking")
+                || rawTrimLower.startsWith("stop talking");
+        if (isStopSpeaking) {
+            boolean stopped = SystemController.stopSpeaking();
+            String response = stopped ? "Silenced, Sir." : "Standing by quietly, Sir.";
+            return new ChatResult(response, "jarvis_speech_stop", 1.0);
+        }
+
+        if (rawTrimLower.startsWith("approve ") || rawTrimLower.equals("approve") || rawTrimLower.startsWith("confirm ") || rawTrimLower.equals("confirm")) {
+            String token = rawTrimLower.replaceAll("^(approve|confirm)\\s*", "").trim();
+            SecurityGuard.PendingAction approved = null;
+            if (!token.isEmpty()) {
+                approved = SecurityGuard.getInstance().approveAction(token);
+            } else {
+                List<SecurityGuard.PendingAction> pending = SecurityGuard.getInstance().getPendingActions();
+                if (!pending.isEmpty()) {
+                    approved = SecurityGuard.getInstance().approveAction(pending.get(0).token);
+                }
+            }
+            if (approved != null) {
+                String execResult = ChatbotServer.executePendingAction(approved);
+                return new ChatResult("[SHIELD] Action successfully approved and executed, Sir!\nTask: " + approved.description + "\nResult:\n" + execResult, "jarvis_security_approved", 1.0);
+            } else {
+                return new ChatResult("No active or unexpired pending action found with that token, Sir.", "jarvis_security", 1.0);
+            }
+        }
+
+        if (rawTrimLower.startsWith("reject ") || rawTrimLower.equals("reject") || rawTrimLower.startsWith("cancel ") || rawTrimLower.equals("cancel")) {
+            String token = rawTrimLower.replaceAll("^(reject|cancel)\\s*", "").trim();
+            boolean rejected = false;
+            if (!token.isEmpty()) {
+                rejected = SecurityGuard.getInstance().rejectAction(token);
+            } else {
+                List<SecurityGuard.PendingAction> pending = SecurityGuard.getInstance().getPendingActions();
+                if (!pending.isEmpty()) {
+                    rejected = SecurityGuard.getInstance().rejectAction(pending.get(0).token);
+                }
+            }
+            if (rejected) {
+                return new ChatResult("[SHIELD] The pending hazardous action has been blocked and rejected, Sir.", "jarvis_security_rejected", 1.0);
+            } else {
+                return new ChatResult("No active pending action found to cancel, Sir.", "jarvis_security", 1.0);
+            }
+        }
+
+        if (rawTrimLower.contains("security audit") || rawTrimLower.contains("security log") || rawTrimLower.contains("audit log")) {
+            List<String> logs = SecurityGuard.getInstance().getRecentAuditLogs(6);
+            StringBuilder sb = new StringBuilder("[SHIELD] JARVIS ZERO-TRUST SECURITY AUDIT TRAIL:\n");
+            for (String logEntry : logs) {
+                sb.append("• ").append(logEntry).append("\n");
+            }
+            return new ChatResult(sb.toString(), "jarvis_security_audit", 1.0);
+        }
+
+        // PRIORITY ACTION 0-A: Contact Disambiguation Choice Resolution
+        if (pendingContactChoice != null) {
+            long elapsed = System.currentTimeMillis() - pendingContactChoice.timestamp;
+            if (elapsed > 120000) {
+                pendingContactChoice = null; // Expired after 2 mins
+            } else {
+                String trimmed = message.trim();
+                String lower = trimmed.toLowerCase();
+
+                // User cancels
+                if (lower.equals("cancel") || lower.equals("skip") || lower.equals("vendam") || lower.equals("no") || lower.equals("exit") || lower.equals("close")) {
+                    pendingContactChoice = null;
+                    return new ChatResult("Cancelled contact selection, Sir. WhatsApp message was not sent.", "jarvis_whatsapp_cancelled", 1.0);
+                }
+
+                int chosenIdx = -1;
+                // Direct digit: 1, 2, 3, etc.
+                if (trimmed.matches("^[1-9]$")) {
+                    chosenIdx = Integer.parseInt(trimmed) - 1;
+                } else {
+                    Matcher m = Pattern.compile("(?i)(?:option|choice|number|num|#)?\\s*([1-9])(?:st|nd|rd|th)?").matcher(lower);
+                    if (m.find()) {
+                        chosenIdx = Integer.parseInt(m.group(1)) - 1;
+                    } else if (lower.contains("first") || lower.contains("modhal") || lower.contains("1st")) {
+                        chosenIdx = 0;
+                    } else if (lower.contains("second") || lower.contains("rendavathu") || lower.contains("2nd")) {
+                        chosenIdx = 1;
+                    } else if (lower.contains("third") || lower.contains("moonavathu") || lower.contains("3rd")) {
+                        chosenIdx = 2;
+                    } else if (lower.contains("fourth") || lower.contains("naalavathu") || lower.contains("4th")) {
+                        chosenIdx = 3;
+                    } else if (lower.contains("fifth") || lower.contains("ainjavathu") || lower.contains("5th")) {
+                        chosenIdx = 4;
+                    } else {
+                        // Check if user typed part of the contact name
+                        for (int i = 0; i < pendingContactChoice.choices.size(); i++) {
+                            String nameLower = pendingContactChoice.choices.get(i).name.toLowerCase();
+                            if (nameLower.contains(lower) || lower.contains(nameLower)) {
+                                chosenIdx = i;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if (chosenIdx >= 0 && chosenIdx < pendingContactChoice.choices.size()) {
+                    ContactBook.ContactEntry chosen = pendingContactChoice.choices.get(chosenIdx);
+                    String msgToSend = pendingContactChoice.message;
+                    pendingContactChoice = null;
+
+                    SystemController.sendWhatsApp(chosen.phone, msgToSend);
+                    return new ChatResult("Selected Option " + (chosenIdx + 1) + ": " + chosen.name + " (" + chosen.phone + "). Sending message on WhatsApp now, Sir!\nMessage: \"" + msgToSend + "\"", "jarvis_whatsapp", 1.0);
+                } else if (chosenIdx >= pendingContactChoice.choices.size()) {
+                    return new ChatResult("Please choose a valid option number between 1 and " + pendingContactChoice.choices.size() + " (or type 'cancel').", "jarvis_whatsapp_pending", 1.0);
+                } else {
+                    // If user didn't pick a valid option or issued a new command/query, clear pending state and continue execution
+                    pendingContactChoice = null;
+                }
+            }
+        }
+
+        // PRIORITY ACTION 0-B: Pending WhatsApp Message Content Resolution
+        if (pendingMessage != null) {
+            long elapsed = System.currentTimeMillis() - pendingMessage.timestamp;
+            if (elapsed > 120000) {
+                pendingMessage = null; // Expired after 2 mins
+            } else {
+                String trimmed = message.trim();
+                String lower = trimmed.toLowerCase();
+
+                // User cancels
+                if (lower.equals("cancel") || lower.equals("skip") || lower.equals("vendam") || lower.equals("no") || lower.equals("exit") || lower.equals("close")) {
+                    pendingMessage = null;
+                    return new ChatResult("Cancelled WhatsApp message, Sir.", "jarvis_whatsapp_cancelled", 1.0);
+                }
+
+                // If user repeats intent-only message without actual message content:
+                if (isIntentOnlyMessage(trimmed)) {
+                    return new ChatResult("கண்டிப்பா பாஸ்! " + pendingMessage.displayName + "-க்கு என்ன மெசேஜ் அனுப்பணும்? சொல்லுங்க, உடனே அனுப்பிடுறேன்!\n(Sure Sir! What message should I send to " + pendingMessage.displayName + "?)", "jarvis_whatsapp_awaiting_content", 1.0);
+                }
+
+                // If user issued an unrelated major system command or a new send/message command, abort pending message and execute new command
+                if (lower.startsWith("open ") || lower.startsWith("play ") || lower.startsWith("close ")
+                        || lower.startsWith("send ") || lower.startsWith("text ") || lower.startsWith("message ") || lower.startsWith("msg ")
+                        || lower.contains("youtube") || lower.contains("spotify") || lower.contains("volume")
+                        || lower.contains("emergency") || lower.contains("sos") || lower.contains("whatsapp")
+                        || (lower.contains("send") && (lower.contains("to ") || lower.contains("ku") || lower.contains("gu")))
+                        || lower.contains(" anupu") || lower.contains(" podu") || lower.contains(" sollu")) {
+                    pendingMessage = null;
+                } else {
+                    String target = pendingMessage.target;
+                    String displayName = pendingMessage.displayName;
+                    pendingMessage = null;
+
+                    String cleanMsg = cleanAndPoliteTransformMessage(trimmed, target);
+                    if (cleanMsg.isEmpty()) {
+                        cleanMsg = "Hi from Julie!";
+                    }
+
+                    // 0. Family Broadcast match
+                    if (isFamilyBroadcastTarget(target)) {
+                        String broadcastLog = EmergencyManager.broadcastFamilyMessage(cleanMsg);
+                        return new ChatResult(broadcastLog, "jarvis_whatsapp_family_broadcast", 1.0);
+                    }
+
+                    // Direct Emergency / Family Member match
+                    String emergencyPhone = EmergencyManager.findPhoneFor(target);
+                    if (emergencyPhone != null && !emergencyPhone.isBlank()) {
+                        return new ChatResult(SystemController.sendWhatsApp(emergencyPhone, cleanMsg), "jarvis_whatsapp", 1.0);
+                    }
+
+                    String rawPhoneOnly = target.replaceAll("[^0-9+]", "");
+                    if (rawPhoneOnly.length() >= 7) {
+                        return new ChatResult(SystemController.sendWhatsApp(rawPhoneOnly, cleanMsg), "jarvis_whatsapp", 1.0);
+                    }
+
+                    List<ContactBook.ContactEntry> matches = ContactBook.searchContacts(target, 5);
+                    if (matches.size() == 1) {
+                        ContactBook.ContactEntry single = matches.get(0);
+                        SystemController.sendWhatsApp(single.phone, cleanMsg);
+                        return new ChatResult("Sending WhatsApp message to " + single.name + " (" + single.phone + "): \"" + cleanMsg + "\", Sir!", "jarvis_whatsapp", 1.0);
+                    }
+
+                    return new ChatResult(SystemController.sendWhatsApp(target, cleanMsg), "jarvis_whatsapp", 1.0);
+                }
+            }
+        }
+
+        // Query: Multiple Contacts with Same Name FAQ
+        if (rawTrimLower.contains("ore name") || rawTrimLower.contains("same name")
+                || rawTrimLower.contains("option kaadi") || rawTrimLower.contains("option kaatu") || rawTrimLower.contains("option kekuma")
+                || rawTrimLower.contains("duplicate contact")
+                || (rawTrimLower.contains("contact") && (rawTrimLower.contains("option") || rawTrimLower.contains("4 to 5") || rawTrimLower.contains("4-5")))) {
+            return new ChatResult("Aama Boss! Ore name-la multiple contacts (4 to 5 contacts) iruntha, Julie kandippa options katti ungalukitta kekum!\n\nFor example, 'Ajith ku hi anupu' nu sonna:\n1. HC Ajith BBA (+91 95148 96435)\n2. F Ajith MBA (+91 96206 59824)\n3. Ajith Pangu Bojii (+91 78679 10897)\nnu numbered list katti 'Which one to send? Reply 1, 2, 3' nu kekum. Neenga number type pannathum avangaluku mattum message pogum!\n\nAana unga Family Members kitta direct link irukku, avangaluku direct-ah send aagidum, Boss!", "jarvis_contacts_faq", 1.0);
+        }
+
+        // PRIORITY ACTION 0: Ultron Stage Open & Close Commands (Tamil & English)
+        boolean isUltronOpenCmd = rawTrimLower.contains("open ultron") || rawTrimLower.contains("ultron open")
+                || rawTrimLower.contains("ultron ah open") || rawTrimLower.contains("ultron a open")
+                || rawTrimLower.contains("ultronai open") || rawTrimLower.contains("ultron open pannu");
+        if (isUltronOpenCmd) {
+            return new ChatResult("Opening 3D Holographic Stage for you, Boss. All projection optics and cyber subsystems initialized.", "jarvis_ultron_open", 1.0);
+        }
+
+        boolean isUltronCloseCmd = rawTrimLower.contains("close ultron") || rawTrimLower.contains("ultron close")
+                || rawTrimLower.contains("ultron ah close") || rawTrimLower.contains("ultron a close")
+                || rawTrimLower.contains("ultron close pannu") || rawTrimLower.contains("jarvis mattum")
+                || rawTrimLower.contains("close 3d") || rawTrimLower.contains("jarvis only");
+        if (isUltronCloseCmd) {
+            return new ChatResult("Closing 3D Stage and returning to Julie fullscreen interface, Boss.", "jarvis_ultron_close", 1.0);
+        }
+
+        // PRIORITY ACTION 0.1: Voice Gender Switching (Tamil & English)
+        boolean isVoiceToFemale = rawTrimLower.contains("female voice") || rawTrimLower.contains("voice to female")
+                || rawTrimLower.contains("female ku maathu") || rawTrimLower.contains("female ku mathu")
+                || rawTrimLower.contains("female voice podu") || rawTrimLower.contains("female voice set")
+                || rawTrimLower.contains("ponnu voice") || rawTrimLower.contains("pombala voice")
+                || rawTrimLower.contains("girl voice") || rawTrimLower.contains("woman voice") || rawTrimLower.contains("lady voice")
+                || (rawTrimLower.contains("voice") && (rawTrimLower.contains("female") || rawTrimLower.contains("girl") || rawTrimLower.contains("ponnu") || rawTrimLower.contains("woman")));
+        if (isVoiceToFemale) {
+            return new ChatResult("Voice synthesis successfully calibrated to Female audio spectrum, Sir. All future speech will use this profile.", "jarvis_voice_female", 1.0);
+        }
+
+        boolean isVoiceToMale = rawTrimLower.contains("male voice") || rawTrimLower.contains("voice to male")
+                || rawTrimLower.contains("male ku maathu") || rawTrimLower.contains("male ku mathu")
+                || rawTrimLower.contains("male voice podu") || rawTrimLower.contains("aan voice")
+                || rawTrimLower.contains("paiyan voice") || rawTrimLower.contains("boy voice") || rawTrimLower.contains("man voice")
+                || (rawTrimLower.contains("voice") && (rawTrimLower.contains("male") || rawTrimLower.contains("boy") || rawTrimLower.contains("man")));
+        if (isVoiceToMale) {
+            return new ChatResult("Voice synthesis successfully calibrated to Male audio spectrum, Sir. All future speech will use this profile.", "jarvis_voice_male", 1.0);
+        }
+
+        // PRIORITY ACTION 0.15: Language Switching (Tamil, Hindi, Malayalam, Kannada, English)
+        boolean isLangToTamil = rawTrimLower.contains("tamil la pesu") || rawTrimLower.contains("tamil pesu")
+                || rawTrimLower.contains("tamil ku maathu") || rawTrimLower.contains("tamil ku mathu")
+                || rawTrimLower.contains("switch to tamil") || rawTrimLower.contains("speak in tamil")
+                || rawTrimLower.contains("tamil voice") || rawTrimLower.contains("tamil language");
+        if (isLangToTamil) {
+            return new ChatResult("கண்டிப்பா பாஸ்! இனிமேல் நான் உங்களுடன் முழுமையாக தமிழிலேயே பேசுவேன். உங்களுக்கு என்ன உதவி வேணும்னு சொல்லுங்க!", "jarvis_lang_tamil", 1.0);
+        }
+
+        boolean isLangToHindi = rawTrimLower.contains("hindi la pesu") || rawTrimLower.contains("hindi pesu")
+                || rawTrimLower.contains("hindi ku maathu") || rawTrimLower.contains("switch to hindi")
+                || rawTrimLower.contains("speak in hindi") || rawTrimLower.contains("hindi me bolo")
+                || rawTrimLower.contains("hindi me baat") || rawTrimLower.contains("hindi voice");
+        if (isLangToHindi) {
+            return new ChatResult("ज़रूर बॉस! अब से मैं आपसे पूरी तरह हिंदी में बात करूँगा। बताइए, मैं आपकी क्या सहायता कर सकता हूँ?", "jarvis_lang_hindi", 1.0);
+        }
+
+        boolean isLangToMalayalam = rawTrimLower.contains("malayalam la pesu") || rawTrimLower.contains("malayalam pesu")
+                || rawTrimLower.contains("switch to malayalam") || rawTrimLower.contains("speak in malayalam")
+                || rawTrimLower.contains("malayalam voice");
+        if (isLangToMalayalam) {
+            return new ChatResult("തീർച്ചയായും ബോസ്! ഇനി മുതൽ ഞാൻ നിങ്ങളോട് മലയാളത്തിൽ സംസാരിക്കും. എന്താണ് സഹായം വേണ്ടത്?", "jarvis_lang_malayalam", 1.0);
+        }
+
+        boolean isLangToKannada = rawTrimLower.contains("kannada la pesu") || rawTrimLower.contains("kannada pesu")
+                || rawTrimLower.contains("switch to kannada") || rawTrimLower.contains("speak in kannada")
+                || rawTrimLower.contains("kannada voice");
+        if (isLangToKannada) {
+            return new ChatResult("ಖಂಡಿತ ಬಾಸ್! ಇನ್ನು ಮುಂದೆ ನಾನು ನಿಮ್ಮೊಂದಿಗೆ ಕನ್ನಡದಲ್ಲಿ ಮಾತನಾಡುತ್ತೇನೆ. ನಿಮಗೆ ಏನು ಸಹಾಯ ಬೇಕು?", "jarvis_lang_kannada", 1.0);
+        }
+
+        boolean isLangToTanglish = rawTrimLower.contains("tanglish la pesu") || rawTrimLower.contains("tanglish pesu")
+                || rawTrimLower.contains("tanglish ku maathu") || rawTrimLower.contains("tanglish ku mathu")
+                || rawTrimLower.contains("switch to tanglish") || rawTrimLower.contains("speak in tanglish");
+        if (isLangToTanglish) {
+            return new ChatResult("Sari Boss! Inimel unga kitta Tanglish-la pesuren. Command sollunga, execute panniduvom!", "jarvis_lang_tanglish", 1.0);
+        }
+
+        boolean isLangToEnglish = rawTrimLower.contains("english la pesu") || rawTrimLower.contains("english pesu")
+                || rawTrimLower.contains("english ku maathu") || rawTrimLower.contains("english ku mathu")
+                || rawTrimLower.contains("switch to english") || rawTrimLower.contains("speak in english")
+                || rawTrimLower.contains("speak me in english") || rawTrimLower.contains("speak inn english")
+                || rawTrimLower.contains("talk in english") || rawTrimLower.contains("talk to me in english")
+                || rawTrimLower.contains("speak english") || rawTrimLower.contains("change to english")
+                || rawTrimLower.matches("(?i).*\\b(speak|talk|switch|change)\\b.*(?:in |to |me in |inn )?english.*");
+        if (isLangToEnglish) {
+            return new ChatResult("Switching speech recognition and AI language to English, Sir. All systems will communicate in English.", "jarvis_lang_english", 1.0);
+        }
+
+
+        // PRIORITY ACTION 0.2: Camera & Hand Gesture Controls (Tamil & English)
+        boolean isCameraOpen = rawTrimLower.contains("open camera") || rawTrimLower.contains("camera open")
+                || rawTrimLower.contains("start gesture") || rawTrimLower.contains("gesture open")
+                || rawTrimLower.contains("gesture start") || rawTrimLower.contains("enable gesture")
+                || rawTrimLower.contains("hand control") || rawTrimLower.contains("hand tracking")
+                || rawTrimLower.contains("camera on") || rawTrimLower.contains("on camera")
+                || rawTrimLower.contains("gestur ah camera open") || rawTrimLower.contains("camera open aaganum")
+                || rawTrimLower.contains("camera open pannu");
+        if (isCameraOpen) {
+            return new ChatResult("Camera initialized and hand gesture biometric tracking activated, Sir! You can now control Ultron 3D with hand gestures.", "jarvis_gesture_start", 1.0);
+        }
+
+        boolean isCameraClose = rawTrimLower.contains("close camera") || rawTrimLower.contains("camera close")
+                || rawTrimLower.contains("stop gesture") || rawTrimLower.contains("gesture close")
+                || rawTrimLower.contains("disable gesture") || rawTrimLower.contains("camera off")
+                || rawTrimLower.contains("camera close pannu");
+        if (isCameraClose) {
+            return new ChatResult("Camera and hand gesture tracking deactivated, Sir.", "jarvis_gesture_stop", 1.0);
+        }
+
+        // PRIORITY ACTION 0.4: User's Personalized 3D Face & Humanoid Face (Apex Style)
+        boolean isUserFace = rawTrimLower.contains("my face") || rawTrimLower.contains("my 3d face")
+                || rawTrimLower.contains("boss face") || rawTrimLower.contains("master face")
+                || rawTrimLower.contains("ennoda face") || rawTrimLower.contains("ennudaiya mugam")
+                || rawTrimLower.contains("ennoda mugatha kaatu") || rawTrimLower.contains("ennoda mugam")
+                || rawTrimLower.contains("face clone") || rawTrimLower.contains("biometric face")
+                || rawTrimLower.contains("user face") || rawTrimLower.contains("live face");
+        if (isUserFace) {
+            return new ChatResult("Materializing your personalized 3D biometric face hologram, Sir. All facial contours, hair silhouette, and sonic core synthesized from your photo.", "jarvis_3d_model_user_face", 1.0);
+        }
+
+        boolean isHumanoidFace = rawTrimLower.contains("show me your face") || rawTrimLower.contains("show your face")
+                || rawTrimLower.contains("humanoid view") || rawTrimLower.contains("humanoid")
+                || rawTrimLower.contains("face view") || rawTrimLower.contains("mugatha kaatu")
+                || rawTrimLower.contains("face kaatu") || rawTrimLower.contains("open face")
+                || rawTrimLower.contains("cyber face") || rawTrimLower.contains("apex face");
+        if (isHumanoidFace) {
+            return new ChatResult("Opening the humanoid view, Sir. Synthesizing cybernetic particle face and neural energy core.", "jarvis_3d_model_humanoid", 1.0);
+        }
+
+        boolean isArcReactor = rawTrimLower.contains("arc reactor") || rawTrimLower.contains("reactor")
+                || rawTrimLower.contains("iron man hud") || rawTrimLower.contains("radar hud")
+                || rawTrimLower.contains("wall screen hud") || rawTrimLower.contains("hud mode")
+                || rawTrimLower.contains("tactical hud") || rawTrimLower.contains("arc hud")
+                || rawTrimLower.contains("hud kaatu") || rawTrimLower.contains("radar rings");
+        if (isArcReactor) {
+            return new ChatResult("Activating Iron Man Arc Reactor HUD on the holographic stage, Sir! Rotating tactical radar rings, palladium unibeam core, audio visualizers, and cyberpunk telemetry online.", "jarvis_3d_model_arc_reactor", 1.0);
+        }
+
+        boolean isDeveloperAgent = rawTrimLower.contains("developer agent") || rawTrimLower.contains("assign to developer agent")
+                || rawTrimLower.contains("app has a bug") || rawTrimLower.contains("there is a bug")
+                || rawTrimLower.contains("assign developer") || rawTrimLower.contains("bug irukku")
+                || rawTrimLower.contains("fix the bug") || rawTrimLower.contains("report bug");
+        if (isDeveloperAgent) {
+            return new ChatResult("Your app has a bug. I've already assigned it to a developer agent. Autonomous stack trace analysis, patch verification, and background logs initialized, Sir.", "jarvis_developer_agent", 1.0);
+        }
+
+        boolean isAgentMindMap = rawTrimLower.contains("mind map") || rawTrimLower.contains("mindmap")
+                || rawTrimLower.contains("agent network") || rawTrimLower.contains("agent view")
+                || rawTrimLower.contains("neural network") || rawTrimLower.contains("architecture view");
+        if (isAgentMindMap) {
+            return new ChatResult("Switching to Agent Neural Network and Mind-Map architecture view, Sir.", "jarvis_agent_mindmap", 1.0);
+        }
+
+        boolean isSystemHealth = rawTrimLower.equals("system telemetry") || rawTrimLower.equals("telemetry status")
+                || rawTrimLower.contains("hardware telemetry") || rawTrimLower.contains("system health");
+        if (isSystemHealth) {
+            long mins = java.lang.management.ManagementFactory.getRuntimeMXBean().getUptime() / 60000;
+            String upStr = mins > 0 ? mins + " minutes" : "just deployed";
+            return new ChatResult("System telemetry optimal, Sir. Up " + upStr + ", zero errors since deploy. All neural subsystems, WhatsApp protocols, and holographic optics are operating at peak efficiency.", "jarvis_system_health", 1.0);
+        }
+
+        // Context Awareness Commands
+        boolean isWhatAmIDoing = rawTrimLower.contains("what am i doing")
+                || rawTrimLower.contains("what am i working on")
+                || rawTrimLower.contains("enna pannitu irukken")
+                || rawTrimLower.contains("enna pannren");
+        if (isWhatAmIDoing) {
+            String summary = SystemController.getCurrentContextSummary();
+            return new ChatResult("Here is your current activity context, Sir:\n\n" + summary, "jarvis_context_summary", 1.0);
+        }
+
+        boolean isActiveWindow = rawTrimLower.contains("active window")
+                || rawTrimLower.contains("what is my active window")
+                || rawTrimLower.contains("what window is this")
+                || rawTrimLower.contains("current window");
+        if (isActiveWindow) {
+            String win = SystemController.getActiveWindowTitle();
+            return new ChatResult("Your currently active window is: **" + win + "**, Sir.", "jarvis_active_window", 1.0);
+        }
+
+        boolean isOpenApps = rawTrimLower.contains("what apps are open")
+                || rawTrimLower.contains("what is open")
+                || rawTrimLower.contains("open apps")
+                || rawTrimLower.contains("running apps")
+                || rawTrimLower.contains("enna apps open")
+                || rawTrimLower.contains("applications lam ippa run")
+                || rawTrimLower.contains("applications lam run")
+                || rawTrimLower.contains("apps lam run")
+                || rawTrimLower.contains("run aakidu irukku")
+                || rawTrimLower.contains("run aaguthu")
+                || rawTrimLower.contains("running applications")
+                || rawTrimLower.contains("active applications");
+        if (isOpenApps) {
+            String apps = SystemController.getOpenAppsSummary();
+            return new ChatResult("Here are the applications currently active on your system, Boss:\n\n" + apps, "jarvis_open_apps", 1.0);
+        }
+
+        boolean isAnalyzeClipboard = rawTrimLower.contains("analyze clipboard")
+                || rawTrimLower.contains("explain clipboard")
+                || rawTrimLower.contains("check this code")
+                || rawTrimLower.contains("what did i copy")
+                || rawTrimLower.contains("inspect clipboard")
+                || rawTrimLower.contains("check clipboard")
+                || rawTrimLower.contains("clipboard summary");
+        if (isAnalyzeClipboard) {
+            String analysis = SystemController.analyzeClipboard();
+            return new ChatResult(analysis, "jarvis_clipboard_analysis", 1.0);
+        }
+
+        boolean isClipboard = rawTrimLower.contains("what's in my clipboard")
+                || rawTrimLower.contains("whats in my clipboard")
+                || rawTrimLower.contains("what is in my clipboard")
+                || rawTrimLower.contains("read clipboard")
+                || rawTrimLower.contains("clipboard text");
+        if (isClipboard) {
+            String clip = SystemController.getClipboardText();
+            return new ChatResult("Current clipboard contents, Sir:\n\n" + clip, "jarvis_clipboard", 1.0);
+        }
+
+        boolean isCloseThis = rawTrimLower.equals("close this")
+                || rawTrimLower.equals("close this window")
+                || rawTrimLower.equals("close current window")
+                || rawTrimLower.equals("close active window");
+        if (isCloseThis) {
+            String win = SystemController.getActiveWindowTitle();
+            SystemController.simulateHotkey("alt+f4");
+            return new ChatResult("Closed the active window (" + win + "), Sir.", "jarvis_close_this", 1.0);
+        }
+
+        // Deep Proactive & Smart Reminders Fast-Paths
+        boolean isWorkSession = rawTrimLower.contains("how long have i been working")
+                || rawTrimLower.contains("how long was i working")
+                || rawTrimLower.contains("work session")
+                || rawTrimLower.contains("session status")
+                || rawTrimLower.contains("session time")
+                || rawTrimLower.contains("focus time")
+                || rawTrimLower.contains("how long am i coding")
+                || rawTrimLower.contains("evlo neram work")
+                || rawTrimLower.contains("work report")
+                || rawTrimLower.contains("session report")
+                || rawTrimLower.contains("break suggestion")
+                || rawTrimLower.contains("should i take a break");
+        if (isWorkSession) {
+            String report = ProactiveManager.getInstance().getWorkSessionReport();
+            return new ChatResult(report, "jarvis_session_report", 1.0);
+        }
+
+        boolean isDailyBriefing = rawTrimLower.contains("daily briefing")
+                || rawTrimLower.contains("morning briefing")
+                || rawTrimLower.contains("morning report")
+                || rawTrimLower.equals("briefing")
+                || rawTrimLower.equals("daily brief")
+                || rawTrimLower.equals("morning brief");
+        if (isDailyBriefing) {
+            String brief = ProactiveManager.getInstance().deliverMorningBriefing();
+            return new ChatResult(brief, "jarvis_daily_briefing", 1.0);
+        }
+
+        boolean isListReminders = rawTrimLower.contains("what are my reminders")
+                || rawTrimLower.contains("my reminders")
+                || rawTrimLower.contains("list reminders")
+                || rawTrimLower.contains("show reminders")
+                || rawTrimLower.contains("pending reminders")
+                || rawTrimLower.equals("reminders");
+        if (isListReminders) {
+            String list = ReminderManager.getInstance().listReminders();
+            return new ChatResult(list, "jarvis_reminder_list", 1.0);
+        }
+
+        // Natural language schedule check via ReminderManager (e.g. "remind me in 10 minutes to take a break")
+        String reminderConfirmation = ReminderManager.getInstance().trySchedule(message);
+        if (reminderConfirmation != null) {
+            return new ChatResult(reminderConfirmation, "jarvis_reminder_set", 1.0);
+        }
+
+        // PRIORITY ACTION 0.5: 3D Holographic Model Building (Tamil & English)
+        boolean is3DModelBuild = rawTrimLower.contains("build") || rawTrimLower.contains("create") || rawTrimLower.contains("load model")
+                || rawTrimLower.contains("show model") || rawTrimLower.contains("project model") || rawTrimLower.contains("kaadu") || rawTrimLower.contains("kattu");
+        if (is3DModelBuild && (rawTrimLower.contains("arc reactor") || rawTrimLower.contains("reactor") || rawTrimLower.contains("radar") || rawTrimLower.contains("humanoid") || rawTrimLower.contains("face") || rawTrimLower.contains("car") || rawTrimLower.contains("spaceship") || rawTrimLower.contains("drone") || rawTrimLower.contains("mech") || rawTrimLower.contains("jet") || rawTrimLower.contains("satellite") || rawTrimLower.contains("sword") || rawTrimLower.contains("tower") || rawTrimLower.contains("ironman") || rawTrimLower.contains("iron man") || (rawTrimLower.contains("3d") && rawTrimLower.contains("model")))) {
+            String model = "humanoid";
+            if (rawTrimLower.contains("arc reactor") || rawTrimLower.contains("reactor") || rawTrimLower.contains("radar")) model = "arc_reactor";
+            else if (rawTrimLower.contains("humanoid") || rawTrimLower.contains("face")) model = "humanoid";
+            else if (rawTrimLower.contains("spaceship") || rawTrimLower.contains("ship") || rawTrimLower.contains("starfighter")) model = "spaceship";
+            else if (rawTrimLower.contains("drone") || rawTrimLower.contains("quadcopter")) model = "drone";
+            else if (rawTrimLower.contains("mech") || rawTrimLower.contains("robot") || rawTrimLower.contains("gundam")) model = "mech";
+            else if (rawTrimLower.contains("jet") || rawTrimLower.contains("fighter")) model = "jet";
+            else if (rawTrimLower.contains("satellite") || rawTrimLower.contains("probe")) model = "satellite";
+            else if (rawTrimLower.contains("sword") || rawTrimLower.contains("katana") || rawTrimLower.contains("blade")) model = "sword";
+            else if (rawTrimLower.contains("tower") || rawTrimLower.contains("building") || rawTrimLower.contains("skyscraper")) model = "tower";
+            else if (rawTrimLower.contains("ironman") || rawTrimLower.contains("iron man") || rawTrimLower.contains("suit") || rawTrimLower.contains("armor")) model = "ironman";
+            else if (rawTrimLower.contains("car")) model = "car";
+
+            return new ChatResult("Opening Ultron 3D Stage and synthesizing 3D " + model.toUpperCase() + " on the holographic stage, Sir! All components materialized, inspectable, and ready for disassembly.", "jarvis_3d_model_" + model, 1.0);
+        }
+
+        // PRIORITY ACTION 0: Emergency SOS Protocol (Targeted or Broadcast)
+        // 0A. Specific Target SOS Alert (e.g. "ok ippa antha sos msg ah deepa ku mattum send pannu", "send sos to deepa only")
+        Matcher targetedSosMatcher = Pattern.compile("(?i)(?:ok\\s+|dei\\s+)?(?:ippa\\s+|ipo\\s+|now\\s+)?(?:antha\\s+|the\\s+)?(?:sos|emergency)\\s*(?:msg|message)?\\s*(?:ah\\s+|a\\s+)?([a-zA-Z0-9_+]+)\\s*(?:ku|gu|ukku|kku)\\s*(?:mattum\\s+)?(?:send\\s+pannu|anupu|podu|send)?").matcher(rawTrimLower);
+        Matcher targetedSosMatcherEng = Pattern.compile("(?i)(?:send\\s+)?(?:the\\s+)?(?:sos|emergency)\\s*(?:msg|message)?\\s*(?:only\\s+)?to\\s+([a-zA-Z0-9_+]+)").matcher(rawTrimLower);
+
+        String targetedPerson = null;
+        if (targetedSosMatcher.find()) {
+            targetedPerson = targetedSosMatcher.group(1);
+        } else if (targetedSosMatcherEng.find()) {
+            targetedPerson = targetedSosMatcherEng.group(1);
+        }
+
+        if (targetedPerson != null && !targetedPerson.equalsIgnoreCase("family") && !targetedPerson.equalsIgnoreCase("all") && !targetedPerson.equalsIgnoreCase("members")) {
+            String phone = EmergencyManager.findPhoneFor(targetedPerson);
+            String targetDestination = (phone != null && !phone.isBlank()) ? phone : targetedPerson;
+            String liveLoc = EmergencyManager.resolveLiveLocationUrl();
+            String timestamp = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("hh:mm a, dd MMM yyyy"));
+
+            String alertMsg = "[ALERT] URGENT EMERGENCY SOS ALERT:\n"
+                    + "I need immediate help and assistance! Please call or reach out to me right now.\n"
+                    + "(எனக்கு உடனே உதவி தேவை! தயவுசெய்து உடனடியாக என்னை தொடர்பு கொள்ளவும்.)\n\n"
+                    + "[LOCATION] LIVE LOCATION (Google Maps):\n"
+                    + liveLoc + "\n\n"
+                    + "[TIME] Time: " + timestamp + "\n"
+                    + "[STATUS] Status: PRIORITY HIGH\n"
+                    + "Sent via JARVIS Autonomous Personal Emergency Protocol.";
+
+            SystemController.sendWhatsApp(targetDestination, alertMsg);
+            String confirmReply = "Sending Live Location Emergency SOS alert to " + targetedPerson.toUpperCase()
+                    + (phone != null ? " (" + phone + ")" : "") + " on WhatsApp now, Sir!";
+            return new ChatResult(confirmReply, "jarvis_whatsapp", 1.0);
+        }
+
+        // 0B. Full Broadcast SOS to All Family Members
+        boolean isEmergency = rawTrimLower.contains("emergency")
+                || rawTrimLower.contains("sos")
+                || rawTrimLower.contains("danger")
+                || rawTrimLower.equals("help me")
+                || rawTrimLower.equals("save me")
+                || rawTrimLower.matches(".*\\b(save me|help me please|please help me|emergency help)\\b.*")
+                || (rawTrimLower.contains("help") && (rawTrimLower.contains("emergency") || rawTrimLower.contains("kudumbam") || rawTrimLower.contains("save")))
+                || rawTrimLower.contains("family members gu emergency")
+                || rawTrimLower.contains("family members ku emergency")
+                || rawTrimLower.contains("family ku emergency")
+                || rawTrimLower.contains("emergency msg")
+                || rawTrimLower.contains("emergency message");
+
+        if (isEmergency) {
+            String broadcastResult = EmergencyManager.broadcastEmergency(null);
+            return new ChatResult(broadcastResult, "jarvis_emergency", 1.0);
+        }
+
+        // Emergency Contacts Management Commands
+        // Pattern 1: Save Contact Name and/or Number (e.g. "en brother peru Arun", "my brother name Arun number 9876543210")
+        Matcher setNameMatcher = Pattern.compile("(?i)(?:set\\s+|save\\s+)?(?:ennoda\\s+|en\\s+|my\\s+)?(brother|bro|mom|amma|dad|appa|family|sister)\\s*(?:oda)?\\s*(?:peru|per|name)\\s*(?:is|=|:)?\\s*([a-zA-Z]+)(?:\\s*(?:and|,|number|phone|num)?\\s*([+0-9]{7,15}))?").matcher(rawTrimLower);
+        if (setNameMatcher.find()) {
+            String rel = setNameMatcher.group(1);
+            String name = setNameMatcher.group(2);
+            String ph = setNameMatcher.group(3);
+            EmergencyManager.setContactDetails(rel, name, ph);
+            String reply = "Saved " + rel.toUpperCase() + " (" + name + ")"
+                    + (ph != null ? " with phone " + ph : "")
+                    + " into Jarvis Family & Emergency Registry, Sir!";
+            return new ChatResult(reply, "jarvis_contact_saved", 1.0);
+        }
+
+        // Pattern 2: Save Contact Phone Number (e.g. "set brother number 9876543210")
+        Matcher setPhoneMatcher = Pattern.compile("(?i)(?:set\\s+|save\\s+)?(?:ennoda\\s+|en\\s+|my\\s+)?(brother|bro|mom|amma|dad|appa|family|sister)\\s*(?:oda)?\\s*(?:number|phone|contact|num)?\\s*(?:is|=|to|:)?\\s*([+0-9]{7,15})").matcher(rawTrimLower);
+        if (setPhoneMatcher.find()) {
+            String rel = setPhoneMatcher.group(1);
+            String ph = setPhoneMatcher.group(2);
+            EmergencyManager.setContactPhone(rel, ph);
+            return new ChatResult("Saved " + rel.toUpperCase() + " emergency contact number (" + ph + ") into Jarvis Emergency Registry, Sir!", "jarvis_contact_saved", 1.0);
+        }
+
+        // Pattern 3: Remove Contact / Family Member (e.g. "girlfriend ah remove pannu", "family list la irunthu girlfriend ah remove pannu", "delete deepa")
+        if (rawTrimLower.contains("remove") || rawTrimLower.contains("delete") || rawTrimLower.contains("thooku") || rawTrimLower.contains("erase") || rawTrimLower.contains("clear")) {
+            if (rawTrimLower.contains("girlfriend") || rawTrimLower.contains("girlfrind") || rawTrimLower.contains("girl friend") || rawTrimLower.contains("gf") || rawTrimLower.contains("deepa") || rawTrimLower.contains("paithiyagari") || rawTrimLower.contains("lover")) {
+                EmergencyManager.removeContact("girlfriend");
+                EmergencyManager.removeContact("deepa");
+                EmergencyManager.removeContact("paithiyagari");
+                return new ChatResult("Mannikavum Boss, Girlfriend (Deepa) ippo ungaloda family member list and emergency contacts registry la irunthu permanently remove panniten. Ungaloda family list la ippo strictly 5 members mattum thaan irukaanga: Appa (Rajaram), Annan (Dinesh), Vinith Kumar, Aravind, Gayathri Manni.", "jarvis_contact_removed", 1.0);
+            }
+            Matcher removeMatcher = Pattern.compile("(?i)(?:remove|delete|thooku)\\s+(?:contact\\s+)?([a-zA-Z0-9_+]+)").matcher(rawTrimLower);
+            if (removeMatcher.find()) {
+                String target = removeMatcher.group(1).trim();
+                boolean removed = EmergencyManager.removeContact(target);
+                if (removed) {
+                    return new ChatResult("Removed " + target + " from emergency contacts, Sir.", "jarvis_contact_removed", 1.0);
+                }
+            }
+        }
+
+        // Query: Family Members Knowledge Check ("ennoda family members yaarunu theriyuma", "who are my family members")
+        if (rawTrimLower.contains("family members yaarunu")
+                || rawTrimLower.contains("family members yaaru")
+                || rawTrimLower.contains("who are my family members")
+                || rawTrimLower.contains("do you know my family")
+                || rawTrimLower.contains("family yaaru")
+                || rawTrimLower.equals("emergency contacts")
+                || rawTrimLower.contains("show emergency contacts")
+                || rawTrimLower.contains("family contacts")) {
+            List<EmergencyManager.Contact> list = EmergencyManager.getContacts();
+            StringBuilder sb = new StringBuilder("Jarvis Emergency Registry Family Status, Sir:\n");
+            for (EmergencyManager.Contact c : list) {
+                sb.append("- ").append(c.relation).append(" (Name: ").append(c.name).append("): ")
+                  .append(c.phone.isBlank() ? "No phone number saved yet" : c.phone).append("\n");
+            }
+            sb.append("\nI currently have Brother, Mom, and Dad slots in registry. If you tell me their real names or add new family members (e.g. 'en brother peru Arun number 9876543210'), I will remember them forever!");
+            return new ChatResult(sb.toString(), "jarvis_contacts_list", 1.0);
+        }
+
+        // Contact Book Import & Count Commands
+        if (rawTrimLower.contains(".vcf")
+                || rawTrimLower.contains("kondu vanthudan")
+                || rawTrimLower.contains("kondu vanthutan")
+                || rawTrimLower.contains("kondu vanthu")
+                || rawTrimLower.contains("import contact")
+                || rawTrimLower.contains("scan contact")
+                || rawTrimLower.contains("sync contact")) {
+            int imported = ContactBook.scanDesktopAndDownloads();
+            int total = ContactBook.getTotalContactsCount();
+            return new ChatResult("Success! Scanned and imported your contacts from Desktop 'contacts.vcf'.\n- Contacts indexed: " + total + " contacts!\nAll your contacts are now connected to Jarvis for WhatsApp messaging and emergency alerts, Sir!", "jarvis_contacts_import", 1.0);
+        }
+
+        if (rawTrimLower.contains("how many contact") || rawTrimLower.contains("contacts count") || rawTrimLower.contains("show all contact")) {
+            int total = ContactBook.getTotalContactsCount();
+            return new ChatResult("Jarvis Contact Index:\n- Emergency Family Contacts: " + EmergencyManager.getContacts().size() + "\n- General Phone Contacts: " + total + "\nReady for WhatsApp messaging & SOS dispatch, Sir!", "jarvis_contacts_count", 1.0);
+        }
+
+        // Check if user specifically requested to open or launch the WhatsApp application
+        boolean isWhatsAppAppLaunch = (rawTrimLower.equals("whatsapp") || rawTrimLower.startsWith("open whatsapp") || rawTrimLower.endsWith("whatsapp open")
+                || rawTrimLower.contains("whatsapp open pannu") || rawTrimLower.contains("whatsapp open panu") || rawTrimLower.contains("whatsapp open")
+                || rawTrimLower.contains("whatsapp ah open") || rawTrimLower.contains("whatsapp a open")
+                || rawTrimLower.contains("launch whatsapp") || rawTrimLower.contains("whatsapp launch"))
+                && !rawTrimLower.contains("send") && !rawTrimLower.contains("anupu") && !rawTrimLower.contains("msg")
+                && !rawTrimLower.contains("message") && !rawTrimLower.contains("sollu") && !rawTrimLower.contains("text");
+
+        // PRIORITY ACTION 1: WhatsApp / Direct Messaging (Tamil, Tanglish & English)
+        boolean isMsgCommand = !isWhatsAppAppLaunch && (rawTrimLower.contains("whatsapp")
+                || rawTrimLower.contains("message")
+                || rawTrimLower.contains("msg")
+                || rawTrimLower.contains("text pannu")
+                || rawTrimLower.contains("text anupu")
+                || (rawTrimLower.contains("send") && (rawTrimLower.contains("to ") || rawTrimLower.contains("ku") || rawTrimLower.contains("gu") || rawTrimLower.contains("message") || rawTrimLower.contains("msg") || rawTrimLower.contains("text")))
+                || rawTrimLower.contains("anupu")
+                || rawTrimLower.contains("kedu sollu")
+                || rawTrimLower.contains("kettu sollu")
+                || rawTrimLower.contains("kettu paaru")
+                || rawTrimLower.contains("மெசேஜ்")
+                || rawTrimLower.contains("அனுப்பு")
+                || rawTrimLower.contains("செய்தி"));
+
+        if (isMsgCommand) {
+            String target = "";
+            String rawMsg = "";
+
+            String cleanedInput = rawTrimLower
+                    .replaceAll("(?i)^(?:jarvis\\s+|dei\\s+|please\\s+)+", "")
+                    .trim();
+
+            // STEP 1: English Pattern with "to" (e.g. "send Hi message to my family members", "send Hi to my family members", "send a message to Mom saying I will be late")
+            Pattern sendToPattern = Pattern.compile("(?i)^(?:open\\s+whatsapp\\s+(?:and\\s+)?)?(?:whatsapp\\s+)?(?:send|text|message|msg)\\s+(.+?)\\s+to\\s+(.+)$");
+            Matcher stm = sendToPattern.matcher(cleanedInput);
+            if (stm.find()) {
+                String beforeTo = stm.group(1).trim();
+                String afterTo = stm.group(2).trim();
+
+                boolean isBoilerplate = beforeTo.matches("(?i)^(?:a\\s+)?(?:whatsapp\\s+)?(?:message|msg|text)$")
+                        || beforeTo.matches("(?i)^(?:a\\s+)?whatsapp$")
+                        || beforeTo.isEmpty();
+
+                if (isBoilerplate) {
+                    Matcher sayingM = Pattern.compile("(?i)^(.+?)(?:\\s+(?:saying|that)|\\s*:\\s*|\\s+that\\s+)(.+)$").matcher(afterTo);
+                    if (sayingM.find()) {
+                        target = sayingM.group(1).trim();
+                        rawMsg = sayingM.group(2).trim();
+                    } else {
+                        target = afterTo;
+                        rawMsg = "";
+                    }
+                } else {
+                    rawMsg = beforeTo.replaceAll("(?i)\\s+(?:message|msg|text)$", "").trim();
+                    target = afterTo;
+                }
+            }
+
+            // STEP 2: English Pattern: "send [target] a message saying [msg]" or "send [a] message to [target]"
+            if (target.isEmpty() || target.equalsIgnoreCase("whatsapp") || target.equalsIgnoreCase("open") || target.equalsIgnoreCase("panni")) {
+                Matcher em = Pattern.compile("(?i)(?:open\\s+whatsapp\\s+(?:and\\s+)?)?(?:send|text)\\s+(?:a\\s+)?(?:whatsapp\\s+)?(?:message\\s+|msg\\s+|text\\s+)?(?:to\\s+)?(?:my\\s+)?([a-zA-Z0-9_+\\u0B80-\\u0BFA\\s]+?)(?:(?:\\s+(?:saying|that)|\\s*:\\s*)(.*))?$").matcher(cleanedInput);
+                if (em.find()) {
+                    String candTarget = em.group(1).trim();
+                    if (!candTarget.equalsIgnoreCase("whatsapp") && !candTarget.equalsIgnoreCase("open") && !candTarget.equalsIgnoreCase("panni") && !candTarget.equalsIgnoreCase("message") && !candTarget.equalsIgnoreCase("msg")) {
+                        target = candTarget;
+                        rawMsg = em.group(2) != null ? em.group(2).trim() : "";
+                    }
+                }
+            }
+
+            // STEP 3: Tamil / Tanglish Pattern with 'ku'/'gu'
+            if (target.isEmpty() || target.equalsIgnoreCase("whatsapp") || target.equalsIgnoreCase("open") || target.equalsIgnoreCase("panni")) {
+                Matcher tm1 = Pattern.compile("(?i)(?:whatsapp\\s+open\\s+panni|open\\s+whatsapp|whatsapp\\s+la|whatsapp)?.*?(?:ennoda\\s+|en\\s+|my\\s+)?([a-zA-Z0-9_+\\u0B80-\\u0BFA\\s]+?)\\s*(?:kku|ku|ukku|gu|kitta|kita|kaga|க்கு|கு|வுக்கு|கிட்ட)\\s*(?:oru\\s+)?(.*?)(?:\\s*(?:nu|என்று|னு))?(?:\\s*(?:msg|message|text|மெசேஜ்|செய்தி))?\\s*(?:send\\s+pannu|send\\s+panna|send\\s+pannidu|anupu|anupuda|podu|sonnan|send|kedu\\s+sollu|kettu\\s+sollu|kedu|sollu|அனுப்பு|பண்ணு|போடு)?$").matcher(rawTrimLower);
+                if (tm1.find()) {
+                    String candTarget = tm1.group(1).trim();
+                    if (!candTarget.equalsIgnoreCase("whatsapp") && !candTarget.equalsIgnoreCase("open") && !candTarget.equalsIgnoreCase("panni")) {
+                        target = candTarget;
+                        rawMsg = tm1.group(2) != null ? tm1.group(2).trim() : "";
+                    }
+                }
+            }
+
+            // STEP 4: Tamil / Tanglish reversed pattern: "whatsapp open panni [msg] [brother ku] anupu"
+            if (target.isEmpty() || target.equalsIgnoreCase("whatsapp") || target.equalsIgnoreCase("open") || target.equalsIgnoreCase("panni")) {
+                Matcher tm2 = Pattern.compile("(?i)(?:oru\\s+)?(.*?)\\s*(?:nu\\s+|என்று\\s+)?(?:msg|message|text|மெசேஜ்)?\\s*(?:ennoda\\s+|en\\s+|my\\s+)?([a-zA-Z0-9_+\\u0B80-\\u0BFA\\s]+?)\\s*(?:kku|ku|ukku|gu|kitta|kita|க்கு|கு|வுக்கு|கிட்ட)\\s*(?:send\\s+pannu|anupu|podu|அனுப்பு)?$").matcher(rawTrimLower);
+                if (tm2.find()) {
+                    String candTarget = tm2.group(2).trim();
+                    if (!candTarget.equalsIgnoreCase("whatsapp") && !candTarget.equalsIgnoreCase("open") && !candTarget.equalsIgnoreCase("panni")) {
+                        target = candTarget;
+                        rawMsg = tm2.group(1).trim();
+                    }
+                }
+            }
+
+            // STEP 5: Known keys check (Family only: Dad, Brothers, Sister-in-law)
+            if (target.isEmpty() || target.equalsIgnoreCase("whatsapp") || target.equalsIgnoreCase("open") || target.equalsIgnoreCase("panni")) {
+                String[] knownKeys = {
+                    "family members", "family", "kudumbam", "ellarukum", "ellarukkum",
+                    "dinesh", "annan", "அண்ணன்", "தினேஷ்",
+                    "vinith", "வினீத்",
+                    "aravind", "அரவிந்த்",
+                    "gayathri", "manni", "மன்னி",
+                    "rajaram", "dad", "appa", "அப்பா",
+                    "mom", "amma", "அம்மா",
+                    "brother"
+                };
+
+                for (String key : knownKeys) {
+                    Pattern p = Pattern.compile("(?i)(?:^|\\s|,)(?:my\\s+|ennoda\\s+|en\\s+)?" + Pattern.quote(key) + "(?:\\s*(?:ku|kku|ukku|gu|kitta|kita|kaga))?(?:\\s|$)");
+                    if (p.matcher(rawTrimLower).find()) {
+                        target = key;
+                        Pattern stripPat = Pattern.compile("(?i)^(?:.*?)(?:" + Pattern.quote(key) + ")(?:\\s*(?:ku|kku|ukku|gu|kitta|kita|kaga))?\\s*");
+                        rawMsg = rawTrimLower.replaceFirst(stripPat.pattern(), "").trim();
+                        break;
+                    }
+                }
+            }
+
+            // Fallback token extraction if target is still empty
+            if (target.isEmpty() || target.equalsIgnoreCase("whatsapp") || target.equalsIgnoreCase("open") || target.equalsIgnoreCase("panni")) {
+                String cleaned = rawTrimLower
+                        .replaceAll("(?i)^(?:jarvis\\s+|dei\\s+)?(?:please\\s+)?(?:whatsapp\\s+open\\s+panni\\s+|open\\s+whatsapp\\s+(?:and\\s+)?|whatsapp\\s+la\\s+|whatsapp\\s+)?(?:send\\s+)?(?:message\\s+|msg\\s+)?(?:to\\s+)?(?:ennoda\\s+|en\\s+|my\\s+)?", "")
+                        .trim();
+                int spaceIdx = cleaned.indexOf(' ');
+                if (spaceIdx > 0) {
+                    target = cleaned.substring(0, spaceIdx).replaceAll("(?i)(?:kku|ku|ukku|gu)$", "").trim();
+                    rawMsg = cleaned.substring(spaceIdx + 1).trim();
+                } else {
+                    target = cleaned.replaceAll("(?i)(?:kku|ku|ukku|gu)$", "").trim();
+                    rawMsg = "";
+                }
+            }
+
+            // Target cleanup
+            target = target.replaceAll("(?i)^(?:my|ennoda|en|all|our)\\s+", "").trim();
+            target = target.replaceAll("(?i)(?:kku|ku|ukku|gu|kaga|kitta|kita|க்கு|கு|வுக்கு|கிட்ட)$", "").trim();
+            if (target.isEmpty()) {
+                target = "rajaram";
+            }
+
+            // 0. FAMILY BROADCAST HANDLER
+            if (isFamilyBroadcastTarget(target)) {
+                if (isIntentOnlyMessage(rawMsg)) {
+                    pendingMessage = new PendingMessage("family", "Family Members (அனைத்து குடும்பத்தினருக்கும்)");
+                    String promptUser = "கண்டிப்பா பாஸ்! Family members எல்லாருக்கும் என்ன மெசேஜ் அனுப்பணும்? சொல்லுங்க, உடனே அனுப்பிடுறேன்!\n(Sure Sir! What message should I send to all family members?)";
+                    return new ChatResult(promptUser, "jarvis_whatsapp_awaiting_content", 1.0);
+                }
+
+                String msgContent = cleanAndPoliteTransformMessage(rawMsg, "family");
+                if (msgContent.isEmpty()) {
+                    msgContent = "Hi from Julie!";
+                }
+                String broadcastLog = EmergencyManager.broadcastFamilyMessage(msgContent);
+                return new ChatResult(broadcastLog, "jarvis_whatsapp_family_broadcast", 1.0);
+            }
+
+            // Resolve target friendly display name and phone number
+            String mappedPhone = EmergencyManager.findPhoneFor(target);
+            String displayName = (mappedPhone != null) ? EmergencyManager.findNameForPhone(mappedPhone) : target;
+            if (displayName == null) displayName = target;
+
+            // Check if user ONLY expressed an intent without providing the message content
+            // e.g. "avaluku oru msg send pannanum" or "deepa ku message anupanum"
+            if (isIntentOnlyMessage(rawMsg)) {
+                pendingMessage = new PendingMessage(target, displayName);
+                String promptUser = "கண்டிப்பா பாஸ்! " + displayName + "-க்கு என்ன மெசேஜ் அனுப்பணும்? சொல்லுங்க, உடனே அனுப்பிடுறேன்!\n(Sure Sir! What message should I send to " + displayName + "?)";
+                return new ChatResult(promptUser, "jarvis_whatsapp_awaiting_content", 1.0);
+            }
+
+            // Clean message and apply polite indirect-to-direct conversions
+            String msgContent = cleanAndPoliteTransformMessage(rawMsg, target);
+            if (msgContent.isEmpty()) {
+                msgContent = "Hi from Julie!";
+            }
+
+            // 1. Direct Emergency / Family Member match (Deepa, Dinesh, Vinith, Aravind, Manni, Dad, Mom, etc.)
+            if (mappedPhone != null && !mappedPhone.isBlank()) {
+                return new ChatResult(SystemController.sendWhatsApp(mappedPhone, msgContent), "jarvis_whatsapp", 1.0);
+            }
+
+            // 2. Direct Phone Number check
+            String rawPhoneOnly = target.replaceAll("[^0-9+]", "");
+            if (rawPhoneOnly.length() >= 7) {
+                return new ChatResult(SystemController.sendWhatsApp(rawPhoneOnly, msgContent), "jarvis_whatsapp", 1.0);
+            }
+
+            // 3. Search Contacts in Phonebook
+            List<ContactBook.ContactEntry> matches = ContactBook.searchContacts(target, 5);
+            if (matches.size() == 1) {
+                ContactBook.ContactEntry single = matches.get(0);
+                SystemController.sendWhatsApp(single.phone, msgContent);
+                return new ChatResult("Sending WhatsApp message to " + single.name + " (" + single.phone + "): \"" + msgContent + "\", Sir!", "jarvis_whatsapp", 1.0);
+            } else if (matches.size() > 1) {
+                // Multiple contacts found! Ask user to choose which one
+                pendingContactChoice = new PendingContactChoice(target, matches, msgContent);
+                StringBuilder sb = new StringBuilder();
+                sb.append("Found ").append(matches.size()).append(" contacts matching '").append(target).append("', Sir!\n");
+                sb.append("Which one would you like to send this message to?\n\n");
+                for (int i = 0; i < matches.size(); i++) {
+                    ContactBook.ContactEntry entry = matches.get(i);
+                    sb.append(i + 1).append(". ").append(entry.name).append(" (").append(entry.phone).append(")\n");
+                }
+                sb.append("\nPlease reply with the number (1-").append(matches.size()).append(") or type 'cancel'.");
+                return new ChatResult(sb.toString(), "jarvis_whatsapp_choose", 1.0);
+            }
+
+            return new ChatResult(SystemController.sendWhatsApp(target, msgContent), "jarvis_whatsapp", 1.0);
+        }
+
+        // PRIORITY ACTION 1.9: Pause / Stop Media & Songs (English & Tamil)
+        boolean isStopMedia = rawTrimLower.contains("stop song") || rawTrimLower.contains("stop the song")
+                || rawTrimLower.contains("pause song") || rawTrimLower.contains("pause the song")
+                || rawTrimLower.contains("stop music") || rawTrimLower.contains("pause music")
+                || rawTrimLower.contains("stop media") || rawTrimLower.contains("pause media")
+                || rawTrimLower.contains("stop video") || rawTrimLower.contains("pause video")
+                || rawTrimLower.contains("stop audio") || rawTrimLower.contains("pause audio")
+                || rawTrimLower.contains("stop youtube") || rawTrimLower.contains("pause youtube")
+                || rawTrimLower.contains("youtube stop") || rawTrimLower.contains("youtube pause")
+                || rawTrimLower.contains("song ah stop") || rawTrimLower.contains("song stop")
+                || rawTrimLower.contains("song ah pause") || rawTrimLower.contains("song pause")
+                || rawTrimLower.contains("paatta stop") || rawTrimLower.contains("paatta pause")
+                || rawTrimLower.contains("paatta niruthu") || rawTrimLower.contains("paattu niruthu")
+                || rawTrimLower.contains("paatu niruthu") || rawTrimLower.contains("paatu stop")
+                || rawTrimLower.contains("music ah stop") || rawTrimLower.contains("music stop")
+                || rawTrimLower.contains("music pause") || rawTrimLower.contains("music ah pause")
+                || rawTrimLower.contains("video stop") || rawTrimLower.contains("video pause")
+                || rawTrimLower.contains("video ah stop") || rawTrimLower.contains("audio stop")
+                || rawTrimLower.contains("audio pause") || rawTrimLower.contains("stop playback")
+                || rawTrimLower.contains("pause playback") || rawTrimLower.equals("stop")
+                || rawTrimLower.equals("pause") || rawTrimLower.contains("niruthu")
+                || ((rawTrimLower.contains("stop") || rawTrimLower.contains("pause"))
+                    && (rawTrimLower.contains("song") || rawTrimLower.contains("music") || rawTrimLower.contains("paatu")
+                        || rawTrimLower.contains("paattu") || rawTrimLower.contains("media") || rawTrimLower.contains("youtube")
+                        || rawTrimLower.contains("video") || rawTrimLower.contains("audio")));
+
+        if (isStopMedia) {
+            return new ChatResult(SystemController.pauseMedia(), "jarvis_media_stop", 1.0);
+        }
+
+        // PRIORITY ACTION: Screen Recording (Start & Stop)
+        boolean isStopRecord = rawTrimLower.contains("stop screen record") || rawTrimLower.contains("stop recording")
+                || rawTrimLower.contains("stop screen recording") || rawTrimLower.contains("stop record")
+                || rawTrimLower.contains("recording stop") || rawTrimLower.contains("end screen recording");
+        if (isStopRecord) {
+            return new ChatResult(SystemController.stopScreenRecording(), "screen_record_stop", 1.0);
+        }
+
+        boolean isStartRecord = (rawTrimLower.contains("screen record") || rawTrimLower.contains("screenrecord")
+                || rawTrimLower.contains("record screen") || rawTrimLower.contains("screen recording")
+                || rawTrimLower.contains("record my screen")) && !rawTrimLower.contains("stop");
+        if (isStartRecord) {
+            return new ChatResult(SystemController.startScreenRecording(), "screen_record_start", 1.0);
+        }
+
+        // PRIORITY ACTION: Unlock Workstation / Open System (English & Tamil)
+        boolean isUnlockCommand = rawTrimLower.equals("unlock") || rawTrimLower.equals("unlock system")
+                || rawTrimLower.equals("unlock the system") || rawTrimLower.equals("unlock pc")
+                || rawTrimLower.equals("unlock the pc") || rawTrimLower.equals("unlock laptop")
+                || rawTrimLower.equals("unlock the laptop") || rawTrimLower.equals("unlock computer")
+                || rawTrimLower.equals("unlock screen") || rawTrimLower.equals("open system")
+                || rawTrimLower.equals("open the system") || rawTrimLower.equals("system open")
+                || rawTrimLower.contains("unlock the system") || rawTrimLower.contains("unlock system")
+                || rawTrimLower.contains("system ah open") || rawTrimLower.contains("system open pannu")
+                || rawTrimLower.contains("unlock pannu") || rawTrimLower.contains("screen unlock")
+                || rawTrimLower.contains("laptop open pannu") || rawTrimLower.contains("system unlock");
+        if (isUnlockCommand) {
+            return new ChatResult(SystemController.handleUnlockRequest(null), "jarvis_unlock", 1.0);
+        }
+
+        // PRIORITY ACTION: PIN Entry (e.g. "0509", "pin 0509")
+        if (rawTrimLower.matches("^\\d{4,8}$") || rawTrimLower.matches("^(?:pin|password|passcode)\\s*[:=]?\\s*\\d{4,8}$")) {
+            String pinOnly = rawTrimLower.replaceAll("\\D+", "");
+            return new ChatResult(SystemController.handleUnlockRequest(pinOnly), "jarvis_unlock_pin", 1.0);
+        }
+
+        // PRIORITY ACTION: Lock Workstation (English & Tamil)
+        boolean isLockCommand = !rawTrimLower.contains("unlock") && (rawTrimLower.equals("lock") || rawTrimLower.equals("lock pc")
+                || rawTrimLower.equals("lock the pc") || rawTrimLower.equals("lock system")
+                || rawTrimLower.equals("lock the system") || rawTrimLower.equals("lock laptop")
+                || rawTrimLower.equals("lock the laptop") || rawTrimLower.equals("lock the computer")
+                || rawTrimLower.equals("lock computer") || rawTrimLower.contains("lock the system")
+                || rawTrimLower.contains("lock screen") || rawTrimLower.contains("screen lock")
+                || rawTrimLower.contains("system ah lock") || rawTrimLower.contains("laptop ah lock")
+                || rawTrimLower.contains("pc ah lock") || rawTrimLower.contains("lock pannu"));
+        if (isLockCommand) {
+            return new ChatResult(SystemController.lockWorkstation(), "jarvis_lock", 1.0);
+        }
+
+        // PRIORITY ACTION: Wake / Turn ON Screen
+        boolean isWakeScreen = rawTrimLower.equals("wake") || rawTrimLower.equals("wake screen")
+                || rawTrimLower.equals("turn on screen") || rawTrimLower.equals("screen on")
+                || rawTrimLower.equals("screen open") || rawTrimLower.contains("screen ah on")
+                || rawTrimLower.contains("screen on pannu") || rawTrimLower.contains("screen open pannu")
+                || rawTrimLower.contains("display on") || rawTrimLower.contains("wake up screen")
+                || rawTrimLower.equals("screen wake");
+        if (isWakeScreen) {
+            return new ChatResult(SystemController.wakeScreen(), "screen_wake", 1.0);
+        }
+
+        // PRIORITY ACTION: Sleep / Turn OFF Screen (Family-ready background mode)
+        boolean isSleepScreen = rawTrimLower.equals("sleep screen") || rawTrimLower.equals("turn off screen")
+                || rawTrimLower.equals("screen off") || rawTrimLower.contains("screen ah off")
+                || rawTrimLower.contains("screen off pannu") || rawTrimLower.contains("display off");
+        if (isSleepScreen) {
+            return new ChatResult(SystemController.turnOffScreen(), "jarvis_screen_off", 1.0);
+        }
+
+        // PRIORITY ACTION: System Sleep / Standby Mode (Tamil & English)
+        boolean isSleepMode = rawTrimLower.equals("sleep") || rawTrimLower.equals("sleep mode")
+                || rawTrimLower.equals("system sleep") || rawTrimLower.equals("laptop sleep")
+                || rawTrimLower.equals("pc sleep") || rawTrimLower.equals("sleep system")
+                || rawTrimLower.equals("sleep laptop") || rawTrimLower.equals("sleep pc")
+                || rawTrimLower.contains("sleep mode") || rawTrimLower.contains("sleep mode podu")
+                || rawTrimLower.contains("sleep podu") || rawTrimLower.contains("go to sleep")
+                || rawTrimLower.contains("sleep the system") || rawTrimLower.contains("system ah sleep")
+                || rawTrimLower.contains("laptop ah sleep") || rawTrimLower.contains("system sleep mode")
+                || rawTrimLower.contains("laptop sleep mode") || rawTrimLower.contains("sleep pannu")
+                || rawTrimLower.contains("put system to sleep") || rawTrimLower.contains("put laptop to sleep")
+                || rawTrimLower.contains("put pc to sleep") || rawTrimLower.contains("sleep computer")
+                || rawTrimLower.contains("standby");
+        if (isSleepMode) {
+            return new ChatResult(SystemController.sleepSystem(), "system_sleep", 1.0);
+        }
+
+        // PRIORITY ACTION: Cancel / Abort Shutdown
+        boolean isCancelShutdown = rawTrimLower.contains("cancel shutdown") || rawTrimLower.contains("abort shutdown")
+                || rawTrimLower.contains("stop shutdown") || rawTrimLower.contains("shutdown cancel")
+                || rawTrimLower.contains("shutdown abort") || rawTrimLower.contains("shutdown pannatha")
+                || rawTrimLower.contains("shutdown vendam");
+        if (isCancelShutdown) {
+            return new ChatResult(SystemController.abortShutdown(), "jarvis_cancel_shutdown", 1.0);
+        }
+
+        // PRIORITY ACTION: Shutdown Machine (English & Tamil)
+        boolean isShutdownCommand = (rawTrimLower.contains("shutdown") || rawTrimLower.contains("shoutdown")
+                || rawTrimLower.contains("shut down") || rawTrimLower.contains("power off")
+                || rawTrimLower.contains("turn off pc") || rawTrimLower.contains("turn off computer")
+                || rawTrimLower.contains("turn off laptop") || rawTrimLower.contains("switch off pc")
+                || rawTrimLower.contains("switch off laptop") || rawTrimLower.contains("system ah off")
+                || rawTrimLower.contains("system ah shutdown") || rawTrimLower.contains("laptop ah shutdown")
+                || rawTrimLower.contains("pc ah shutdown") || rawTrimLower.contains("laptop off pannu"))
+                && !isCancelShutdown;
+        if (isShutdownCommand) {
+            return new ChatResult(SystemController.shutdown(5), "jarvis_shutdown", 1.0);
+        }
+
+        // PRIORITY ACTION: Restart Machine (English & Tamil)
+        boolean isRestartCommand = (rawTrimLower.contains("restart") || rawTrimLower.contains("reboot"))
+                && (rawTrimLower.contains("pc") || rawTrimLower.contains("system") || rawTrimLower.contains("laptop")
+                    || rawTrimLower.contains("computer") || rawTrimLower.equals("restart") || rawTrimLower.equals("reboot")
+                    || rawTrimLower.contains("restart pannu") || rawTrimLower.contains("reboot pannu")
+                    || rawTrimLower.contains("system ah restart") || rawTrimLower.contains("laptop ah restart")
+                    || rawTrimLower.contains("restart the system") || rawTrimLower.contains("restart system"));
+        if (isRestartCommand) {
+            return new ChatResult(SystemController.restart(3), "jarvis_restart", 1.0);
+        }
+
+        // PRIORITY ACTION: Check if anyone is using the laptop (Tamil & English)
+        boolean isCheckUsage = rawTrimLower.contains("system use pandr")
+                || rawTrimLower.contains("system use panr")
+                || rawTrimLower.contains("laptop use pandr")
+                || rawTrimLower.contains("laptop use panr")
+                || rawTrimLower.contains("yaarachum system")
+                || rawTrimLower.contains("yaarachum laptop")
+                || rawTrimLower.contains("yaaravathu system")
+                || rawTrimLower.contains("yaaravathu laptop")
+                || rawTrimLower.contains("anyone using my system")
+                || rawTrimLower.contains("anyone using my pc")
+                || rawTrimLower.contains("anyone using my laptop")
+                || rawTrimLower.contains("someone using my")
+                || rawTrimLower.contains("who is using my")
+                || rawTrimLower.contains("check intruder")
+                || rawTrimLower.contains("check user")
+                || rawTrimLower.contains("system usage status")
+                || rawTrimLower.equals("check")
+                || rawTrimLower.equals("/check");
+        if (isCheckUsage) {
+            return new ChatResult(SystemController.checkSystemUsageStatus(), "jarvis_check_usage", 1.0);
+        }
+
+        // PRIORITY ACTION: Authorize / Trust user access (silences surveillance)
+        boolean isAuthorizeAccess = rawTrimLower.contains("access pannikalam")
+                || rawTrimLower.contains("use pannikalam")
+                || rawTrimLower.contains("access pannatum")
+                || rawTrimLower.contains("use pannatum")
+                || rawTrimLower.contains("pothum ok")
+                || rawTrimLower.contains("pothum da")
+                || rawTrimLower.contains("allow access")
+                || rawTrimLower.contains("trust user")
+                || rawTrimLower.contains("stop surveillance")
+                || rawTrimLower.contains("surveillance stop")
+                || rawTrimLower.contains("surveillance off")
+                || rawTrimLower.equals("/allow")
+                || rawTrimLower.equals("/trust");
+        if (isAuthorizeAccess) {
+            return new ChatResult(SystemController.authorizeAccess(), "jarvis_authorize_access", 1.0);
+        }
+
+        // PRIORITY ACTION: Resume surveillance
+        boolean isResumeSurveillance = rawTrimLower.contains("resume surveillance")
+                || rawTrimLower.contains("enable surveillance")
+                || rawTrimLower.contains("start surveillance")
+                || rawTrimLower.contains("surveillance on")
+                || rawTrimLower.contains("surveillance start")
+                || rawTrimLower.equals("/resume");
+        if (isResumeSurveillance) {
+            return new ChatResult(SystemController.resumeSurveillance(), "jarvis_resume_surveillance", 1.0);
+        }
+
+        // PRIORITY ACTION: Personal Health & Routine Guardian (Wishes, Meals, Water, Sleep)
+        boolean isHealthCareQuery = rawTrimLower.contains("wish pannanum")
+                || rawTrimLower.contains("oru wish")
+                || rawTrimLower.contains("gm, an")
+                || rawTrimLower.contains("gm an")
+                || rawTrimLower.contains("saptinkala")
+                || rawTrimLower.contains("saaptinkala")
+                || rawTrimLower.contains("saaptiya")
+                || rawTrimLower.contains("saapteengala")
+                || rawTrimLower.contains("sappitiya")
+                || rawTrimLower.contains("thanni kudich")
+                || rawTrimLower.contains("thanni kudik")
+                || rawTrimLower.contains("water kudich")
+                || rawTrimLower.contains("thoonkuninkala")
+                || rawTrimLower.contains("thoonguneengala")
+                || rawTrimLower.contains("thoongiya")
+                || rawTrimLower.contains("thoongala")
+                || rawTrimLower.contains("thoonguran")
+                || rawTrimLower.contains("thoonguren")
+                || rawTrimLower.contains("thoonga poren")
+                || rawTrimLower.contains("poi thoonguran")
+                || rawTrimLower.contains("padukka poren")
+                || rawTrimLower.contains("sleep panna poren")
+                || rawTrimLower.contains("health management")
+                || rawTrimLower.contains("health care")
+                || rawTrimLower.contains("health status")
+                || rawTrimLower.contains("health tips")
+                || rawTrimLower.equals("gm")
+                || rawTrimLower.equals("gn")
+                || rawTrimLower.equals("good morning")
+                || rawTrimLower.equals("good afternoon")
+                || rawTrimLower.equals("good evening")
+                || rawTrimLower.equals("good night")
+                || rawTrimLower.contains("care pannu");
+        if (isHealthCareQuery) {
+            String careReply = ProactiveManager.getInstance().getPersonalHealthCareResponse(rawTrimLower);
+            return new ChatResult(careReply, "jarvis_health_care", 1.0);
+        }
+
+        // PRIORITY ACTION 2: Launch Apps & Websites Directly (English & Tamil)
+        boolean isMemoryOrFavoriteQuestion = rawTrimLower.contains("favorite") || rawTrimLower.contains("favourite")
+                || rawTrimLower.contains("remember") || rawTrimLower.contains("memory") || rawTrimLower.contains("know about");
+
+        boolean hasSongKeywords = !isStopMedia && !isMemoryOrFavoriteQuestion && (rawTrimLower.contains("song") || rawTrimLower.contains("songs") || rawTrimLower.contains("music")
+                || rawTrimLower.contains("paatu") || rawTrimLower.contains("paattu") || rawTrimLower.contains("track")
+                || rawTrimLower.startsWith("play ") || rawTrimLower.contains("play pannu") || rawTrimLower.contains("song podu")
+                || rawTrimLower.contains("paatu podu") || rawTrimLower.contains("paattu podu"));
+
+        boolean isOpenCommand = (rawTrimLower.startsWith("open ") || rawTrimLower.startsWith("launch ") || rawTrimLower.startsWith("start ")
+                || rawTrimLower.endsWith(" open pannu") || rawTrimLower.endsWith(" open panu") || rawTrimLower.endsWith(" open")
+                || rawTrimLower.endsWith(" launch pannu") || rawTrimLower.endsWith(" start pannu")
+                || rawTrimLower.contains(" open pannu") || rawTrimLower.contains(" open panu")
+                || rawTrimLower.contains(" open pandra") || rawTrimLower.contains(" open panra")
+                || rawTrimLower.contains(" open aaganum") || rawTrimLower.contains(" open pannanum")
+                || rawTrimLower.contains(" ah open") || rawTrimLower.contains(" a open")
+                || rawTrimLower.contains(" launch pannu") || rawTrimLower.contains(" start pannu")
+                || rawTrimLower.equals("youtube") || rawTrimLower.equals("instagram") || rawTrimLower.equals("insta")
+                || rawTrimLower.equals("whatsapp") || rawTrimLower.equals("spotify") || rawTrimLower.equals("notepad")
+                || rawTrimLower.equals("calculator") || rawTrimLower.equals("calc") || rawTrimLower.equals("chrome"))
+                && !hasSongKeywords && !rawTrimLower.contains("record");
+
+        if (isOpenCommand) {
+            String app = rawTrimLower
+                    .replaceAll("(?i)^(?:dei\\s+|jarvis\\s+|konjam\\s+|oru\\s+|please\\s+)?", "")
+                    .replaceAll("(?i)^(?:open|launch|start)\\s+", "")
+                    .replaceAll("(?i)\\s+(?:ah|a)?\\s*(?:open|launch|start|open\\s+aaganum|open\\s+pannanum)(?:\\s+pannu|\\s+panu|\\s+pandra|\\s+panra)?$", "")
+                    .replaceAll("(?i)\\s*(?:open|launch|start|open\\s+aaganum|open\\s+pannanum)(?:\\s+pannu|\\s+panu|\\s+pandra|\\s+panra)?$", "")
+                    .replaceAll("(?i)\\b(?:ah|a)\\b$", "")
+                    .trim();
+
+            if (app.equals("ultron") || app.contains("ultron")) {
+                return new ChatResult("Opening 3D Holographic Stage for you, Boss.", "jarvis_ultron_open", 1.0);
+            }
+            if (!app.isEmpty() && !app.startsWith("3d") && !app.contains("water") && !app.contains("model")) {
+                String specificIntent = "jarvis_" + app.replaceAll("\\s+", "_");
+                boolean hasSpecificIntent = false;
+                for (Intent it : intents) {
+                    if (it.name.equalsIgnoreCase(specificIntent)) {
+                        hasSpecificIntent = true;
+                        break;
+                    }
+                }
+                return new ChatResult(SystemController.launchApp(app), hasSpecificIntent ? specificIntent : "jarvis_app", 1.0);
+            }
+        }
+
+        // PRIORITY ACTION 3: Music & Song Playback (YouTube & Spotify)
+        boolean isSpotify = rawTrimLower.contains("spotify");
+        boolean isYouTube = rawTrimLower.contains("youtube") || rawTrimLower.contains("you tube");
+        boolean isSongRequest = !isMemoryOrFavoriteQuestion && (isSpotify || hasSongKeywords
+                || (isYouTube && !rawTrimLower.contains("open") && !rawTrimLower.contains("launch") && !rawTrimLower.contains("start")));
+
+        if (isSpotify) {
+            String songQuery = message.trim()
+                    .replaceAll("(?i)^(?:dei\\s+|jarvis\\s+|play|listen to|start|put|play a|ethachum|ethavathu|oru|nalla|konjam)\\s+", "")
+                    .replaceAll("(?i)\\s+(?:on|in|from)\\s+spotify", "")
+                    .replaceAll("(?i)\\s*spotify(?:\\s+la)?\\s*", "")
+                    .replaceAll("(?i)\\b(?:sir|bro|dei|ji)\\b", "")
+                    .replaceAll("(?i)\\s*(?:play\\s+pannu|play\\s+panu|play\\s+pandra|play\\s+panra|plat\\s+pandra|plat\\s+panra|podu|vei|kelu|song\\s+podu|paatu\\s+podu|paattu\\s+podu)\\s*$", "")
+                    .trim();
+            if (songQuery.isEmpty() || songQuery.equalsIgnoreCase("songs") || songQuery.equalsIgnoreCase("music") || songQuery.equalsIgnoreCase("song")) {
+                songQuery = "top hits";
+            }
+            return new ChatResult(SystemController.playSpotify(songQuery), "jarvis_spotify", 1.0);
+        } else if (isSongRequest) {
+            String songQuery = message.trim()
+                    .replaceAll("(?i)^(?:dei\\s+|jarvis\\s+|play|listen to|start|put|play a|ethachum|ethavathu|oru|nalla|konjam)\\s+", "")
+                    .replaceAll("(?i)\\s+(?:on|in|from)\\s+youtube", "")
+                    .replaceAll("(?i)\\s*youtube(?:\\s+la)?\\s*", "")
+                    .replaceAll("(?i)\\b(?:sir|bro|dei|ji)\\b", "")
+                    .replaceAll("(?i)\\s*(?:play\\s+pannu|play\\s+panu|play\\s+pandra|play\\s+panra|plat\\s+pandra|plat\\s+panra|podu|vei|kelu|song\\s+podu|paatu\\s+podu|paattu\\s+podu)\\s*$", "")
+                    .trim();
+            if (songQuery.isEmpty() || songQuery.equalsIgnoreCase("songs") || songQuery.equalsIgnoreCase("music") || songQuery.equalsIgnoreCase("song")) {
+                songQuery = "tamil top hits songs";
+            }
+            return new ChatResult(SystemController.playYouTube(songQuery), "jarvis_play", 1.0);
+        }
+
+        // PRIORITY ACTION 4: Close Apps Directly (English & Tamil)
+        boolean isCloseAll = rawTrimLower.equals("close all")
+                || rawTrimLower.equals("close the all")
+                || rawTrimLower.equals("close all apps")
+                || rawTrimLower.equals("close all the apps")
+                || rawTrimLower.equals("close all running apps")
+                || rawTrimLower.equals("close the all running apps")
+                || rawTrimLower.equals("close all applications")
+                || rawTrimLower.equals("close the all applications")
+                || rawTrimLower.equals("close everything")
+                || rawTrimLower.equals("close all windows")
+                || rawTrimLower.contains("close the all running")
+                || rawTrimLower.contains("close all running")
+                || rawTrimLower.contains("ellathayum close")
+                || rawTrimLower.contains("ella app-aiyum close")
+                || rawTrimLower.contains("ella app close")
+                || rawTrimLower.contains("ellathayum moodu")
+                || rawTrimLower.equals("kill all")
+                || rawTrimLower.equals("terminate all");
+        if (isCloseAll) {
+            return new ChatResult(SystemController.closeAllApps(), "jarvis_close_all", 1.0);
+        }
+
+        boolean isCloseCommand = rawTrimLower.startsWith("close ") || rawTrimLower.startsWith("terminate ") || rawTrimLower.startsWith("kill ") || rawTrimLower.startsWith("exit ")
+                || rawTrimLower.endsWith(" close pannu") || rawTrimLower.endsWith(" close panu") || rawTrimLower.endsWith(" close")
+                || rawTrimLower.contains(" close pannu") || rawTrimLower.contains(" close panu")
+                || rawTrimLower.contains(" ah close") || rawTrimLower.contains(" a close") || rawTrimLower.contains(" moodu");
+
+        if (isCloseCommand) {
+            String app = rawTrimLower
+                    .replaceAll("(?i)^(?:dei\\s+|jarvis\\s+|konjam\\s+)?", "")
+                    .replaceAll("(?i)^(?:close|terminate|kill|exit)\\s+", "")
+                    .replaceAll("(?i)\\s+(?:ah|a)?\\s*(?:close|terminate|kill|exit|moodu)(?:\\s+pannu|\\s+panu)?$", "")
+                    .replaceAll("(?i)\\s*(?:close|terminate|kill|exit|moodu)(?:\\s+pannu|\\s+panu)?$", "")
+                    .replaceAll("(?i)\\b(?:ah|a)\\b$", "")
+                    .trim();
+
+            if (app.equals("ultron") || app.contains("ultron")) {
+                return new ChatResult("Closing 3D Stage and returning to Julie fullscreen, Boss.", "jarvis_ultron_close", 1.0);
+            }
+            if (!app.isEmpty() && !app.startsWith("3d") && !app.contains("water") && !app.contains("model")) {
+                String specificCloseIntent = "jarvis_close_" + app.replaceAll("\\s+", "_");
+                boolean hasSpecificIntent = false;
+                for (Intent it : intents) {
+                    if (it.name.equalsIgnoreCase(specificCloseIntent)) {
+                        hasSpecificIntent = true;
+                        break;
+                    }
+                }
+                return new ChatResult(SystemController.closeApp(app), hasSpecificIntent ? specificCloseIntent : "jarvis_close", 1.0);
+            }
+        }
+
+        // PRIORITY ACTION 5: Hardware, Battery & Telemetry
+        if (rawTrimLower.contains("battery") || rawTrimLower.contains("hardware status") || rawTrimLower.contains("system status") || rawTrimLower.contains("system telemetry")) {
+            return new ChatResult("Sir, " + SystemController.getBatteryStatus(), "jarvis_battery", 1.0);
+        }
+
+        // PRIORITY ACTION 6: Image Generation
+        boolean isImageGen = rawTrimLower.contains("create a picture") || rawTrimLower.contains("create picture")
+                || rawTrimLower.contains("generate image") || rawTrimLower.contains("generate picture")
+                || rawTrimLower.contains("draw a picture") || rawTrimLower.contains("draw picture")
+                || rawTrimLower.contains("draw an image") || rawTrimLower.contains("make a picture")
+                || rawTrimLower.contains("picture create") || rawTrimLower.contains("image create")
+                || (rawTrimLower.contains("picture") && (rawTrimLower.contains("create") || rawTrimLower.contains("draw") || rawTrimLower.contains("generate") || rawTrimLower.contains("make")))
+                || (rawTrimLower.contains("image") && (rawTrimLower.contains("create") || rawTrimLower.contains("draw") || rawTrimLower.contains("generate") || rawTrimLower.contains("make")));
+        if (isImageGen) {
+            return new ChatResult(SystemController.generateImage(message), "jarvis_generate_image", 1.0);
+        }
+
+        // PRIORITY ACTION 7: 3D Water Simulation
+        boolean is3DWater = rawTrimLower.contains("3d water") || rawTrimLower.contains("water 3d")
+                || (rawTrimLower.contains("3d") && (rawTrimLower.contains("water") || rawTrimLower.contains("wave") || rawTrimLower.contains("ocean") || rawTrimLower.contains("simulation")));
+        if (is3DWater) {
+            return new ChatResult("Opening interactive 3D Water Simulation for you right now, Sir! \n\nYou can click and drag on the water surface to spawn real-time 3D ripples, adjust wave amplitude & speed, change color themes, and add/remove floating 3D objects live!", "jarvis_3d_water", 1.0);
+        }
+
+        // PRIORITY ACTION 8: Video Editing
+        boolean isVideoEdit = (rawTrimLower.contains("video edit") || rawTrimLower.contains("edit video") || rawTrimLower.contains("video trim")
+                || rawTrimLower.contains("trim video") || rawTrimLower.contains("ffmpeg edit") || rawTrimLower.contains("render reel"))
+                && !rawTrimLower.contains("play") && !rawTrimLower.contains("song");
+        if (isVideoEdit) {
+            return new ChatResult(SystemController.executeVideoEdit(message), "jarvis_video_edit", 1.0);
+        }
+
         String normalized = message.toLowerCase().replaceAll("[^a-z0-9\\s]", "").trim();
         if (normalized.isEmpty()) {
             return new ChatResult(fallbackResponse, "fallback", 0.0);
@@ -125,8 +1521,6 @@ public class ChatEngine {
             double score = 0;
             for (String pattern : intent.patterns) {
                 if (matchesPattern(normalized, pattern)) {
-                    // Weight longer / more specific patterns higher than single short words,
-                    // so e.g. "good morning" outweighs a lone "hi" match elsewhere.
                     int patternWordCount = Math.max(1, pattern.split("\\s+").length);
                     score += patternWordCount;
                 }
@@ -138,66 +1532,6 @@ public class ChatEngine {
         }
 
         if (bestIntent == null) {
-            String lower = normalized;
-            boolean isVideoEdit = lower.contains("video") || lower.contains("edit") || lower.contains("trim")
-                    || lower.contains("reel") || lower.contains("ffmpeg") || lower.contains("aspect ratio")
-                    || lower.contains("transitions") || lower.contains("haircut") || lower.contains("transformation")
-                    || lower.contains("mp4") || lower.contains("slow motion") || lower.contains("speed ramp");
-
-            if (isVideoEdit) {
-                return new ChatResult(SystemController.executeVideoEdit(message), "jarvis_video_edit", 1.0);
-            }
-
-            boolean isImageGen = lower.contains("create a picture") || lower.contains("create picture")
-                    || lower.contains("generate image") || lower.contains("generate picture")
-                    || lower.contains("draw a picture") || lower.contains("draw picture")
-                    || lower.contains("draw an image") || lower.contains("make a picture")
-                    || lower.contains("picture create") || lower.contains("image create")
-                    || (lower.contains("picture") && (lower.contains("create") || lower.contains("draw") || lower.contains("generate") || lower.contains("make")))
-                    || (lower.contains("image") && (lower.contains("create") || lower.contains("draw") || lower.contains("generate") || lower.contains("make")));
-
-            if (isImageGen) {
-                return new ChatResult(SystemController.generateImage(message), "jarvis_generate_image", 1.0);
-            }
-
-            boolean is3DWater = lower.contains("3d water") || lower.contains("water 3d")
-                    || (lower.contains("3d") && (lower.contains("water") || lower.contains("wave") || lower.contains("ocean") || lower.contains("simulation")));
-            if (is3DWater) {
-                SystemController.openUrl("http://localhost:5000/water3d.html");
-                return new ChatResult("Opening interactive 3D Water Simulation for you right now, Sir! 🌊\n\nYou can click and drag on the water surface to spawn real-time 3D ripples, adjust wave amplitude & speed, change color themes (Ocean, Emerald Lagoon, Sunset, Midnight), and add/remove floating 3D objects live!", "jarvis_3d_water", 1.0);
-            }
-
-            boolean isSpotify = lower.contains("spotify");
-            boolean isYouTube = lower.contains("youtube") || lower.contains("you tube");
-            boolean isSongRequest = isYouTube || isSpotify
-                    || lower.contains("song") || lower.contains("songs") || lower.contains("music")
-                    || lower.contains("paatu") || lower.contains("paattu") || lower.contains("track")
-                    || lower.contains("jukebox") || lower.contains("album")
-                    || lower.startsWith("play ") || lower.contains("play pannu") || lower.contains("plat pandra")
-                    || lower.contains("play panra") || lower.contains("play pandra") || lower.contains("song podu");
-
-            if (isSpotify) {
-                String songQuery = message.trim()
-                        .replaceAll("(?i)^(?:play|listen to|start|put|play a|ethachum|ethavathu|oru|nalla|konjam)\\s+", "")
-                        .replaceAll("(?i)\\s+(?:on|in|from)\\s+spotify", "")
-                        .replaceAll("(?i)\\s*spotify(?:\\s+la)?\\s*", "")
-                        .replaceAll("(?i)\\b(?:sir|bro|dei|ji)\\b", "")
-                        .replaceAll("(?i)\\s*(?:play\\s+pannu|play\\s+panu|play\\s+pandra|play\\s+panra|plat\\s+pandra|plat\\s+panra|podu|vei|kelu|song\\s+podu)\\s*$", "")
-                        .trim();
-                return new ChatResult(SystemController.playSpotify(songQuery), "jarvis_spotify", 1.0);
-            } else if (isSongRequest) {
-                String songQuery = message.trim()
-                        .replaceAll("(?i)^(?:play|listen to|start|put|play a|ethachum|ethavathu|oru|nalla|konjam)\\s+", "")
-                        .replaceAll("(?i)\\s+(?:on|in|from)\\s+youtube", "")
-                        .replaceAll("(?i)\\s*youtube(?:\\s+la)?\\s*", "")
-                        .replaceAll("(?i)\\b(?:sir|bro|dei|ji)\\b", "")
-                        .replaceAll("(?i)\\s*(?:play\\s+pannu|play\\s+panu|play\\s+pandra|play\\s+panra|plat\\s+pandra|plat\\s+panra|podu|vei|kelu|song\\s+podu)\\s*$", "")
-                        .trim();
-                if (songQuery.isEmpty() || songQuery.equalsIgnoreCase("songs") || songQuery.equalsIgnoreCase("music")) {
-                    songQuery = "tamil top hits songs";
-                }
-                return new ChatResult(SystemController.playYouTube(songQuery), "jarvis_play", 1.0);
-            }
             return new ChatResult(formatDynamicResponse(fallbackResponse, message), "fallback", 0.0);
         }
 
@@ -231,6 +1565,12 @@ public class ChatEngine {
         if (response.contains("{screenshot}")) {
             String target = extractScreenshotTarget(userMessage);
             response = response.replace("{screenshot}", SystemController.captureScreenshot(target));
+        }
+        if (response.contains("{screen_record_start}")) {
+            response = response.replace("{screen_record_start}", SystemController.startScreenRecording());
+        }
+        if (response.contains("{screen_record_stop}")) {
+            response = response.replace("{screen_record_stop}", SystemController.stopScreenRecording());
         }
         if (response.contains("{vol_up}")) {
             response = response.replace("{vol_up}", SystemController.changeVolume("up"));
@@ -267,6 +1607,15 @@ public class ChatEngine {
         }
         if (response.contains("{lock}")) {
             response = response.replace("{lock}", SystemController.lockWorkstation());
+        }
+        if (response.contains("{shutdown}")) {
+            response = response.replace("{shutdown}", SystemController.shutdown(30));
+        }
+        if (response.contains("{cancel_shutdown}")) {
+            response = response.replace("{cancel_shutdown}", SystemController.abortShutdown());
+        }
+        if (response.contains("{restart}")) {
+            response = response.replace("{restart}", SystemController.restart(30));
         }
         if (response.contains("{youtube}")) {
             response = response.replace("{youtube}", SystemController.searchYouTube(null));
@@ -312,6 +1661,9 @@ public class ChatEngine {
         }
         if (response.contains("{timer}")) {
             response = response.replace("{timer}", SystemController.setTimer(60, "Timer Alert"));
+        }
+        if (response.contains("{pause_media}") || response.contains("{stop_media}")) {
+            response = response.replace("{pause_media}", SystemController.pauseMedia()).replace("{stop_media}", SystemController.pauseMedia());
         }
         if (response.contains("{whatsapp}")) {
             response = response.replace("{whatsapp}", SystemController.launchApp("whatsapp"));

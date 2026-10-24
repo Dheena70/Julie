@@ -1,10 +1,10 @@
 intent,patterns,response
-greeting,hi|hello|hey|good morning|good evening|good afternoon|vanakkam|hi da|hello da|enna da|eppadi irukka,At your service, Sir. How may I assist you today? ;; Good day, Sir. All systems are operational. What task shall we tackle? ;; Greetings, Sir. JARVIS is online and ready for your command.
-goodbye,bye|goodbye|see you|exit|quit|poitu varen|poren da|paakalam,Standing by, Sir. Have a great day ahead. ;; Powering down active processes. Goodbye, Sir!
-thanks,thanks|thank you|thx|appreciate it|nandri|thanks da|romba nandri,Always at your service, Sir! ;; Anytime, Sir. Let me know if you need anything else.
-identity,who are you|what are you|your name|nee yaru|un peru enna|neenga yaru,I am JARVIS (DevBot), your personal AI assistant created by Dheena. I have full control over your Windows laptop to execute any task, manage files, open applications, adjust system settings, and assist you with anything you require, Sir.
-capabilities,what can you do|help|what do you do|nee ennalam pannuva|enna panna mudiyum|un capability enna|nee enna panuva|nee eppadi help pannuva,Sir, I am your personal JARVIS assistant with full laptop control. I can: 1. Execute any PowerShell / system task 2. Launch apps (Notepad, Calculator, VS Code, Chrome, Spotify, etc.) 3. Control volume and hotkeys (Win+D, Alt+Tab) 4. Take screenshots & check battery / disk diagnostics 5. Create notes and folders on your Desktop 6. Play YouTube videos and search Google 7. Answer any programming, technical, or conversational question via Gemini AI!
-creator,who made you|who created you|your developer|who built you|unna yaru banachanga|unna yaru create pannanga|un developer yaru,I was built by Dheena as an autonomous Jarvis-style Personal AI Assistant with complete Windows OS automation capabilities.
+greeting,hi|hello|hey|good morning|good evening|good afternoon|vanakkam|hi da|hello da|enna da|eppadi irukka,At your service, Boss. How may I assist you today? ;; Good day, Boss. All systems are operational. What task shall we tackle? ;; Greetings, Boss. Julie is online and ready for your command.
+goodbye,bye|goodbye|see you|exit|quit|poitu varen|poren da|paakalam,Standing by, Boss. Have a great day ahead. ;; Powering down active processes. Goodbye, Boss!
+thanks,thanks|thank you|thx|appreciate it|nandri|thanks da|romba nandri,Always at your service, Boss! ;; Anytime, Boss. Let me know if you need anything else.
+identity,who are you|what are you|your name|nee yaru|un peru enna|neenga yaru,I am Julie, your personal AI assistant created by Dheena. I have full control over your Windows laptop to execute any task, manage files, open applications, adjust system settings, and assist you with anything you require, Boss.
+capabilities,what can you do|help|what do you do|nee ennalam pannuva|enna panna mudiyum|un capability enna|nee enna panuva|nee eppadi help pannuva,Boss, I am your personal Julie assistant with full laptop control. I can: 1. Execute any PowerShell / system task 2. Launch apps (Notepad, Calculator, VS Code, Chrome, Spotify, etc.) 3. Control volume and hotkeys (Win+D, Alt+Tab) 4. Take screenshots & check battery / disk diagnostics 5. Create notes and folders on your Desktop 6. Play YouTube videos and search Google 7. Answer any programming, technical, or conversational question via Gemini AI!
+creator,who made you|who created you|your developer|who built you|unna yaru banachanga|unna yaru create pannanga|un developer yaru,I was built by Dheena as an autonomous Julie Personal AI Assistant with complete Windows OS automation capabilities.
 weather,weather|rain|sunny|temperature|mazhai|kaalanilai|veyil,I don't have live weather access right now, but I can be connected to a weather API in a future version!
 time,what time is it|current time|date today|today date|current date|time enna|ipo time enna|indha naaku date enna,The current time and date is {time}.
 joke,tell me a joke|make me laugh|joke|another joke|one more joke|next joke|tell me another joke|oru joke sollu|sirikka vekku|innoru joke,Why do cows wear bells? Because their horns don't work! ;; My wife told me to stop impersonating a flamingo. So I had to put my foot down! ;; Why don't scientists trust atoms? Because they make up everything! ;; What do you call a fake noodle? An impasta! ;; Why did the scarecrow win an award? Because he was outstanding in his field! ;; Why do Java developers wear glasses? Because they don't C#! ;; A SQL query walks into a bar, walks up to two tables, and asks: 'Can I join you?' ;; What do you call a bear with no teeth? A gummy bear! ;; Why did the bicycle fall over? Because it was two-tired! ;; Why do programmers prefer dark mode? Because light attracts bugs! ;; Why did the math book look sad? Because it had too many problems!
@@ -14,6 +14,8 @@ jarvis_battery,battery|battery status|battery percentage|check battery|how much 
 jarvis_disk,disk space|hard disk|c drive space|storage space|storage status|free disk space,Sir, {disk}
 jarvis_sysinfo,system specs|system info|system status|ram info|cpu info,Sir, {sysinfo}
 jarvis_screenshot,take screenshot|screenshot|capture screen|screen shot|snap screen,Sir, {screenshot}
+jarvis_screen_record_start,start screen recording|screen record|screenrecord|record screen|record my screen|screen recording|screen record pannu|screen recording pannu|start recording screen|start screen record|screen record panna sonna,Sir, {screen_record_start}
+jarvis_screen_record_stop,stop screen recording|stop recording|stop screen record|stop record|end screen recording|stop recording screen|recording stop pannu|recording niruthu,Sir, {screen_record_stop}
 jarvis_vol_up,volume up|increase volume|louder|sound up|raise volume,{vol_up}
 jarvis_vol_down,volume down|decrease volume|lower volume|sound down|reduce volume,{vol_down}
 jarvis_mute,mute|unmute|mute sound|mute audio|silent,Sir, {vol_mute}
@@ -25,8 +27,11 @@ jarvis_cmd,open cmd|open command prompt|open terminal|launch cmd|start cmd,{cmd}
 jarvis_settings,open settings|windows settings|launch settings|open setting,{settings}
 jarvis_downloads,open downloads|downloads folder|show downloads|open download,{downloads}
 jarvis_desktop,open desktop|desktop folder|show desktop,{desktop}
-jarvis_youtube,open youtube|launch youtube|start youtube|youtube open,{youtube}
-jarvis_lock,lock laptop|lock pc|screen lock|lock screen|lock computer,{lock}
+jarvis_youtube,open youtube|launch youtube|start youtube|youtube open|youtube open pannu|youtube ah open pannu|youtube a open pannu|youtube open panu|youtube,{youtube}
+jarvis_lock,lock|lock system|lock laptop|lock pc|screen lock|lock screen|lock computer|system ah lock pannu|system lock|laptop lock|pc ah lock pannu,{lock}
+jarvis_shutdown,shutdown|shoutdown|shut down|shutdown system|shutdown pc|shutdown laptop|power off|system ah shutdown pannu|system ah shoutdown pannu|turn off pc|turn off computer|system ah off pannu|laptop off pannu,{shutdown}
+jarvis_cancel_shutdown,cancel shutdown|abort shutdown|stop shutdown|shutdown cancel|shutdown stop|shutdown pannatha|shutdown vendam,{cancel_shutdown}
+jarvis_restart,restart|restart pc|restart system|restart laptop|reboot|system ah restart pannu|pc ah restart pannu,{restart}
 jarvis_wifi_off,turn off wifi|disable wifi|switch off wifi|wifi off|wifi off pannu|wifi-a off pannu,{wifi_off}
 jarvis_wifi_on,turn on wifi|enable wifi|switch on wifi|wifi on|wifi on pannu|wifi-a on pannu,{wifi_on}
 jarvis_bt_off,turn off bluetooth|disable bluetooth|switch off bluetooth|bluetooth off|bluetooth off pannu,{bt_off}
@@ -43,7 +48,7 @@ jarvis_alarm,set alarm|set an alarm|open alarm|open clock|alarm vekku|alarm set 
 jarvis_timer,set timer|set a timer|timer vekku|timer set pannu|start timer|timer,{timer}
 jarvis_whatsapp,open whatsapp|launch whatsapp|start whatsapp|whatsapp open|whatsapp open pannu,{whatsapp}
 jarvis_telegram,open telegram|launch telegram|start telegram|telegram open|telegram open pannu,{telegram}
-jarvis_instagram,open instagram|launch instagram|start instagram|instagram open|instagram open pannu,{instagram}
+jarvis_instagram,open instagram|launch instagram|start instagram|instagram open|instagram open pannu|instagram ah open pannu|instagram a open pannu|instagram open panu|insta open pannu|insta ah open pannu|insta|instagram,{instagram}
 jarvis_chatgpt,open chatgpt|launch chatgpt|start chatgpt|chatgpt open|chatgpt open pannu,{chatgpt}
 jarvis_vlc,open vlc|launch vlc|start vlc|open vlc player|vlc open|vlc open pannu,{vlc}
 jarvis_word,open word|launch word|start word|open ms word|word open,{word}

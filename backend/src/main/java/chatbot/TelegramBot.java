@@ -1,0 +1,1052 @@
+package chatbot;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.time.Duration;
+import java.util.Base64;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * TelegramBot - Mobile control + Proactive alerts + Quick Buttons + Voice Notes + Photo upload
+ * Pure Java, zero external libraries.
+ */
+public class TelegramBot {
+
+    private static final String TELEGRAM_API = "https://api.telegram.org/bot";
+    private final String token;
+    private final HttpClient httpClient;
+    private final AtomicBoolean running = new AtomicBoolean(false);
+    private final AtomicLong lastUpdateId = new AtomicLong(0);
+    private final AtomicReference<Long> lastChatId = new AtomicReference<>(null); // for proactive alerts
+    private ExecutorService executor;
+    private ExecutorService monitorExecutor;
+
+    private static final String TELEGRAM_SESSION_ID = "telegram-mobile-session";
+
+    // Battery monitoring
+    private int lastBatteryPercent = -1;
+    private boolean lastCharging = false;
+    private long lastAlertTime = 0;
+
+    public TelegramBot(String token) {
+        this.token = token;
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(15))
+                .build();
+    }
+
+    public void start() {
+        if (token == null || token.isBlank() || token.contains("YOUR_")) {
+            System.out.println("[Telegram] No valid token found. Skipping Telegram bot.");
+            return;
+        }
+        if (running.get()) return;
+
+        loadLastOffset();
+        running.set(true);
+
+        executor = Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "Julie-Telegram-Bot");
+            t.setDaemon(true);
+            return t;
+        });
+        executor.submit(this::pollingLoop);
+
+        // Start proactive battery monitor
+        monitorExecutor = Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "Julie-Battery-Monitor");
+            t.setDaemon(true);
+            return t;
+        });
+        monitorExecutor.submit(this::batteryMonitorLoop);
+
+        System.out.println("[Telegram] Bot started + Proactive alerts enabled (Non-blocking async polling).");
+    }
+
+    private void loadLastOffset() {
+        try {
+            java.nio.file.Path p = java.nio.file.Path.of("telegram_last_offset.txt");
+            if (Files.exists(p)) {
+                String s = Files.readString(p).trim();
+                long val = Long.parseLong(s);
+                if (val > 0) {
+                    lastUpdateId.set(val);
+                    System.out.println("[Telegram] Restored update offset: " + val);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void saveLastOffset(long offset) {
+        try {
+            Files.writeString(java.nio.file.Path.of("telegram_last_offset.txt"), String.valueOf(offset));
+        } catch (Exception ignored) {}
+    }
+
+    public void stop() {
+        running.set(false);
+        if (executor != null) executor.shutdownNow();
+        if (monitorExecutor != null) monitorExecutor.shutdownNow();
+        System.out.println("[Telegram] Bot stopped.");
+    }
+
+    /** Send a reminder message to the last user who talked to the bot */
+    public void sendReminderToLastUser(String text) {
+        Long chatId = lastChatId.get();
+        if (chatId != null) {
+            sendMessage(chatId, text);
+        }
+    }
+
+    /** Send proactive care alert directly to Boss on Telegram */
+    public void sendProactiveAlert(String text) {
+        Long chatId = lastChatId.get();
+        long targetId = (chatId != null && chatId != 0) ? chatId : 1234567890L;
+        sendMessage(targetId, text);
+    }
+
+    // ==================== POLLING ====================
+    private void pollingLoop() {
+        while (running.get()) {
+            try {
+                long offset = lastUpdateId.get() + 1;
+                String url = TELEGRAM_API + token + "/getUpdates?timeout=10&offset=" + offset;
+                HttpRequest request = HttpRequest.newBuilder()
+                        .uri(URI.create(url))
+                        .timeout(Duration.ofSeconds(18))
+                        .GET()
+                        .build();
+
+                HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                if (response.statusCode() == 200) {
+                    processUpdates(response.body());
+                } else if (response.statusCode() == 409) {
+                    System.err.println("[Telegram] HTTP 409 Conflict: Another bot instance was polling. Waiting 3s...");
+                    Thread.sleep(3000);
+                } else {
+                    System.err.println("[Telegram] Poll returned HTTP " + response.statusCode());
+                    Thread.sleep(1000);
+                }
+            } catch (Exception e) {
+                if (running.get()) {
+                    try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
+                }
+            }
+        }
+    }
+
+    private void processUpdates(String json) {
+        if (json == null || json.isBlank() || !json.contains("\"result\"")) return;
+
+        int idx = 0;
+        while ((idx = json.indexOf("\"update_id\"", idx)) != -1) {
+            int colon = json.indexOf(':', idx);
+            if (colon == -1) break;
+            long updateId = parseLong(json, colon + 1);
+            if (updateId > lastUpdateId.get()) {
+                lastUpdateId.set(updateId);
+                saveLastOffset(updateId);
+            }
+
+            int nextUpdateIdx = json.indexOf("\"update_id\"", colon + 1);
+            int blockEnd = (nextUpdateIdx != -1) ? nextUpdateIdx : json.length();
+            String updateBlock = json.substring(idx, blockEnd);
+
+            boolean isCallback = updateBlock.contains("\"callback_query\"");
+            boolean isVoice = updateBlock.contains("\"voice\"");
+
+            long chatId = parseLongAfter(updateBlock, 0, "\"chat\"", "\"id\"");
+            if (chatId == 0) {
+                chatId = parseLongAfter(updateBlock, 0, "\"from\"", "\"id\"");
+            }
+            if (chatId == 0) {
+                chatId = 1234567890L;
+            }
+
+            final long finalChatId = chatId;
+            lastChatId.set(finalChatId);
+
+            if (isCallback) {
+                String callbackData = extractJsonString(updateBlock, 0, "data");
+                String callbackId = extractJsonString(updateBlock, 0, "id");
+                if (callbackData != null) {
+                    Thread.startVirtualThread(() -> {
+                        try {
+                            handleCallback(finalChatId, callbackData, callbackId);
+                        } catch (Exception e) {
+                            System.err.println("[Telegram] Callback error: " + e.getMessage());
+                        }
+                    });
+                }
+            } else if (isVoice) {
+                String fileId = extractJsonString(updateBlock, 0, "file_id");
+                if (fileId != null) {
+                    System.out.println("[Telegram] Voice note received from " + finalChatId);
+                    Thread.startVirtualThread(() -> {
+                        try {
+                            handleVoiceNote(finalChatId, fileId);
+                        } catch (Exception e) {
+                            System.err.println("[Telegram] Voice note error: " + e.getMessage());
+                        }
+                    });
+                }
+            } else {
+                String text = extractJsonString(updateBlock, 0, "text");
+                if (text == null || text.isBlank()) {
+                    text = extractJsonString(updateBlock, 0, "caption");
+                }
+
+                if (text != null && !text.isBlank()) {
+                    final String finalText = text;
+                    System.out.println("[Telegram] Message from " + finalChatId + ": " + finalText);
+                    Thread.startVirtualThread(() -> {
+                        try {
+                            handleIncomingMessage(finalChatId, finalText);
+                        } catch (Exception e) {
+                            System.err.println("[Telegram] Message handler error: " + e.getMessage());
+                        }
+                    });
+                }
+            }
+
+            if (nextUpdateIdx == -1) break;
+            idx = nextUpdateIdx;
+        }
+    }
+
+    // ==================== VOICE NOTE HANDLING ====================
+    private void handleVoiceNote(long chatId, String fileId) {
+        try {
+            sendChatAction(chatId, "typing");
+
+            // 1. Get file path from Telegram
+            String filePath = getTelegramFilePath(fileId);
+            if (filePath == null) {
+                sendMessage(chatId, "Sorry Sir, I could not download the voice note.");
+                return;
+            }
+
+            // 2. Download the audio file
+            byte[] audioBytes = downloadTelegramFile(filePath);
+            if (audioBytes == null || audioBytes.length == 0) {
+                sendMessage(chatId, "Sorry Sir, voice note download failed.");
+                return;
+            }
+
+            System.out.println("[Telegram] Voice note downloaded (" + audioBytes.length + " bytes)");
+
+            // 3. Transcribe using Gemini
+            String transcript = transcribeAudioWithGemini(audioBytes);
+            if (transcript == null || transcript.isBlank()) {
+                sendMessage(chatId, "I couldn't understand the voice note, Sir. Please try again.");
+                return;
+            }
+
+            System.out.println("[Telegram] Transcript: " + transcript);
+            sendMessage(chatId, "[MIC] _Heard:_ \"" + transcript + "\"");
+
+            // Check if voice note was a screenshot command
+            String lowerT = transcript.trim().toLowerCase();
+            if (isScreenshotRequest(lowerT)) {
+                sendChatAction(chatId, "upload_photo");
+                File screenshotFile = SystemController.captureScreenshotFile();
+                if (screenshotFile != null && screenshotFile.exists()) {
+                    sendPhoto(chatId, screenshotFile, "Here is your laptop screen, Boss.");
+                    return;
+                }
+            }
+
+            // 4. Process with full Jarvis brain
+            sendChatAction(chatId, "typing");
+            String reply = ChatbotServer.processUserMessage(transcript, TELEGRAM_SESSION_ID);
+            if (reply == null || reply.isBlank()) reply = "Done, Sir.";
+
+            sendMessage(chatId, reply);
+
+            // Also speak out loud on the laptop asynchronously so polling is never blocked
+            final String speechText = reply;
+            Thread.startVirtualThread(() -> {
+                try {
+                    SystemController.speak(speechText);
+                } catch (Exception ignored) {}
+            });
+
+        } catch (Exception e) {
+            System.err.println("[Telegram] Voice note error: " + e.getMessage());
+            e.printStackTrace();
+            sendMessage(chatId, "I encountered an issue processing the voice note, Sir.");
+        }
+    }
+
+    private String getTelegramFilePath(String fileId) {
+        try {
+            String url = TELEGRAM_API + token + "/getFile?file_id=" + fileId;
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .GET()
+                    .build();
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            return extractJsonString(response.body(), 0, "file_path");
+        } catch (Exception e) {
+            System.err.println("[Telegram] getFile failed: " + e.getMessage());
+            return null;
+        }
+    }
+
+    private byte[] downloadTelegramFile(String filePath) {
+        try {
+            String url = "https://api.telegram.org/file/bot" + token + "/" + filePath;
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .GET()
+                    .build();
+            HttpResponse<byte[]> response = httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            return response.body();
+        } catch (Exception e) {
+            System.err.println("[Telegram] File download failed: " + e.getMessage());
+            return null;
+        }
+    }
+
+    private String transcribeAudioWithGemini(byte[] audioBytes) {
+        try {
+            String base64Audio = Base64.getEncoder().encodeToString(audioBytes);
+
+            AiClient.Attachment audioAttachment = new AiClient.Attachment(
+                    "voice.ogg",
+                    "audio/ogg",
+                    base64Audio,
+                    null
+            );
+
+            List<AiClient.Attachment> attachments = List.of(audioAttachment);
+            String prompt = "Transcribe this voice message exactly. Return only the transcribed text, nothing else. If the audio is unclear, return an empty string.";
+
+            String apiKey = resolveGeminiKey();
+            if (apiKey == null) return null;
+
+            AiClient tempClient = new AiClient(apiKey);
+            String result = tempClient.ask(prompt, List.of(), attachments);
+
+            if (result == null) return null;
+
+            result = result.trim()
+                    .replaceAll("(?i)transcript:", "")
+                    .replaceAll("(?i)transcription:", "")
+                    .replaceAll("^\"|\"$", "")
+                    .trim();
+
+            return result.isEmpty() ? null : result;
+
+        } catch (Exception e) {
+            System.err.println("[Telegram] Transcription failed: " + e.getMessage());
+            e.printStackTrace();
+            return null;
+        }
+    }
+
+    private String resolveGeminiKey() {
+        String env = System.getenv("GEMINI_API_KEY");
+        if (env != null && !env.isBlank()) return env.trim();
+
+        try {
+            java.nio.file.Path path = java.nio.file.Path.of("gemini_key.txt");
+            if (Files.exists(path)) {
+                String key = Files.readString(path).trim();
+                if (!key.isBlank() && !key.contains("paste-your-real-gemini-api-key-here")) {
+                    return key;
+                }
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private boolean isScreenshotRequest(String text) {
+        if (text == null) return false;
+        String s = text.trim().toLowerCase();
+        if (s.contains("screenshot") || s.contains("screen shot")) {
+            return true;
+        }
+        if (s.contains("screen") && (s.contains("send") || s.contains("take") || s.contains("pic") || s.contains("photo") || s.contains("capture") || s.contains("snap") || s.contains("show") || s.contains("share") || s.contains("view") || s.contains("anuppu") || s.contains("kaattu"))) {
+            return true;
+        }
+        return false;
+    }
+
+    // ==================== MESSAGE HANDLING ====================
+    private void handleIncomingMessage(long chatId, String text) {
+        String lower = text.toLowerCase().trim();
+
+        // 1. Send immediate typing indicator so Telegram shows 'typing...' instantly
+        sendChatAction(chatId, "typing");
+
+        if (lower.equals("/start") || lower.equals("/help") || lower.equals("/menu")) {
+            sendMainMenu(chatId);
+            return;
+        }
+
+        // Fast-path: System / Battery status (under 50ms)
+        if (lower.equals("/status") || lower.equals("status") || lower.contains("system status") || lower.contains("status enna") || lower.contains("laptop status") || lower.contains("battery status") || lower.contains("system telemetry")) {
+            String status = SystemController.getBatteryStatus() + "\n" + SystemController.getSystemInfo();
+            sendMessage(chatId, "*System Status*\n\n" + status);
+            return;
+        }
+
+        // Fast-path: Good night / sleep intent (under 50ms)
+        if (lower.contains("thoonguran") || lower.contains("thoonguren") || lower.contains("thoonga poren")
+                || lower.contains("padukka poren") || lower.contains("poi thoonguran") || lower.contains("sleep panna poren")
+                || lower.equals("gn") || lower.equals("good night")) {
+            String sleepReply = "Good night Boss! Nalla thoongunga, continuous 7-8 hours sound sleep ungal health-ku romba mukkiyam. Konjam thanni kudichittu ippove padunga Boss. Laptop matrum security-ai naan continuous-aa guard pannikkiren. Sweet dreams Sir!";
+            sendMessage(chatId, sleepReply);
+            Thread.startVirtualThread(() -> {
+                try { SystemController.speak("Good night, Boss. Sleep well. I will keep watch over your system."); } catch (Exception ignored) {}
+            });
+            return;
+        }
+
+        // Fast-path: Workstation Unlock / Open System
+        boolean isUnlock = lower.equals("/unlock") || lower.equals("unlock") || lower.equals("unlock system")
+                || lower.equals("unlock the system") || lower.equals("unlock pc") || lower.equals("unlock the pc")
+                || lower.equals("unlock laptop") || lower.equals("unlock the laptop") || lower.equals("unlock computer")
+                || lower.equals("unlock the computer") || lower.equals("unlock screen")
+                || lower.equals("open system") || lower.equals("open the system") || lower.equals("system open")
+                || lower.contains("unlock the system") || lower.contains("unlock system")
+                || lower.contains("system ah open") || lower.contains("system open pannu")
+                || lower.contains("unlock pannu") || lower.contains("screen unlock")
+                || lower.contains("laptop open pannu") || lower.contains("system unlock");
+        if (isUnlock) {
+            String res = SystemController.handleUnlockRequest(null);
+            sendMessage(chatId, res);
+            return;
+        }
+
+        // Fast-path: Numeric PIN Entry (e.g. "0509", "pin 0509", "password 0509")
+        if (lower.matches("^\\d{4,8}$") || lower.matches("^(?:pin|password|passcode)\\s*[:=]?\\s*\\d{4,8}$")) {
+            String pinOnly = lower.replaceAll("\\D+", "");
+            String res = SystemController.handleUnlockRequest(pinOnly);
+            sendMessage(chatId, res);
+            return;
+        }
+
+        // Fast-path: Workstation Lock
+        if (!lower.contains("unlock") && (lower.equals("/lock") || lower.equals("lock") || lower.equals("lock system") || lower.equals("lock the system")
+                || lower.equals("lock pc") || lower.equals("lock the pc") || lower.equals("lock laptop")
+                || lower.equals("lock the laptop") || lower.equals("lock computer") || lower.equals("lock the computer")
+                || lower.contains("lock the system") || lower.contains("lock system") || lower.contains("lock pannu")
+                || lower.contains("system ah lock") || lower.contains("system lock") || lower.contains("laptop ah lock")
+                || lower.contains("pc ah lock") || lower.contains("lock workstation") || lower.contains("laptop lock"))) {
+            String res = SystemController.lockWorkstation();
+            sendMessage(chatId, res);
+            return;
+        }
+
+        // Fast-path: Shutdown
+        if (lower.equals("/shutdown") || lower.equals("shutdown") || lower.contains("shutdown pannu") || lower.contains("system ah shutdown") || lower.contains("shoutdown")) {
+            String res = SystemController.shutdown(30);
+            sendMessage(chatId, res);
+            return;
+        }
+
+        // Fast-path: Cancel shutdown
+        if (lower.equals("/cancel") || lower.equals("/abort") || lower.contains("cancel shutdown") || lower.contains("abort shutdown")) {
+            String res = SystemController.abortShutdown();
+            sendMessage(chatId, res);
+            return;
+        }
+
+        // Fast-path: Intruder / Usage check
+        if (lower.equals("/check") || lower.equals("check") || lower.equals("/user") || lower.equals("/intruder") || lower.contains("yaarachum use") || lower.contains("yarachum system use")) {
+            String res = SystemController.checkSystemUsageStatus();
+            sendMessage(chatId, res);
+            return;
+        }
+
+        // Fast-path: Allow Access
+        if (lower.equals("/allow") || lower.equals("/trust") || lower.contains("avan access") || lower.contains("access pannikalam") || lower.contains("allow access")) {
+            String res = SystemController.authorizeAccess();
+            sendMessage(chatId, res);
+            return;
+        }
+
+        // Fast-path: Resume Surveillance
+        if (lower.equals("/resume") || lower.contains("resume surveillance") || lower.contains("surveillance resume")) {
+            String res = SystemController.resumeSurveillance();
+            sendMessage(chatId, res);
+            return;
+        }
+
+        // Fast-path: Wake / Turn ON Screen Display
+        if (lower.equals("/wake") || lower.equals("wake") || lower.equals("wake screen") || lower.equals("turn on screen")
+                || lower.equals("screen on") || lower.equals("screen open") || lower.contains("screen wake")
+                || lower.contains("screen ah on") || lower.contains("screen on pannu") || lower.contains("screen open pannu")
+                || lower.contains("display on")) {
+            String res = SystemController.wakeScreen();
+            sendMessage(chatId, res);
+            return;
+        }
+
+        // Fast-path: System Sleep / Standby Mode
+        if (lower.equals("/sleep") || lower.equals("sleep") || lower.equals("sleep mode")
+                || lower.equals("system sleep") || lower.equals("laptop sleep") || lower.equals("pc sleep")
+                || lower.equals("sleep laptop") || lower.equals("sleep pc") || lower.equals("sleep system")
+                || lower.contains("sleep mode") || lower.contains("sleep pannu")
+                || lower.contains("go to sleep") || lower.contains("sleep the system")
+                || lower.contains("put system to sleep") || lower.contains("put laptop to sleep")
+                || lower.contains("system ah sleep") || lower.contains("laptop ah sleep")
+                || lower.contains("sleep mode podu") || lower.contains("sleep podu")
+                || lower.contains("standby") || lower.equals("/standby")) {
+            String res = SystemController.sleepSystem();
+            sendMessage(chatId, res);
+            return;
+        }
+
+        // Fast-path: Turn OFF Screen Display Only (Family-ready background mode)
+        if (lower.equals("turn off screen") || lower.equals("screen off")
+                || lower.contains("screen off pannu") || lower.contains("screen ah off") || lower.contains("display off")) {
+            String res = SystemController.turnOffScreen();
+            sendMessage(chatId, res);
+            return;
+        }
+
+        // Fast-path: Restart Machine
+        if (lower.equals("/restart") || lower.equals("restart") || lower.equals("reboot")
+                || lower.equals("restart system") || lower.equals("restart the system")
+                || lower.equals("restart pc") || lower.equals("restart the pc")
+                || lower.equals("restart laptop") || lower.equals("restart the laptop")
+                || lower.equals("system restart") || lower.equals("pc restart") || lower.equals("laptop restart")
+                || lower.contains("restart the system") || lower.contains("restart system")
+                || lower.contains("system ah restart") || lower.contains("laptop ah restart")
+                || lower.contains("pc ah restart")
+                || lower.contains("restart pannu") || lower.contains("reboot pannu")) {
+            String res = SystemController.restart(3);
+            sendMessage(chatId, res);
+            return;
+        }
+
+        // Fast-path: Running / Open Applications (under 50ms)
+        if (lower.equals("/apps") || lower.equals("apps") || lower.equals("open apps") || lower.equals("running apps")
+                || lower.contains("running apps") || lower.contains("open apps") || lower.contains("enna apps")
+                || lower.contains("apps lam run") || lower.contains("run aakidu irukku") || lower.contains("run aaguthu")
+                || lower.contains("active applications")) {
+            String apps = SystemController.getOpenAppsSummary();
+            sendMessage(chatId, "*Active Applications (Laptop)*\n\n" + apps);
+            return;
+        }
+
+        // Fast-path: Close all applications
+        if (lower.equals("close all") || lower.equals("close the all") || lower.equals("close all apps")
+                || lower.equals("close all the apps") || lower.equals("close all running apps")
+                || lower.equals("close the all running apps") || lower.equals("close all applications")
+                || lower.equals("close the all applications") || lower.equals("close everything")
+                || lower.equals("close all windows")
+                || lower.contains("close the all running") || lower.contains("close all running")
+                || lower.contains("ellathayum close") || lower.contains("ella app-aiyum close")
+                || lower.contains("ella app close") || lower.contains("ellathayum moodu")
+                || lower.equals("kill all") || lower.equals("terminate all")) {
+            String res = SystemController.closeAllApps();
+            sendMessage(chatId, res);
+            Thread.startVirtualThread(() -> {
+                try { SystemController.speak(res); } catch (Exception ignored) {}
+            });
+            return;
+        }
+
+        // Fast-path: Specific application close
+        if ((lower.startsWith("close ") || lower.startsWith("kill ") || lower.startsWith("terminate ")
+                || lower.endsWith(" close pannu") || lower.endsWith(" close")
+                || lower.contains(" ah close") || lower.contains(" a close"))
+                && !lower.contains("all") && !lower.contains("everything") && !lower.contains("camera")) {
+            String targetApp = lower
+                    .replaceAll("(?i)^(?:close|kill|terminate|exit)\\s+", "")
+                    .replaceAll("(?i)\\s*(?:ah|a)?\\s*(?:close\\s+pannu|close|moodu)\\s*$", "")
+                    .replaceAll("(?i)\\b(?:ah|a)\\b$", "")
+                    .trim();
+            if (!targetApp.isEmpty()) {
+                String res = SystemController.closeApp(targetApp);
+                sendMessage(chatId, res);
+                Thread.startVirtualThread(() -> {
+                    try { SystemController.speak(res); } catch (Exception ignored) {}
+                });
+                return;
+            }
+        }
+
+        // Fast-path: Specific application open / launch
+        if ((lower.startsWith("open ") || lower.startsWith("launch ") || lower.startsWith("start ")
+                || lower.endsWith(" open pannu") || lower.contains(" ah open") || lower.contains(" a open"))
+                && !lower.contains("youtube") && !lower.contains("song") && !lower.contains("music")
+                && !lower.contains("ultron") && !lower.contains("camera") && !lower.contains("record")
+                && !lower.contains("whatsapp") && !lower.contains("screenshot") && !lower.contains("menu")) {
+            String targetApp = lower
+                    .replaceAll("(?i)^(?:open|launch|start)\\s+", "")
+                    .replaceAll("(?i)\\s*(?:ah|a)?\\s*(?:open\\s+pannu|open|launch\\s+pannu)\\s*$", "")
+                    .replaceAll("(?i)\\b(?:ah|a)\\b$", "")
+                    .trim();
+            if (!targetApp.isEmpty()) {
+                String res = SystemController.launchApp(targetApp);
+                sendMessage(chatId, res);
+                Thread.startVirtualThread(() -> {
+                    try { SystemController.speak(res); } catch (Exception ignored) {}
+                });
+                return;
+            }
+        }
+
+        // Live Screenshot command (matches "send me screenshot", "screenshot", "take screenshot", etc.)
+        if (isScreenshotRequest(lower)) {
+            sendChatAction(chatId, "upload_photo");
+            File screenshotFile = SystemController.captureScreenshotFile();
+            if (screenshotFile != null && screenshotFile.exists()) {
+                sendPhoto(chatId, screenshotFile, "Here is your laptop screen, Boss.");
+                return;
+            } else {
+                sendMessage(chatId, "Could not capture screen right now, Boss.");
+                return;
+            }
+        }
+
+        // Send typing indicator
+        sendChatAction(chatId, "typing");
+
+        String reply = ChatbotServer.processUserMessage(text, TELEGRAM_SESSION_ID);
+        if (reply == null || reply.isBlank()) reply = "Done, Sir.";
+
+        // If the reply itself indicates a screenshot was triggered by the engine, deliver the photo directly!
+        String lowerReply = reply.toLowerCase();
+        if (lowerReply.contains("screenshot captured") || lowerReply.contains("saved to your desktop") || lowerReply.contains("saved directly to your desktop")) {
+            sendChatAction(chatId, "upload_photo");
+            File screenshotFile = SystemController.captureScreenshotFile();
+            if (screenshotFile != null && screenshotFile.exists()) {
+                sendPhoto(chatId, screenshotFile, "Here is your laptop screen, Boss.");
+                return;
+            }
+        }
+
+        sendMessage(chatId, reply);
+
+        // If recording stopped, deliver the video directly to Telegram!
+        if (lowerReply.contains("screen recording stopped")) {
+            File vid = SystemController.getLastRecordedVideoFile();
+            if (vid != null && vid.exists()) {
+                sendChatAction(chatId, "upload_video");
+                sendVideo(chatId, vid, "Here is your screen recording, Boss.");
+            }
+        }
+
+        // Also speak out loud on the laptop asynchronously so polling is never blocked
+        final String speechText = reply;
+        Thread.startVirtualThread(() -> {
+            try {
+                SystemController.speak(speechText);
+            } catch (Exception ignored) {}
+        });
+    }
+
+    private void handleCallback(long chatId, String data, String callbackId) {
+        answerCallback(callbackId);
+
+        // Direct screenshot upload on button tap
+        if ("screenshot".equals(data)) {
+            sendChatAction(chatId, "upload_photo");
+            File screenshotFile = SystemController.captureScreenshotFile();
+            if (screenshotFile != null && screenshotFile.exists()) {
+                sendPhoto(chatId, screenshotFile, "Here is your laptop screen, Boss.");
+                return;
+            }
+        }
+
+        sendChatAction(chatId, "typing");
+
+        String command = switch (data) {
+            case "screenshot"   -> "take screenshot";
+            case "check_user"   -> "is anyone using my system";
+            case "allow_access" -> "avan access pannikalam";
+            case "resume_watch" -> "resume surveillance";
+            case "wake"         -> "wake screen";
+            case "screen_off"   -> "screen off";
+            case "battery"      -> "what is the battery status";
+            case "lock"         -> "lock the computer";
+            case "shutdown"     -> "shutdown the computer";
+            case "restart"      -> "restart system";
+            case "sleep"        -> "sleep mode";
+            case "pause"        -> "pause media";
+            case "status"       -> "get system info";
+            default             -> data;
+        };
+
+        String reply = ChatbotServer.processUserMessage(command, TELEGRAM_SESSION_ID);
+        if (reply == null || reply.isBlank()) reply = "Done, Sir.";
+
+        sendMessage(chatId, reply);
+    }
+
+    // ==================== MAIN MENU WITH BUTTONS ====================
+    private void sendMainMenu(long chatId) {
+        String text = "Vanakkam Boss.\nI am *Julie*.\nYou can control your laptop from here.\n\nChoose an action or just type / voice a command:";
+
+        String keyboard = """
+            {
+              "inline_keyboard": [
+                [
+                  {"text": "[SNAP] Screenshot", "callback_data": "screenshot"},
+                  {"text": "[EYE] Check User", "callback_data": "check_user"}
+                ],
+                [
+                  {"text": "[WAKE] Wake Screen", "callback_data": "wake"},
+                  {"text": "[DARK] Screen Off", "callback_data": "screen_off"}
+                ],
+                [
+                  {"text": "[ALLOW] Allow User", "callback_data": "allow_access"},
+                  {"text": "[WATCH] Resume Watch", "callback_data": "resume_watch"}
+                ],
+                [
+                  {"text": "[PWR] Battery", "callback_data": "battery"},
+                  {"text": "[SYS] System Status", "callback_data": "status"}
+                ],
+                [
+                  {"text": "[LOCK] Lock PC", "callback_data": "lock"},
+                  {"text": "[SLEEP] Sleep PC", "callback_data": "sleep"}
+                ],
+                [
+                  {"text": "[REBOOT] Restart PC", "callback_data": "restart"},
+                  {"text": "[OFF] Shutdown PC", "callback_data": "shutdown"}
+                ],
+                [
+                  {"text": "[MEDIA] Pause Music", "callback_data": "pause"}
+                ]
+              ]
+            }
+            """;
+
+        sendMessageWithKeyboard(chatId, text, keyboard);
+    }
+
+    // ==================== PROACTIVE BATTERY MONITOR ====================
+    private void batteryMonitorLoop() {
+        System.out.println("[Telegram] Battery monitor started.");
+        while (running.get()) {
+            try {
+                Thread.sleep(45_000); // check every 45 seconds
+
+                Long chatId = lastChatId.get();
+                if (chatId == null) continue; // no one has talked to the bot yet
+
+                String diag = SystemController.getPowerDiagnostics();
+                int percent = extractBatteryPercent(diag);
+                boolean charging = diag.toLowerCase().contains("online") || diag.toLowerCase().contains("charging");
+
+                long now = System.currentTimeMillis();
+
+                // Low battery alert (only once every 10 minutes)
+                if (percent > 0 && percent <= 20 && !charging && (now - lastAlertTime > 10 * 60 * 1000)) {
+                    String msg = "[ALERT] *Battery Alert*\n\nSir, laptop battery has dropped to *" + percent + "%*.\nPlease connect the charger.";
+                    sendMessage(chatId, msg);
+                    lastAlertTime = now;
+                    System.out.println("[Telegram] Sent low battery alert: " + percent + "%");
+                }
+
+                // Charger connected
+                if (charging && !lastCharging && lastBatteryPercent != -1) {
+                    sendMessage(chatId, "[CHARGING] *Charger Connected*\n\nPower restored, Sir. Battery is now charging (" + percent + "%).");
+                }
+
+                // Charger disconnected
+                if (!charging && lastCharging && lastBatteryPercent != -1) {
+                    sendMessage(chatId, "[UNPLUGGED] *Charger Disconnected*\n\nRunning on battery power (" + percent + "%).");
+                }
+
+                lastBatteryPercent = percent;
+                lastCharging = charging;
+
+            } catch (Exception e) {
+                System.err.println("[BatteryMonitor] Error: " + e.getMessage());
+            }
+        }
+    }
+
+    private int extractBatteryPercent(String info) {
+        if (info == null) return -1;
+        try {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d{1,3})\\s*%").matcher(info);
+            if (m.find()) {
+                return Integer.parseInt(m.group(1));
+            }
+        } catch (Exception ignored) {}
+        return -1;
+    }
+
+    // ==================== SEND METHODS ====================
+    public void sendMessage(long chatId, String text) {
+        sendMessageWithKeyboard(chatId, text, null);
+    }
+
+    public void sendMessageWithKeyboard(long chatId, String text, String replyMarkupJson) {
+        try {
+            if (text.length() > 4000) {
+                text = text.substring(0, 4000) + "...";
+            }
+
+            // Normalize Windows line endings and tabs to prevent JSON parsing errors in Telegram API
+            String normalized = text.replace("\r\n", "\n").replace("\r", "\n");
+
+            String escaped = normalized
+                    .replace("\\", "\\\\")
+                    .replace("\"", "\\\"")
+                    .replace("\n", "\\n")
+                    .replace("\t", "\\t");
+
+            StringBuilder json = new StringBuilder();
+            json.append("{\"chat_id\":").append(chatId)
+                .append(",\"text\":\"").append(escaped).append("\"")
+                .append(",\"parse_mode\":\"Markdown\"");
+
+            if (replyMarkupJson != null) {
+                json.append(",\"reply_markup\":").append(replyMarkupJson.trim());
+            }
+            json.append("}");
+
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(TELEGRAM_API + token + "/sendMessage"))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(json.toString(), StandardCharsets.UTF_8))
+                    .build();
+
+            HttpResponse<String> resp = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (resp.statusCode() != 200) {
+                // Markdown formatting parse failure fallback: send as clean plain text without parse_mode
+                StringBuilder plainJson = new StringBuilder();
+                plainJson.append("{\"chat_id\":").append(chatId)
+                         .append(",\"text\":\"").append(escaped).append("\"}");
+                HttpRequest fallbackReq = HttpRequest.newBuilder()
+                        .uri(URI.create(TELEGRAM_API + token + "/sendMessage"))
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(plainJson.toString(), StandardCharsets.UTF_8))
+                        .build();
+                httpClient.send(fallbackReq, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            }
+        } catch (Exception e) {
+            System.err.println("[Telegram] Failed to send message: " + e.getMessage());
+        }
+    }
+
+    public void sendPhoto(long chatId, File file, String caption) {
+        try {
+            if (file == null || !file.exists()) {
+                sendMessage(chatId, "Screenshot file not found, Sir.");
+                return;
+            }
+            byte[] fileBytes = Files.readAllBytes(file.toPath());
+            String boundary = "----JarvisBoundary" + System.currentTimeMillis();
+            byte[] CRLF = "\r\n".getBytes(StandardCharsets.UTF_8);
+
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+
+            // Field: chat_id
+            baos.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
+            baos.write(("Content-Disposition: form-data; name=\"chat_id\"\r\n\r\n" + chatId + "\r\n").getBytes(StandardCharsets.UTF_8));
+
+            // Field: caption
+            if (caption != null && !caption.isBlank()) {
+                baos.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
+                baos.write(("Content-Disposition: form-data; name=\"caption\"\r\n\r\n" + caption + "\r\n").getBytes(StandardCharsets.UTF_8));
+            }
+
+            // Field: photo
+            baos.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
+            baos.write(("Content-Disposition: form-data; name=\"photo\"; filename=\"" + file.getName() + "\"\r\n").getBytes(StandardCharsets.UTF_8));
+            baos.write(("Content-Type: image/png\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+            baos.write(fileBytes);
+            baos.write(CRLF);
+
+            // End boundary
+            baos.write(("--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(TELEGRAM_API + token + "/sendPhoto"))
+                    .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(baos.toByteArray()))
+                    .build();
+
+            httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            System.out.println("[Telegram] Photo sent successfully to " + chatId);
+        } catch (Exception e) {
+            System.err.println("[Telegram] Failed to send photo: " + e.getMessage());
+        }
+    }
+
+    public void sendVideo(long chatId, File file, String caption) {
+        try {
+            if (file == null || !file.exists()) {
+                sendMessage(chatId, "Recording video file not found, Sir.");
+                return;
+            }
+            byte[] fileBytes = Files.readAllBytes(file.toPath());
+            String boundary = "----JarvisBoundary" + System.currentTimeMillis();
+            byte[] CRLF = "\r\n".getBytes(StandardCharsets.UTF_8);
+
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+
+            // Field: chat_id
+            baos.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
+            baos.write(("Content-Disposition: form-data; name=\"chat_id\"\r\n\r\n" + chatId + "\r\n").getBytes(StandardCharsets.UTF_8));
+
+            // Field: caption
+            if (caption != null && !caption.isBlank()) {
+                baos.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
+                baos.write(("Content-Disposition: form-data; name=\"caption\"\r\n\r\n" + caption + "\r\n").getBytes(StandardCharsets.UTF_8));
+            }
+
+            // Field: video
+            baos.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
+            baos.write(("Content-Disposition: form-data; name=\"video\"; filename=\"" + file.getName() + "\"\r\n").getBytes(StandardCharsets.UTF_8));
+            baos.write(("Content-Type: video/mp4\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+            baos.write(fileBytes);
+            baos.write(CRLF);
+
+            // End boundary
+            baos.write(("--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(TELEGRAM_API + token + "/sendVideo"))
+                    .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(baos.toByteArray()))
+                    .build();
+
+            httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            System.out.println("[Telegram] Video sent successfully to " + chatId);
+        } catch (Exception e) {
+            System.err.println("[Telegram] Failed to send video: " + e.getMessage());
+        }
+    }
+
+    private void sendChatAction(long chatId, String action) {
+        try {
+            String body = "{\"chat_id\":" + chatId + ",\"action\":\"" + action + "\"}";
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(TELEGRAM_API + token + "/sendChatAction"))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(body))
+                    .build();
+            httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+        } catch (Exception ignored) {}
+    }
+
+    private void answerCallback(String callbackId) {
+        try {
+            String body = "{\"callback_query_id\":\"" + callbackId + "\"}";
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(TELEGRAM_API + token + "/answerCallbackQuery"))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(body))
+                    .build();
+            httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+        } catch (Exception ignored) {}
+    }
+
+    // ==================== HELPERS ====================
+    private String extractJsonString(String json, int fromIndex, String key) {
+        if (json == null || fromIndex < 0 || fromIndex >= json.length()) return null;
+        String pattern = "\"" + key + "\"";
+        int keyPos = json.indexOf(pattern, fromIndex);
+        if (keyPos == -1) return null;
+        int colonPos = json.indexOf(':', keyPos + pattern.length());
+        if (colonPos == -1) return null;
+        int quoteStart = json.indexOf('"', colonPos + 1);
+        if (quoteStart == -1) return null;
+
+        int start = quoteStart + 1;
+        int end = start;
+        while (end < json.length()) {
+            char c = json.charAt(end);
+            if (c == '"' && json.charAt(end - 1) != '\\') break;
+            end++;
+        }
+        if (end > json.length()) return null;
+        String raw = json.substring(start, end);
+        return unescapeJson(raw);
+    }
+
+    private String unescapeJson(String s) {
+        if (s == null || s.isEmpty()) return s;
+        StringBuilder sb = new StringBuilder(s.length());
+        int i = 0;
+        int len = s.length();
+        while (i < len) {
+            char c = s.charAt(i);
+            if (c == '\\' && i + 1 < len) {
+                char next = s.charAt(i + 1);
+                if (next == 'n') {
+                    sb.append('\n');
+                    i += 2;
+                } else if (next == 'r') {
+                    sb.append('\r');
+                    i += 2;
+                } else if (next == 't') {
+                    sb.append('\t');
+                    i += 2;
+                } else if (next == '"') {
+                    sb.append('"');
+                    i += 2;
+                } else if (next == '\\') {
+                    sb.append('\\');
+                    i += 2;
+                } else if (next == 'u' && i + 5 < len) {
+                    try {
+                        String hex = s.substring(i + 2, i + 6);
+                        int codePoint = Integer.parseInt(hex, 16);
+                        sb.append((char) codePoint);
+                        i += 6;
+                    } catch (Exception e) {
+                        sb.append(c);
+                        i++;
+                    }
+                } else {
+                    sb.append(next);
+                    i += 2;
+                }
+            } else {
+                sb.append(c);
+                i++;
+            }
+        }
+        return sb.toString();
+    }
+
+    private long parseLong(String json, int fromIndex) {
+        if (json == null || fromIndex < 0 || fromIndex >= json.length()) return 0;
+        int p = fromIndex;
+        while (p < json.length() && (json.charAt(p) == ' ' || json.charAt(p) == ':' || json.charAt(p) == '\t' || json.charAt(p) == '"')) {
+            p++;
+        }
+        int end = p;
+        while (end < json.length() && (Character.isDigit(json.charAt(end)) || json.charAt(end) == '-')) {
+            end++;
+        }
+        if (end == p) return 0;
+        try {
+            return Long.parseLong(json.substring(p, end).trim());
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private long parseLongAfter(String json, int fromIndex, String after1, String after2) {
+        if (json == null) return 0;
+        int p1 = json.indexOf(after1, fromIndex);
+        if (p1 == -1) return 0;
+        int p2 = json.indexOf(after2, p1);
+        if (p2 == -1) return 0;
+        return parseLong(json, p2 + after2.length());
+    }
+}

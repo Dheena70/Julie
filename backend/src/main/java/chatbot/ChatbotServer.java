@@ -1,5 +1,6 @@
 package chatbot;
 
+import com.sun.net.httpserver.Filter;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
@@ -15,6 +16,7 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -39,13 +41,88 @@ public class ChatbotServer {
     private static final int DEFAULT_PORT = 5000;
     private static final int MAX_HISTORY_TURNS = 6; // 3 user + 3 bot turns of context sent to the AI
 
-    private static ChatEngine engine;
-    private static AiClient aiClient;
+    static ChatEngine engine;
+    static AiClient aiClient;
 
     /** Per-session rolling conversation history, used only to give the AI short-term memory. */
     private static final Map<String, Deque<AiClient.Turn>> sessionHistory = new ConcurrentHashMap<>();
 
+    // Wake pipeline concurrency control and debouncing
+    private static final java.util.concurrent.atomic.AtomicBoolean wakeInProgress = new java.util.concurrent.atomic.AtomicBoolean(false);
+    private static final java.util.concurrent.atomic.AtomicLong lastWakeTimestamp = new java.util.concurrent.atomic.AtomicLong(0);
+    private static final long WAKE_DEBOUNCE_MS = 4000L; // 4 seconds cooldown between wake calls
+
+    // ==================== SECURITY & LOCALHOST ISOLATION ====================
+    static class LocalOnlyFilter extends Filter {
+        private final Set<String> hosts;
+        private final Set<String> origins;
+
+        LocalOnlyFilter(int port) {
+            this.hosts = Set.of(
+                "localhost:" + port,
+                "127.0.0.1:" + port,
+                "localhost",
+                "127.0.0.1"
+            );
+            this.origins = Set.of(
+                "http://localhost:" + port,
+                "http://127.0.0.1:" + port,
+                "http://localhost:3030",
+                "http://127.0.0.1:3030"
+            );
+        }
+
+        @Override
+        public void doFilter(HttpExchange ex, Chain chain) throws IOException {
+            String host = ex.getRequestHeaders().getFirst("Host");
+            String origin = ex.getRequestHeaders().getFirst("Origin");
+
+            boolean hostOk = host != null && (
+                hosts.contains(host.toLowerCase()) ||
+                host.toLowerCase().startsWith("localhost:") ||
+                host.toLowerCase().startsWith("127.0.0.1:")
+            );
+
+            boolean originOk = (origin == null || origins.contains(origin.toLowerCase()));
+
+            if (!hostOk || !originOk) {
+                ex.sendResponseHeaders(403, -1);
+                ex.close();
+                return;
+            }
+
+            chain.doFilter(ex);
+        }
+
+        @Override
+        public String description() {
+            return "local-only";
+        }
+    }
+
+    private static void addCtx(HttpServer s, Filter f, String path, HttpHandler h) {
+        s.createContext(path, h).getFilters().add(f);
+    }
+
     public static void main(String[] args) throws IOException {
+        // ========== GLOBAL CRASH PROTECTION ==========
+        Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
+            JarvisLogger.error("Uncaught exception in thread " + thread.getName(), throwable);
+            System.err.println("CRITICAL: Uncaught exception. Watchdog will restart the server.");
+        });
+
+        // Graceful shutdown
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            JarvisLogger.info("Shutdown hook triggered. Cleaning up...");
+            try {
+                VoiceManager.getInstance().stop();
+            } catch (Exception ignored) {}
+            try {
+                ProactiveManager.getInstance().stop();
+            } catch (Exception ignored) {}
+            JarvisLogger.info("Jarvis shutdown complete.");
+        }));
+
         engine = new ChatEngine("data/intents.csv");
 
         String apiKey = resolveApiKey();
@@ -68,24 +145,47 @@ public class ChatbotServer {
         }
 
         HttpServer server = null;
-        int targetPort = port;
-        for (int p = targetPort; p <= targetPort + 5; p++) {
+        try {
+            server = HttpServer.create(new InetSocketAddress(port), 0);
+        } catch (java.net.BindException e) {
+            System.err.println("Port " + port + " is in use by another instance! Terminating previous instance...");
             try {
-                server = HttpServer.create(new InetSocketAddress(p), 0);
-                port = p;
-                break;
-            } catch (java.net.BindException e) {
-                System.err.println("Port " + p + " is in use, trying port " + (p + 1) + "...");
+                Process p = new ProcessBuilder("cmd.exe", "/c",
+                        "for /f \"tokens=5\" %a in ('netstat -aon ^| findstr \":" + port + "\" ^| findstr \"LISTENING\"') do taskkill /f /pid %a").start();
+                p.waitFor();
+                Thread.sleep(1200);
+                server = HttpServer.create(new InetSocketAddress(port), 0);
+            } catch (Exception ex) {
+                System.err.println("Another instance is already healthy on port " + port + ". Exiting to prevent duplicate Telegram polling.");
+                System.exit(0);
+                return;
             }
         }
-        if (server == null) {
-            throw new java.net.BindException("Could not bind to any port between " + targetPort + " and " + (targetPort + 5));
-        }
 
-        server.createContext("/api/chat", new ChatHandler());
-        server.createContext("/api/reset", new ResetHandler());
-        server.createContext("/api/health", new HealthHandler());
-        server.createContext("/", new StaticFileHandler("public"));
+        Filter localOnly = new LocalOnlyFilter(server.getAddress().getPort());
+
+        addCtx(server, localOnly, "/api/chat", new ChatHandler());
+        addCtx(server, localOnly, "/api/listen", new ListenHandler());
+        addCtx(server, localOnly, "/api/pause-media", new PauseMediaHandler());
+        addCtx(server, localOnly, "/api/gesture", new GestureHandler());
+        addCtx(server, localOnly, "/api/reset", new ResetHandler());
+        addCtx(server, localOnly, "/api/health", new HealthHandler());
+        addCtx(server, localOnly, "/api/executive/briefing", new ExecutiveBriefingHandler());
+        addCtx(server, localOnly, "/api/health/report", new HealthReportHandler());
+        addCtx(server, localOnly, "/api/security/approve", new SecurityApproveHandler());
+        addCtx(server, localOnly, "/api/security/reject", new SecurityRejectHandler());
+        addCtx(server, localOnly, "/api/security/audit", new SecurityAuditHandler());
+        addCtx(server, localOnly, "/api/memory", new MemoryHandler());
+        addCtx(server, localOnly, "/api/emergency/contacts", new EmergencyContactsHandler());
+        addCtx(server, localOnly, "/api/emergency/broadcast", new EmergencyBroadcastHandler());
+        addCtx(server, localOnly, "/api/voice/start", new VoiceStartHandler());
+        addCtx(server, localOnly, "/api/voice/stop", new VoiceStopHandler());
+        addCtx(server, localOnly, "/api/voice/status", new VoiceStatusHandler());
+        addCtx(server, localOnly, "/api/wake", new WakeHandler());
+        addCtx(server, localOnly, "/api/wake/status", new WakeStatusHandler());
+        addCtx(server, localOnly, "/api/voice/interrupt", new SpeechInterruptHandler());
+        addCtx(server, localOnly, "/api/speech/stop", new SpeechInterruptHandler());
+        addCtx(server, localOnly, "/", new StaticFileHandler("public"));
 
         ExecutorService executor;
         try {
@@ -102,6 +202,39 @@ public class ChatbotServer {
         System.out.println("=================================================");
         System.out.println("  Chatbot server running at http://localhost:" + port);
         System.out.println("=================================================");
+
+        // ========== TELEGRAM BOT (Mobile Control) ==========
+        String telegramToken = resolveTelegramToken();
+        TelegramBot telegramBot = new TelegramBot(telegramToken);
+        telegramBot.start();
+
+        // ========== REMINDERS ==========
+        ReminderManager.getInstance().setTelegramBot(telegramBot);
+
+        // ========== PROACTIVE SPEAKING & HEALTH GUARDIAN ==========
+        ProactiveManager.getInstance().setTelegramBot(telegramBot);
+        ProactiveManager.getInstance().start();
+
+        // ========== STEALTH SECURITY SENTINEL ==========
+        try {
+            new ProcessBuilder("powershell.exe", "-NoProfile", "-Command",
+                    "if (-not (Get-Process JarvisSecuritySentinel -ErrorAction SilentlyContinue)) { " +
+                    "  Start-Process -FilePath 'C:\\Users\\ELCOT\\Desktop\\JARVIS\\backend\\voice\\JarvisSecuritySentinel.exe' -ArgumentList '--logon' -WorkingDirectory 'C:\\Users\\ELCOT\\Desktop\\JARVIS\\backend\\voice' -WindowStyle Hidden " +
+                    "}").start();
+            System.out.println("[Security] Jarvis Stealth Security Sentinel ensured running.");
+        } catch (Exception ignored) {}
+
+        JarvisLogger.info("Chatbot server running at http://localhost:" + port);
+        JarvisLogger.info("All systems nominal. Watchdog mode recommended via run-watchdog.bat");
+
+        // Heartbeat logger (proves the process is alive)
+        Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "Jarvis-Heartbeat");
+            t.setDaemon(true);
+            return t;
+        }).scheduleAtFixedRate(() -> {
+            JarvisLogger.info("Heartbeat — Jarvis is alive. Active sessions: " + sessionHistory.size());
+        }, 10, 10, java.util.concurrent.TimeUnit.MINUTES);
     }
 
     /** Handles POST /api/chat — accepts {"message": "..."} and returns {"reply","intent","confidence"}. */
@@ -122,6 +255,9 @@ public class ChatbotServer {
                 String message = extractJsonStringField(body, "message");
                 List<AiClient.Attachment> attachments = extractAttachments(body);
                 String sessionId = getOrCreateSessionId(exchange, body);
+                boolean noServerTts = body.contains("\"noServerTts\":true") || body.contains("\"noServerTts\": true")
+                        || body.contains("\"clientTts\":true") || body.contains("\"clientTts\": true")
+                        || body.contains("\"clientSpoken\":true") || body.contains("\"clientSpoken\": true");
 
                 if ((message == null || message.isBlank()) && attachments.isEmpty()) {
                     sendJson(exchange, 400, "{\"error\":\"Message or attachment cannot be empty.\"}", sessionId);
@@ -132,12 +268,74 @@ public class ChatbotServer {
                     message = "Please analyze this attached " + (attachments.get(0).isImage() ? "photo / image" : "file") + ", Sir.";
                 }
 
+                String lowerMsg = message.toLowerCase().trim();
+                boolean isVisionRequest = lowerMsg.contains("what do you see") 
+                        || lowerMsg.contains("what's on my screen")
+                        || lowerMsg.contains("whats on my screen")
+                        || lowerMsg.contains("look at my screen")
+                        || lowerMsg.contains("analyze my screen")
+                        || lowerMsg.contains("describe my screen")
+                        || lowerMsg.contains("screen la enna iruku")
+                        || lowerMsg.contains("screen-la enna")
+                        || lowerMsg.contains("enna iruku screen")
+                        || lowerMsg.contains("see my screen")
+                        || lowerMsg.contains("check my screen");
+
+                boolean isWebcamRequest = lowerMsg.contains("look at me")
+                        || lowerMsg.contains("who is in front")
+                        || lowerMsg.contains("who is sitting")
+                        || lowerMsg.contains("take a photo of me")
+                        || lowerMsg.contains("take my photo")
+                        || lowerMsg.contains("webcam")
+                        || lowerMsg.contains("camera la enna")
+                        || lowerMsg.contains("camera-la enna")
+                        || lowerMsg.contains("enna iruku camera")
+                        || lowerMsg.contains("see me");
+
+                if (isWebcamRequest && attachments.isEmpty()) {
+                    System.out.println("[Vision] Live webcam capture for Web chat...");
+                    String base64Image = SystemController.captureWebcamAsBase64();
+                    if (base64Image != null) {
+                        attachments = new ArrayList<>();
+                        attachments.add(new AiClient.Attachment("webcam.jpg", "image/jpeg", base64Image, null));
+                    }
+                } else if (isVisionRequest && attachments.isEmpty()) {
+                    System.out.println("[Vision] Live screen capture for Web chat...");
+                    String base64Image = SystemController.captureScreenshotAsBase64();
+                    if (base64Image != null) {
+                        attachments = new ArrayList<>();
+                        attachments.add(new AiClient.Attachment("screenshot.png", "image/png", base64Image, null));
+                    }
+                }
+
+                // ========== REMINDERS ==========
+                String reminderReply = ReminderManager.getInstance().trySchedule(message);
+                if (reminderReply != null) {
+                    recordTurn(sessionId, message, reminderReply);
+                    ChatLogger.log(sessionId, message, "reminder", 1.0);
+                    sendJson(exchange, 200, "{\"reply\":\"" + escapeJson(reminderReply) + "\",\"intent\":\"reminder\",\"confidence\":1.0,\"serverSpoken\":true,\"actionExecuted\":\"reminder\"}", sessionId);
+                    SystemController.speak(reminderReply);
+                    return;
+                }
+
+                if (lowerMsg.contains("list reminders") || lowerMsg.contains("show reminders") || lowerMsg.equals("my reminders")) {
+                    String list = ReminderManager.getInstance().listReminders();
+                    sendJson(exchange, 200, "{\"reply\":\"" + escapeJson(list) + "\",\"intent\":\"reminder_list\",\"confidence\":1.0,\"serverSpoken\":true}", sessionId);
+                    return;
+                }
+
+                if (lowerMsg.contains("cancel all reminders") || lowerMsg.contains("clear reminders") || lowerMsg.contains("cancel reminders")) {
+                    String cancelled = ReminderManager.getInstance().cancelAll();
+                    sendJson(exchange, 200, "{\"reply\":\"" + escapeJson(cancelled) + "\",\"intent\":\"reminder_cancel\",\"confidence\":1.0,\"serverSpoken\":true}", sessionId);
+                    return;
+                }
+
                 ChatEngine.ChatResult result = engine.getResponse(message);
                 String reply = result.reply;
-                String intent = result.intent;
+                String intent = isWebcamRequest ? "vision_webcam" : (isVisionRequest ? "vision_screen" : result.intent);
 
                 // Route to AI when attachments are present, or local matching found nothing, weak match, or for jokes.
-                boolean needsAi = (!attachments.isEmpty() || "fallback".equals(result.intent) || "joke".equals(result.intent) || !ChatEngine.isConfident(result))
+                boolean needsAi = (!attachments.isEmpty() || "fallback".equals(result.intent) || "joke".equals(result.intent) || !ChatEngine.isConfident(result) || isVisionRequest || isWebcamRequest)
                         && !"jarvis_video_edit".equals(result.intent)
                         && !"jarvis_generate_image".equals(result.intent)
                         && !"jarvis_3d_water".equals(result.intent)
@@ -147,12 +345,34 @@ public class ChatbotServer {
                     try {
                         List<AiClient.Turn> history = List.copyOf(
                                 sessionHistory.getOrDefault(sessionId, new ArrayDeque<>()));
-                        reply = aiClient.ask(message, history, attachments);
-                        intent = attachments.isEmpty() ? "ai" : "ai_multimodal";
+
+                        // ========== PRO AGENT PATH ==========
+                        // Use the new tool-calling agent when there are no heavy attachments
+                        if (attachments == null || attachments.isEmpty()) {
+                            System.out.println("[Jarvis] Using Pro Agent (tool-calling mode)");
+                            reply = aiClient.askWithTools(message, history);
+                            intent = "ai_agent";
+                        } else {
+                            // Keep multimodal path for images / files
+                            System.out.println("[Jarvis] Using multimodal vision path");
+                            String visionPrompt = message;
+                            if (isVisionRequest) {
+                                visionPrompt = message + "\n\n(You are seeing a live screenshot of the user's screen right now. Answer based on what is visible.)";
+                            } else if (isWebcamRequest) {
+                                visionPrompt = message + "\n\n(You are seeing a live photo taken from the user's laptop webcam right now. Describe clearly who or what you see. Be natural and helpful like Jarvis.)";
+                            }
+                            reply = aiClient.ask(visionPrompt, history, attachments);
+                            intent = isWebcamRequest ? "vision_webcam" : "vision_screen";
+                        }
+
                     } catch (Exception e) {
-                        System.err.println("AI fallback/multimodal failed: " + e.getMessage());
-                        if (!attachments.isEmpty()) {
-                            reply = "I received your attached file (" + attachments.get(0).name + "), Sir, but encountered an issue processing it with the vision engine: " + e.getMessage();
+                        System.err.println("AI / Agent failed: " + e.getMessage());
+                        e.printStackTrace();
+                        if (attachments != null && !attachments.isEmpty()) {
+                            reply = "I received your attached file (" + attachments.get(0).name 
+                                    + "), Sir, but encountered an issue: " + e.getMessage();
+                        } else {
+                            reply = "Sorry Sir, I faced a temporary issue while processing your request.";
                         }
                     }
                 }
@@ -166,7 +386,6 @@ public class ChatbotServer {
                             actionExecuted = "Screenshot: " + target;
                         }
                     } else if ("play".equals(actionExecuted)) {
-                        String lowerMsg = message.toLowerCase();
                         if (lowerMsg.contains("trailer") || lowerMsg.contains("movie") || lowerMsg.contains("teaser") 
                                 || lowerMsg.contains("scene") || lowerMsg.contains("clip") || lowerMsg.contains("video")) {
                             actionExecuted = "Playing Video";
@@ -181,6 +400,25 @@ public class ChatbotServer {
                         actionExecuted = "AI Image Generated";
                     } else if ("3d_water".equals(actionExecuted)) {
                         actionExecuted = "3D Simulation Active";
+                    } else if (actionExecuted.startsWith("3d_model_")) {
+                        String model = actionExecuted.replace("3d_model_", "");
+                        actionExecuted = "3D_LOAD_MODEL:" + model;
+                    } else if ("ultron_open".equals(actionExecuted)) {
+                        actionExecuted = "ULTRON_OPEN";
+                    } else if ("ultron_close".equals(actionExecuted)) {
+                        actionExecuted = "ULTRON_CLOSE";
+                    } else if ("whatsapp".equals(actionExecuted) || "jarvis_whatsapp".equals(intent)) {
+                        actionExecuted = "WHATSAPP MESSAGE SENT";
+                    } else if ("emergency".equals(actionExecuted) || "jarvis_emergency".equals(intent)) {
+                        actionExecuted = "EMERGENCY SOS BROADCAST";
+                    } else if ("jarvis_contact_saved".equals(intent)) {
+                        actionExecuted = "EMERGENCY CONTACT SAVED";
+                    } else if ("app".equals(actionExecuted)) {
+                        actionExecuted = "LAUNCHED APP";
+                    } else if ("close".equals(actionExecuted)) {
+                        actionExecuted = "CLOSED APP";
+                    } else if ("jarvis_media_stop".equals(intent)) {
+                        actionExecuted = "MEDIA PLAYBACK STOPPED";
                     }
                 }
 
@@ -218,10 +456,24 @@ public class ChatbotServer {
                 recordTurn(sessionId, message, reply);
                 ChatLogger.log(sessionId, message, intent, result.confidence);
 
+                // Speak the reply if it is not too long, not a security alert, and client did not request noServerTts
+                boolean serverSpoken = false;
+                if (!noServerTts && reply != null && !reply.contains("SECURITY ALERT") && reply.length() < 400) {
+                    try {
+                        // Run speaking in background so it doesn't block the response
+                        final String speakText = reply;
+                        new Thread(() -> SystemController.speak(speakText)).start();
+                        serverSpoken = true;
+                    } catch (Exception e) {
+                        System.err.println("TTS error: " + e.getMessage());
+                    }
+                }
+
                 String json = "{"
                         + "\"reply\":\"" + escapeJson(reply) + "\","
                         + "\"intent\":\"" + escapeJson(intent) + "\","
                         + "\"confidence\":" + result.confidence
+                        + ",\"serverSpoken\":" + serverSpoken
                         + (actionExecuted != null ? ",\"actionExecuted\":\"" + escapeJson(actionExecuted) + "\"" : "")
                         + "}";
                 sendJson(exchange, 200, json, sessionId);
@@ -243,6 +495,112 @@ public class ChatbotServer {
             }
             String json = "{\"status\":\"ok\",\"aiEnabled\":" + aiClient.isConfigured() + "}";
             sendJson(exchange, 200, json, null);
+        }
+    }
+
+    static class ExecutiveBriefingHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+                handleOptions(exchange);
+                return;
+            }
+            try {
+                String briefing = ProactiveManager.getInstance().deliverExecutiveBriefing();
+                String json = "{\"success\":true,\"briefing\":\"" + escapeJson(briefing) + "\"}";
+                sendJson(exchange, 200, json, null);
+            } catch (Exception e) {
+                sendJson(exchange, 500, "{\"error\":\"" + escapeJson(e.getMessage()) + "\"}", null);
+            }
+        }
+    }
+
+    static class HealthReportHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+                handleOptions(exchange);
+                return;
+            }
+            try {
+                String session = ProactiveManager.getInstance().getWorkSessionReport();
+                String routine = ProactiveManager.getInstance().getHealthAndRoutineStatus();
+                String json = "{\"success\":true,\"session\":\"" + escapeJson(session) + "\",\"routine\":\"" + escapeJson(routine) + "\"}";
+                sendJson(exchange, 200, json, null);
+            } catch (Exception e) {
+                sendJson(exchange, 500, "{\"error\":\"" + escapeJson(e.getMessage()) + "\"}", null);
+            }
+        }
+    }
+
+    static class ListenHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+                handleOptions(exchange);
+                return;
+            }
+
+            try {
+                System.out.println("[Voice] Starting push-to-talk listening...");
+                String heard = SystemController.listenOnce(7);   // listen for 7 seconds
+                System.out.println("[Voice] Heard: " + heard);
+
+                String json;
+                if (heard == null || heard.startsWith("ERROR") || "NO_SPEECH_DETECTED".equals(heard)) {
+                    json = "{\"success\":false,\"text\":\"\",\"message\":\"" + escapeJson(heard != null ? heard : "NO_SPEECH_DETECTED") + "\"}";
+                } else {
+                    json = "{\"success\":true,\"text\":\"" + escapeJson(heard) + "\"}";
+                }
+
+                sendJson(exchange, 200, json, null);
+            } catch (Exception e) {
+                sendJson(exchange, 500, 
+                    "{\"success\":false,\"text\":\"\",\"message\":\"" + escapeJson(e.getMessage()) + "\"}", null);
+            }
+        }
+    }
+
+    
+    static class GestureHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+                handleOptions(exchange);
+                return;
+            }
+
+            try {
+                String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                String action = extractJsonStringField(body, "action");
+                if (action == null || action.isBlank()) {
+                    action = "switch_next";
+                }
+
+                String result = SystemController.executeGestureAction(action);
+                sendJson(exchange, 200, "{\"success\":true,\"result\":\"" + escapeJson(result) + "\"}", null);
+            } catch (Exception e) {
+                sendJson(exchange, 500, "{\"success\":false,\"error\":\"" + escapeJson(e.getMessage()) + "\"}", null);
+            }
+        }
+    }
+
+    static class PauseMediaHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+                handleOptions(exchange);
+                return;
+            }
+
+            try {
+                String result = SystemController.pauseMedia();
+                String json = "{\"success\":true,\"message\":\"" + escapeJson(result) + "\"}";
+                sendJson(exchange, 200, json, null);
+            } catch (Exception e) {
+                sendJson(exchange, 500,
+                    "{\"success\":false,\"message\":\"" + escapeJson(e.getMessage()) + "\"}", null);
+            }
         }
     }
 
@@ -295,9 +653,16 @@ public class ChatbotServer {
         }
 
         private String guessContentType(String path) {
-            if (path.endsWith(".html")) return "text/html; charset=utf-8";
-            if (path.endsWith(".css")) return "text/css; charset=utf-8";
-            if (path.endsWith(".js")) return "application/javascript; charset=utf-8";
+            String lower = path.toLowerCase();
+            if (lower.endsWith(".html")) return "text/html; charset=utf-8";
+            if (lower.endsWith(".css")) return "text/css; charset=utf-8";
+            if (lower.endsWith(".js")) return "application/javascript; charset=utf-8";
+            if (lower.endsWith(".svg")) return "image/svg+xml";
+            if (lower.endsWith(".png")) return "image/png";
+            if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+            if (lower.endsWith(".json")) return "application/json; charset=utf-8";
+            if (lower.endsWith(".mp3")) return "audio/mpeg";
+            if (lower.endsWith(".wav")) return "audio/wav";
             return "application/octet-stream";
         }
     }
@@ -326,6 +691,167 @@ public class ChatbotServer {
         return UUID.randomUUID().toString();
     }
 
+    /**
+     * Shared method used by both Web UI, VoiceManager and Telegram.
+     * Now includes Vision support.
+     */
+    public static String processUserMessage(String message, String sessionId) {
+        if (message == null || message.isBlank()) {
+            return "I didn't catch that, Sir.";
+        }
+
+        try {
+            String lower = message.toLowerCase().trim();
+
+            // ========== WEBCAM / LOOK AT ME ==========
+            boolean isWebcamRequest = lower.contains("look at me")
+                    || lower.contains("who is in front")
+                    || lower.contains("who is sitting")
+                    || lower.contains("take a photo of me")
+                    || lower.contains("take my photo")
+                    || lower.contains("webcam")
+                    || lower.contains("camera la enna")
+                    || lower.contains("camera-la enna")
+                    || lower.contains("enna iruku camera")
+                    || lower.contains("see me");
+
+            if (isWebcamRequest) {
+                System.out.println("[Vision] Webcam analysis requested...");
+                String base64Image = SystemController.captureWebcamAsBase64();
+
+                if (base64Image == null) {
+                    return "Sorry Sir, I could not access the webcam right now. Please make sure ffmpeg is installed and the camera is not being used by another app.";
+                }
+
+                AiClient.Attachment photo = new AiClient.Attachment(
+                        "webcam.jpg",
+                        "image/jpeg",
+                        base64Image,
+                        null
+                );
+
+                List<AiClient.Attachment> attachments = List.of(photo);
+                List<AiClient.Turn> history = List.copyOf(
+                        sessionHistory.getOrDefault(sessionId, new ArrayDeque<>()));
+
+                String visionPrompt = message + "\n\n(You are seeing a live photo taken from the user's laptop webcam right now. Describe clearly who or what you see. Be natural and helpful like Jarvis.)";
+
+                String reply = aiClient.ask(visionPrompt, history, attachments);
+
+                if (reply == null || reply.isBlank()) {
+                    reply = "I captured the webcam photo, Sir, but could not analyze it at the moment.";
+                }
+
+                recordTurn(sessionId, message, reply);
+                ChatLogger.log(sessionId, message, "vision_webcam", 1.0);
+                return reply;
+            }
+
+            // ========== VISION REQUEST DETECTION (SCREEN) ==========
+            boolean isVisionRequest = lower.contains("what do you see") 
+                    || lower.contains("what's on my screen")
+                    || lower.contains("whats on my screen")
+                    || lower.contains("look at my screen")
+                    || lower.contains("analyze my screen")
+                    || lower.contains("describe my screen")
+                    || lower.contains("screen la enna iruku")
+                    || lower.contains("screen-la enna")
+                    || lower.contains("enna iruku screen")
+                    || lower.contains("see my screen")
+                    || lower.contains("check my screen");
+
+            if (isVisionRequest) {
+                System.out.println("[Vision] Screen analysis requested...");
+                String base64Image = SystemController.captureScreenshotAsBase64();
+
+                if (base64Image == null) {
+                    return "Sorry Sir, I could not capture the screen right now.";
+                }
+
+                // Create image attachment for Gemini
+                AiClient.Attachment screenshot = new AiClient.Attachment(
+                        "screenshot.png",
+                        "image/png",
+                        base64Image,
+                        null
+                );
+
+                List<AiClient.Attachment> attachments = List.of(screenshot);
+                List<AiClient.Turn> history = List.copyOf(
+                        sessionHistory.getOrDefault(sessionId, new ArrayDeque<>()));
+
+                String visionPrompt = "You are looking at the user's current computer screen. "
+                        + "Describe clearly and helpfully what you see. "
+                        + "Mention important windows, text, apps, and any useful observations. "
+                        + "Be concise but informative. Speak like Jarvis.";
+
+                // If the user asked a more specific question, use their original message
+                if (lower.contains("what") || lower.contains("enna") || lower.contains("analyze") || lower.contains("describe")) {
+                    visionPrompt = message + "\n\n(You are seeing a live screenshot of the user's screen right now. Answer based on what is visible.)";
+                }
+
+                String reply = aiClient.ask(visionPrompt, history, attachments);
+
+                if (reply == null || reply.isBlank()) {
+                    reply = "I captured the screen, Sir, but could not analyze it at the moment.";
+                }
+
+                recordTurn(sessionId, message, reply);
+                ChatLogger.log(sessionId, message, "vision_screen", 1.0);
+                return reply;
+            }
+
+            // ========== REMINDERS ==========
+            String reminderReply = ReminderManager.getInstance().trySchedule(message);
+            if (reminderReply != null) {
+                recordTurn(sessionId, message, reminderReply);
+                ChatLogger.log(sessionId, message, "reminder", 1.0);
+                return reminderReply;
+            }
+
+            // Also handle list / cancel
+            String lowerMsg = message.toLowerCase().trim();
+            if (lowerMsg.contains("list reminders") || lowerMsg.contains("show reminders") || lowerMsg.equals("my reminders")) {
+                String list = ReminderManager.getInstance().listReminders();
+                return list;
+            }
+            if (lowerMsg.contains("cancel all reminders") || lowerMsg.contains("clear reminders") || lowerMsg.contains("cancel reminders")) {
+                return ReminderManager.getInstance().cancelAll();
+            }
+
+            // ========== NORMAL FLOW (existing logic) ==========
+            ChatEngine.ChatResult result = engine.getResponse(message);
+            String reply = result.reply;
+            String intent = result.intent;
+
+            boolean needsAi = ("fallback".equals(result.intent) 
+                    || "joke".equals(result.intent) 
+                    || !ChatEngine.isConfident(result))
+                    && !"jarvis_video_edit".equals(result.intent)
+                    && !"jarvis_generate_image".equals(result.intent)
+                    && aiClient.isConfigured();
+
+            if (needsAi) {
+                List<AiClient.Turn> history = List.copyOf(
+                        sessionHistory.getOrDefault(sessionId, new ArrayDeque<>()));
+
+                System.out.println("[Jarvis] Using Pro Agent (tool-calling mode)");
+                reply = aiClient.askWithTools(message, history);
+                intent = "ai_agent";
+            }
+
+            recordTurn(sessionId, message, reply);
+            ChatLogger.log(sessionId, message, intent, result.confidence);
+
+            return reply != null ? reply : "Done, Sir.";
+
+        } catch (Exception e) {
+            System.err.println("[processUserMessage] Error: " + e.getMessage());
+            e.printStackTrace();
+            return "I encountered a small issue while processing that, Sir.";
+        }
+    }
+
     /** Appends this exchange's turn to the session's rolling history, capped to MAX_HISTORY_TURNS. */
     private static void recordTurn(String sessionId, String userMessage, String botReply) {
         Deque<AiClient.Turn> history = sessionHistory.computeIfAbsent(sessionId, k -> new ArrayDeque<>());
@@ -345,7 +871,7 @@ public class ChatbotServer {
      * save the key once and never have to set an environment variable again.
      * gemini_key.txt should contain nothing but the key itself (whitespace is trimmed).
      */
-    private static String resolveApiKey() {
+    static String resolveApiKey() {
         String fromEnv = System.getenv("GEMINI_API_KEY");
         if (fromEnv != null && !fromEnv.isBlank()) {
             return fromEnv.trim();
@@ -365,8 +891,41 @@ public class ChatbotServer {
 
         return null;
     }
+
+    private static String resolveTelegramToken() {
+        // 1. Environment variable
+        String env = System.getenv("TELEGRAM_BOT_TOKEN");
+        if (env != null && !env.isBlank()) return env.trim();
+
+        // 2. telegram_token.txt file
+        try {
+            Path path = Path.of("telegram_token.txt");
+            if (Files.exists(path)) {
+                String token = Files.readString(path).trim();
+                if (!token.isBlank()) return token;
+            }
+        } catch (Exception e) {
+            System.err.println("Could not read telegram_token.txt: " + e.getMessage());
+        }
+        return null;
+    }
+
+    private static void setCorsHeaders(HttpExchange exchange) {
+        String origin = exchange.getRequestHeaders().getFirst("Origin");
+        if (origin != null && (
+                origin.equalsIgnoreCase("http://localhost:5000") ||
+                origin.equalsIgnoreCase("http://127.0.0.1:5000") ||
+                origin.equalsIgnoreCase("http://localhost:3030") ||
+                origin.equalsIgnoreCase("http://127.0.0.1:3030")
+        )) {
+            exchange.getResponseHeaders().set("Access-Control-Allow-Origin", origin);
+            exchange.getResponseHeaders().set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+            exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type");
+        }
+    }
+
     private static void sendJson(HttpExchange exchange, int status, String json, String sessionId) throws IOException {
-        exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
+        setCorsHeaders(exchange);
         exchange.getResponseHeaders().set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
         exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type");
         if (sessionId != null) {
@@ -379,7 +938,7 @@ public class ChatbotServer {
     }
 
     private static void handleOptions(HttpExchange exchange) throws IOException {
-        exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
+        setCorsHeaders(exchange);
         exchange.getResponseHeaders().set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
         exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type");
         exchange.sendResponseHeaders(204, -1);
@@ -521,6 +1080,18 @@ public class ChatbotServer {
         }
     }
 
+    public static String executePendingAction(SecurityGuard.PendingAction action) {
+        if (action == null) return "No pending action provided.";
+        if ("powershell".equals(action.actionType) || "shell".equals(action.actionType)) {
+            return SystemController.executePowerShell(action.parameter);
+        } else if ("delete_file".equals(action.actionType) || "delete_folder".equals(action.actionType)) {
+            return SystemController.executePowerShell("Remove-Item -Path '" + action.parameter + "' -Recurse -Force");
+        } else if ("close_app".equals(action.actionType)) {
+            return SystemController.closeApp(action.parameter);
+        }
+        return SystemController.executePowerShell(action.parameter);
+    }
+
     /** Parses and executes [ACTION:type:param] tags emitted by the AI assistant. */
     private static ActionResult executeJarvisAction(String reply) {
         int start = reply.indexOf("[ACTION:");
@@ -535,6 +1106,19 @@ public class ChatbotServer {
         String[] parts = actionTag.split(":", 2);
         String actionType = parts[0].trim().toLowerCase();
         String param = parts.length > 1 ? parts[1].trim() : "";
+
+        // Assess risk before execution
+        SecurityGuard.SecurityAssessment assessment = SecurityGuard.getInstance().assessAction(actionType, param);
+        if (!assessment.allowedImmediately) {
+            String warnMsg = "[SECURITY ALERT] **[HUMAN-IN-THE-LOOP SECURITY ALERT]**\n"
+                    + "Jarvis Zero-Trust Security Guard has sandboxed this action:\n"
+                    + "• Risk: " + assessment.riskLevel + "\n"
+                    + "• Reason: " + assessment.reason + "\n\n"
+                    + "To authorize this action, reply:\n"
+                    + "-> `approve " + assessment.approvalToken + "`\n"
+                    + "Or click Approve in the HUD. (Token expires in 60s)";
+            return new ActionResult(cleanedReply + "\n\n" + warnMsg, "Security Check Required", warnMsg, false);
+        }
 
         String executionResult = "";
         String actionName = actionType;
@@ -551,6 +1135,11 @@ public class ChatbotServer {
             case "play_spotify":
                 executionResult = SystemController.playSpotify(param);
                 actionName = "Spotify: " + param;
+                break;
+            case "pause_media":
+            case "stop_media":
+                executionResult = SystemController.pauseMedia();
+                actionName = "Media Playback Stopped";
                 break;
             case "search_google":
                 executionResult = SystemController.searchGoogle(param);
@@ -575,6 +1164,27 @@ public class ChatbotServer {
             case "lock":
                 executionResult = SystemController.lockWorkstation();
                 actionName = "Workstation Locked";
+                break;
+            case "unlock":
+                executionResult = SystemController.handleUnlockRequest(param);
+                actionName = "Screen Awakened";
+                break;
+            case "wake_screen":
+                executionResult = SystemController.wakeScreen();
+                actionName = "Screen Awakened";
+                break;
+            case "sleep":
+            case "sleep_system":
+                executionResult = SystemController.sleepSystem();
+                actionName = "System Sleep";
+                break;
+            case "restart":
+                executionResult = SystemController.restart(3);
+                actionName = "System Restart";
+                break;
+            case "shutdown":
+                executionResult = SystemController.shutdown(5);
+                actionName = "System Shutdown";
                 break;
             case "battery":
                 executionResult = SystemController.getBatteryStatus();
@@ -683,4 +1293,375 @@ public class ChatbotServer {
 
         return new ActionResult(cleanedReply, actionName, executionResult, isFailure);
     }
+
+    static class SecurityApproveHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+                handleOptions(exchange);
+                return;
+            }
+            if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                sendJson(exchange, 405, "{\"error\":\"Method not allowed\"}", null);
+                return;
+            }
+            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            String token = extractJsonStringField(body, "token");
+            SecurityGuard.PendingAction approved = SecurityGuard.getInstance().approveAction(token);
+            if (approved != null) {
+                String result = executePendingAction(approved);
+                String json = "{\"status\":\"approved\",\"description\":\"" + escapeJson(approved.description)
+                        + "\",\"result\":\"" + escapeJson(result) + "\"}";
+                sendJson(exchange, 200, json, null);
+            } else {
+                sendJson(exchange, 400, "{\"error\":\"Invalid or expired approval token\"}", null);
+            }
+        }
+    }
+
+    static class SecurityRejectHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+                handleOptions(exchange);
+                return;
+            }
+            if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                sendJson(exchange, 405, "{\"error\":\"Method not allowed\"}", null);
+                return;
+            }
+            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            String token = extractJsonStringField(body, "token");
+            boolean rejected = SecurityGuard.getInstance().rejectAction(token);
+            if (rejected) {
+                sendJson(exchange, 200, "{\"status\":\"rejected\"}", null);
+            } else {
+                sendJson(exchange, 400, "{\"error\":\"Action not found or already processed\"}", null);
+            }
+        }
+    }
+
+    static class SecurityAuditHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+                handleOptions(exchange);
+                return;
+            }
+            List<String> logs = SecurityGuard.getInstance().getRecentAuditLogs(20);
+            StringBuilder sb = new StringBuilder("{\"logs\":[");
+            for (int i = 0; i < logs.size(); i++) {
+                sb.append("\"").append(escapeJson(logs.get(i))).append("\"");
+                if (i < logs.size() - 1) sb.append(",");
+            }
+            sb.append("]}");
+            sendJson(exchange, 200, sb.toString(), null);
+        }
+    }
+
+    static class MemoryHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+                handleOptions(exchange);
+                return;
+            }
+            if ("GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+                Map<String, String> mems = MemoryVault.getInstance().getAllMemories();
+                StringBuilder sb = new StringBuilder("{\"memories\":{");
+                int count = 0;
+                for (Map.Entry<String, String> e : mems.entrySet()) {
+                    if (count++ > 0) sb.append(",");
+                    sb.append("\"").append(escapeJson(e.getKey())).append("\":\"")
+                            .append(escapeJson(e.getValue())).append("\"");
+                }
+                sb.append("}}");
+                sendJson(exchange, 200, sb.toString(), null);
+            } else if ("POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                String action = extractJsonStringField(body, "action");
+                String key = extractJsonStringField(body, "key");
+                String value = extractJsonStringField(body, "value");
+
+                if ("delete".equalsIgnoreCase(action)) {
+                    boolean removed = MemoryVault.getInstance().forget(key);
+                    sendJson(exchange, 200, "{\"status\":\"" + (removed ? "deleted" : "not_found") + "\"}", null);
+                } else if (key != null && value != null) {
+                    MemoryVault.getInstance().remember(key, value);
+                    sendJson(exchange, 200, "{\"status\":\"saved\",\"key\":\"" + escapeJson(key) + "\"}", null);
+                } else {
+                    sendJson(exchange, 400, "{\"error\":\"Missing key or value\"}", null);
+                }
+            } else {
+                sendJson(exchange, 405, "{\"error\":\"Method not allowed\"}", null);
+            }
+        }
+    }
+
+    static class EmergencyContactsHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+                handleOptions(exchange);
+                return;
+            }
+            if ("GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+                String json = EmergencyManager.getContactsJson();
+                sendJson(exchange, 200, "{\"contacts\":" + json + "}", null);
+            } else if ("POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                String relation = extractJsonStringField(body, "relation");
+                String phone = extractJsonStringField(body, "phone");
+                if (relation != null && phone != null) {
+                    EmergencyManager.setContactPhone(relation, phone);
+                    sendJson(exchange, 200, "{\"status\":\"updated\",\"relation\":\"" + escapeJson(relation) + "\",\"phone\":\"" + escapeJson(phone) + "\"}", null);
+                } else {
+                    sendJson(exchange, 400, "{\"error\":\"Missing relation or phone\"}", null);
+                }
+            } else {
+                sendJson(exchange, 405, "{\"error\":\"Method not allowed\"}", null);
+            }
+        }
+    }
+
+    static class EmergencyBroadcastHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+                handleOptions(exchange);
+                return;
+            }
+            if ("POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                String customAlert = extractJsonStringField(body, "message");
+                String locationUrl = extractJsonStringField(body, "locationUrl");
+                String log = EmergencyManager.broadcastEmergency(customAlert, locationUrl);
+                sendJson(exchange, 200, "{\"status\":\"broadcast_dispatched\",\"log\":\"" + escapeJson(log) + "\"}", null);
+            } else {
+                sendJson(exchange, 405, "{\"error\":\"Method not allowed\"}", null);
+            }
+        }
+    }
+
+    static class VoiceStartHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+                handleOptions(exchange);
+                return;
+            }
+            VoiceManager.getInstance().start();
+            sendJson(exchange, 200, "{\"status\":\"started\",\"message\":\"Voice systems online\"}", null);
+        }
+    }
+
+    static class VoiceStopHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+                handleOptions(exchange);
+                return;
+            }
+            VoiceManager.getInstance().stop();
+            sendJson(exchange, 200, "{\"status\":\"stopped\"}", null);
+        }
+    }
+
+    static class VoiceStatusHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+                handleOptions(exchange);
+                return;
+            }
+            String state = VoiceManager.getInstance().getState().name();
+            sendJson(exchange, 200, "{\"state\":\"" + state + "\"}", null);
+        }
+    }
+
+    static class WakeStatusHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+                handleOptions(exchange);
+                return;
+            }
+            boolean busy = wakeInProgress.get() || SystemController.isSpeaking();
+            String json = "{\"busy\":" + busy + ",\"wakeInProgress\":" + wakeInProgress.get() + ",\"isSpeaking\":" + SystemController.isSpeaking() + "}";
+            sendJson(exchange, 200, json, null);
+        }
+    }
+
+    static class WakeHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+                handleOptions(exchange);
+                return;
+            }
+
+            long now = System.currentTimeMillis();
+            if (!wakeInProgress.compareAndSet(false, true)) {
+                System.out.println("[Wake] REJECTED duplicate wake signal — wake pipeline already in progress.");
+                sendJson(exchange, 200, "{\"success\":false,\"reason\":\"already_active\"}", null);
+                return;
+            }
+
+            if (now - lastWakeTimestamp.get() < WAKE_DEBOUNCE_MS) {
+                wakeInProgress.set(false);
+                System.out.println("[Wake] REJECTED wake signal — within 4s debounce cooldown.");
+                sendJson(exchange, 200, "{\"success\":false,\"reason\":\"cooldown_active\"}", null);
+                return;
+            }
+
+            lastWakeTimestamp.set(now);
+
+            // Run the single authorized pipeline in a background virtual thread
+            Thread.startVirtualThread(() -> {
+                try {
+                    System.out.println("[Wake] Pipeline started (authorized & debounced)");
+
+                    // 1. Media ducking disabled to prevent interrupting YouTube/calls
+                    // String pauseResult = SystemController.pauseMedia();
+
+                    // 2. Speak snappy greeting
+                    SystemController.speak("Yes, Sir?");
+                    Thread.sleep(150);   // small gap before listening
+
+                    // 3. Listen for the actual command
+                    System.out.println("[Wake] Listening for command...");
+                    String heard = SystemController.listenOnce(7);
+
+                    if (heard == null || heard.isBlank() || 
+                        "NO_SPEECH_DETECTED".equals(heard) || heard.startsWith("ERROR")) {
+                        System.out.println("[Wake] Quiet standby: no speech detected (" + heard + "). Returning to sleep quietly.");
+                        // Quiet standby: Do not loudly complain on false triggers!
+                        return;
+                    }
+
+                    System.out.println("[Wake] Heard command: " + heard);
+
+                    // 4. Process through Jarvis Brain (Tools + AI + Reminders + Memory)
+                    String reply = processUserMessage(heard, "voice-session-jarvis");
+                    System.out.println("[Wake] Agent reply: " + reply);
+
+                    // 5. Speak concise executive summary (Phase B: Spoken Brevity)
+                    if (reply != null && !reply.isBlank()) {
+                        String speakText = extractSpokenSummary(reply);
+                        System.out.println("[Wake] Spoken executive summary: " + speakText);
+                        SystemController.speak(speakText);
+                    }
+
+                    // 6. Conversational Follow-Up Listening Window (Phase A)
+                    // Allows natural multi-turn exchanges without requiring the wake word
+                    int maxFollowUps = 2;
+                    for (int followUpTurn = 0; followUpTurn < maxFollowUps; followUpTurn++) {
+                        Thread.sleep(200); // brief settling gap
+                        System.out.println("[Wake] Follow-up window active: listening for 5 seconds...");
+                        String followUp = SystemController.listenOnce(5);
+
+                        if (followUp == null || followUp.isBlank() || 
+                            "NO_SPEECH_DETECTED".equals(followUp) || followUp.startsWith("ERROR")) {
+                            System.out.println("[Wake] Follow-up window expired silently. Standing down.");
+                            break;
+                        }
+
+                        String followLower = followUp.trim().toLowerCase();
+                        if (followLower.equals("stop") || followLower.equals("quiet") || followLower.equals("silence")
+                                || followLower.equals("thanks") || followLower.equals("thank you") || followLower.equals("nandri")
+                                || followLower.equals("that's all") || followLower.equals("thats all") || followLower.equals("that is all")
+                                || followLower.equals("podhum") || followLower.equals("done")) {
+                            System.out.println("[Wake] User dismissed follow-up (" + followLower + "). Standing down.");
+                            SystemController.speak("Standing by, Sir.");
+                            break;
+                        }
+
+                        System.out.println("[Wake] Follow-up command heard: " + followUp);
+                        String followUpReply = processUserMessage(followUp, "voice-session-jarvis");
+                        System.out.println("[Wake] Follow-up agent reply: " + followUpReply);
+
+                        if (followUpReply != null && !followUpReply.isBlank()) {
+                            String followUpSpeak = extractSpokenSummary(followUpReply);
+                            SystemController.speak(followUpSpeak);
+                        }
+                    }
+
+                } catch (Exception e) {
+                    System.err.println("[Wake] Pipeline error: " + e.getMessage());
+                    e.printStackTrace();
+                } finally {
+                    wakeInProgress.set(false);
+                    lastWakeTimestamp.set(System.currentTimeMillis());
+                    System.out.println("[Wake] Pipeline completed. Lock released.");
+                }
+            });
+
+            // Immediate response to the Python wake listener
+            String json = "{\"success\":true,\"message\":\"Wake pipeline started\"}";
+            sendJson(exchange, 200, json, null);
+        }
+    }
+
+    /**
+     * Extracts a concise executive summary suitable for crisp, natural voice delivery.
+     * Strips Markdown formatting, code fences, table blocks, security token markers,
+     * URLs, and verbose diagnostic logs, limiting speech to the first 1-2 key sentences.
+     */
+    public static String extractSpokenSummary(String text) {
+        if (text == null || text.isBlank()) return "";
+
+        // Strip code fences, inline code, action markers, URLs, and markdown styles
+        String s = text
+                .replaceAll("(?s)```.*?```", "")
+                .replaceAll("`[^`]*`", "")
+                .replaceAll("\\[ACTION:[^\\]]+\\]", "")
+                .replaceAll("\\[SHIELD\\]", "")
+                .replaceAll("\\[SECURITY ALERT\\]", "Security alert.")
+                .replaceAll("\\[[^\\]]+\\]\\([^)]+\\)", "")
+                .replaceAll("[*#_~]", "")
+                .replaceAll("(?m)^\\s*[-*•]\\s+", "")
+                .replaceAll("https?://\\S+", "")
+                .replaceAll("\\r?\\n+", ". ")
+                .replaceAll("\\s+", " ")
+                .trim();
+
+        if (s.isEmpty()) return "Task completed, Sir.";
+
+        // Split into sentences
+        String[] sentences = s.split("(?<=[.!?])\\s+");
+        StringBuilder summary = new StringBuilder();
+        for (String sentence : sentences) {
+            String cleanSentence = sentence.trim();
+            if (cleanSentence.isEmpty()) continue;
+            if (cleanSentence.toLowerCase().startsWith("approve sec_") || cleanSentence.toLowerCase().startsWith("to authorize")) {
+                continue;
+            }
+            if (summary.length() > 0) summary.append(" ");
+            summary.append(cleanSentence);
+
+            // Cap at 1-2 punchy sentences or ~130 characters
+            if (summary.length() >= 130) break;
+        }
+
+        String result = summary.toString().trim();
+        if (result.isEmpty()) result = s;
+        if (result.length() > 180) {
+            result = result.substring(0, 177) + "...";
+        }
+        return result;
+    }
+
+    static class SpeechInterruptHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+                handleOptions(exchange);
+                return;
+            }
+            boolean stopped = SystemController.stopSpeaking();
+            String json = "{\"success\":true,\"stopped\":" + stopped + ",\"message\":\"Voice playback interrupted\"}";
+            sendJson(exchange, 200, json, null);
+        }
+    }
 }
+
