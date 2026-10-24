@@ -13,6 +13,8 @@ jarvis_vault.enc
 
 # Personal runtime data
 temp/
+data/private/*
+!data/private/*.example
 data/chat_log.csv
 data/all_contacts.json
 data/emergency_contacts.json

@@ -478,7 +478,7 @@ public class ChatbotServer {
                         + "}";
                 sendJson(exchange, 200, json, sessionId);
             } catch (Throwable t) {
-                System.err.println("Request error in ChatHandler: " + t.getMessage());
+                System.err.println("Request error in ChatHandler: " + t.getMessage()); t.printStackTrace();
                 try {
                     sendJson(exchange, 500, "{\"error\":\"Internal server error: " + escapeJson(t.getMessage()) + "\"}", null);
                 } catch (IOException ignored) {}
