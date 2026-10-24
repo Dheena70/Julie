@@ -120,10 +120,10 @@ public class ChatbotServer {
 
         addCtx(server, localOnly, "/api/chat", new ChatHandler());
         addCtx(server, localOnly, "/api/listen", new ListenHandler());
-        addCtx(server, localOnly, "/api/pause-media", new PauseMediaHandler());
+        addCtx(server, localOnly, "/api/pause-media", new MediaHandlers.PauseMediaHandler());
         addCtx(server, localOnly, "/api/gesture", new GestureHandler());
-        addCtx(server, localOnly, "/api/reset", new ResetHandler());
-        addCtx(server, localOnly, "/api/health", new HealthHandler());
+        addCtx(server, localOnly, "/api/reset", new MediaHandlers.ResetHandler(sessionHistory));
+        addCtx(server, localOnly, "/api/health", new MediaHandlers.HealthHandler(aiClient));
         addCtx(server, localOnly, "/api/executive/briefing", new ExecutiveBriefingHandler());
         addCtx(server, localOnly, "/api/health/report", new HealthReportHandler());
         addCtx(server, localOnly, "/api/security/approve", new SecurityApproveHandler());
@@ -440,17 +440,6 @@ public class ChatbotServer {
         }
     }
 
-    static class HealthHandler implements HttpHandler {
-        @Override
-        public void handle(HttpExchange exchange) throws IOException {
-            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
-                handleOptions(exchange);
-                return;
-            }
-            String json = "{\"status\":\"ok\",\"aiEnabled\":" + aiClient.isConfigured() + "}";
-            sendJson(exchange, 200, json, null);
-        }
-    }
 
     static class ExecutiveBriefingHandler implements HttpHandler {
         @Override
@@ -539,87 +528,7 @@ public class ChatbotServer {
         }
     }
 
-    static class PauseMediaHandler implements HttpHandler {
-        @Override
-        public void handle(HttpExchange exchange) throws IOException {
-            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
-                handleOptions(exchange);
-                return;
-            }
 
-            try {
-                String result = SystemController.pauseMedia();
-                String json = "{\"success\":true,\"message\":\"" + escapeJson(result) + "\"}";
-                sendJson(exchange, 200, json, null);
-            } catch (Exception e) {
-                sendJson(exchange, 500,
-                    "{\"success\":false,\"message\":\"" + escapeJson(e.getMessage()) + "\"}", null);
-            }
-        }
-    }
-
-    static class ResetHandler implements HttpHandler {
-        @Override
-        public void handle(HttpExchange exchange) throws IOException {
-            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
-                handleOptions(exchange);
-                return;
-            }
-            if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
-                sendJson(exchange, 405, "{\"error\":\"Method not allowed\"}", null);
-                return;
-            }
-            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-            String sessionId = extractJsonStringField(body, "sessionId");
-            if (sessionId != null && !sessionId.isBlank()) {
-                sessionHistory.remove(sessionId);
-            }
-            sendJson(exchange, 200, "{\"status\":\"cleared\"}", sessionId);
-        }
-    }
-
-    /** Serves static files (HTML/CSS/JS) from a given root directory. */
-    static class StaticFileHandler implements HttpHandler {
-        private final String root;
-
-        StaticFileHandler(String root) {
-            this.root = root;
-        }
-
-        @Override
-        public void handle(HttpExchange exchange) throws IOException {
-            String requestPath = exchange.getRequestURI().getPath();
-            if (requestPath.equals("/")) requestPath = "/index.html";
-
-            Path filePath = Path.of(root, requestPath).normalize();
-            if (!filePath.startsWith(Path.of(root)) || !Files.exists(filePath) || Files.isDirectory(filePath)) {
-                byte[] notFound = "404 Not Found".getBytes(StandardCharsets.UTF_8);
-                exchange.sendResponseHeaders(404, notFound.length);
-                try (OutputStream os = exchange.getResponseBody()) { os.write(notFound); }
-                return;
-            }
-
-            String contentType = guessContentType(filePath.toString());
-            exchange.getResponseHeaders().set("Content-Type", contentType);
-            byte[] bytes = Files.readAllBytes(filePath);
-            exchange.sendResponseHeaders(200, bytes.length);
-            try (OutputStream os = exchange.getResponseBody()) { os.write(bytes); }
-        }
-
-        private String guessContentType(String path) {
-            String lower = path.toLowerCase();
-            if (lower.endsWith(".html")) return "text/html; charset=utf-8";
-            if (lower.endsWith(".css")) return "text/css; charset=utf-8";
-            if (lower.endsWith(".js")) return "application/javascript; charset=utf-8";
-            if (lower.endsWith(".svg")) return "image/svg+xml";
-            if (lower.endsWith(".png")) return "image/png";
-            if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
-            if (lower.endsWith(".json")) return "application/json; charset=utf-8";
-            if (lower.endsWith(".mp3")) return "audio/mpeg";
-            if (lower.endsWith(".wav")) return "audio/wav";
-            return "application/octet-stream";
-        }
-    }
 
     /**
      * Resolves the session id for this exchange: prefers a "sessionId" field in the
