@@ -25,7 +25,7 @@ import java.util.concurrent.Executors;
 /**
  * ChatbotServer
  *
- * A minimal HTTP server built entirely on the standard JDK (com.sun.net.httpserver) —
+ * A minimal HTTP server built entirely on the standard JDK (com.sun.net.httpserver) â€”
  * no Spring, no external frameworks. Serves the chat UI (static files under /public)
  * and a JSON API endpoint (/api/chat) backed by ChatEngine, with optional AI fallback
  * via AiClient and short per-session conversation memory.
@@ -52,53 +52,7 @@ public class ChatbotServer {
     private static final java.util.concurrent.atomic.AtomicLong lastWakeTimestamp = new java.util.concurrent.atomic.AtomicLong(0);
     private static final long WAKE_DEBOUNCE_MS = 4000L; // 4 seconds cooldown between wake calls
 
-    // ==================== SECURITY & LOCALHOST ISOLATION ====================
-    static class LocalOnlyFilter extends Filter {
-        private final Set<String> hosts;
-        private final Set<String> origins;
-
-        LocalOnlyFilter(int port) {
-            this.hosts = Set.of(
-                "localhost:" + port,
-                "127.0.0.1:" + port,
-                "localhost",
-                "127.0.0.1"
-            );
-            this.origins = Set.of(
-                "http://localhost:" + port,
-                "http://127.0.0.1:" + port,
-                "http://localhost:3030",
-                "http://127.0.0.1:3030"
-            );
-        }
-
-        @Override
-        public void doFilter(HttpExchange ex, Chain chain) throws IOException {
-            String host = ex.getRequestHeaders().getFirst("Host");
-            String origin = ex.getRequestHeaders().getFirst("Origin");
-
-            boolean hostOk = host != null && (
-                hosts.contains(host.toLowerCase()) ||
-                host.toLowerCase().startsWith("localhost:") ||
-                host.toLowerCase().startsWith("127.0.0.1:")
-            );
-
-            boolean originOk = (origin == null || origins.contains(origin.toLowerCase()));
-
-            if (!hostOk || !originOk) {
-                ex.sendResponseHeaders(403, -1);
-                ex.close();
-                return;
-            }
-
-            chain.doFilter(ex);
-        }
-
-        @Override
-        public String description() {
-            return "local-only";
-        }
-    }
+    // ==================== SECURITY & LOCALHOST ISOLATION (see LocalOnlyFilter.java) ====================
 
     private static void addCtx(HttpServer s, Filter f, String path, HttpHandler h) {
         s.createContext(path, h).getFilters().add(f);
@@ -130,7 +84,7 @@ public class ChatbotServer {
         if (aiClient.isConfigured()) {
             System.out.println("AI fallback enabled.");
         } else {
-            System.out.println("AI fallback DISABLED — set GEMINI_API_KEY (env var) "
+            System.out.println("AI fallback DISABLED â€” set GEMINI_API_KEY (env var) "
                     + "or create gemini_key.txt in the project root to enable it.");
         }
 
@@ -233,11 +187,11 @@ public class ChatbotServer {
             t.setDaemon(true);
             return t;
         }).scheduleAtFixedRate(() -> {
-            JarvisLogger.info("Heartbeat — Jarvis is alive. Active sessions: " + sessionHistory.size());
+            JarvisLogger.info("Heartbeat â€” Jarvis is alive. Active sessions: " + sessionHistory.size());
         }, 10, 10, java.util.concurrent.TimeUnit.MINUTES);
     }
 
-    /** Handles POST /api/chat — accepts {"message": "..."} and returns {"reply","intent","confidence"}. */
+    /** Handles POST /api/chat â€” accepts {"message": "..."} and returns {"reply","intent","confidence"}. */
     static class ChatHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
@@ -867,7 +821,7 @@ public class ChatbotServer {
     /**
      * Resolves the Gemini API key: checks the GEMINI_API_KEY environment variable
      * first (useful for servers/CI), and if that's not set, falls back to reading
-     * a plain-text file called gemini_key.txt in the project root — this lets you
+     * a plain-text file called gemini_key.txt in the project root â€” this lets you
      * save the key once and never have to set an environment variable again.
      * gemini_key.txt should contain nothing but the key itself (whitespace is trimmed).
      */
@@ -910,156 +864,24 @@ public class ChatbotServer {
         return null;
     }
 
-    private static void setCorsHeaders(HttpExchange exchange) {
-        String origin = exchange.getRequestHeaders().getFirst("Origin");
-        if (origin != null && (
-                origin.equalsIgnoreCase("http://localhost:5000") ||
-                origin.equalsIgnoreCase("http://127.0.0.1:5000") ||
-                origin.equalsIgnoreCase("http://localhost:3030") ||
-                origin.equalsIgnoreCase("http://127.0.0.1:3030")
-        )) {
-            exchange.getResponseHeaders().set("Access-Control-Allow-Origin", origin);
-            exchange.getResponseHeaders().set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-            exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type");
-        }
+    static void sendJson(HttpExchange exchange, int status, String json, String sessionId) throws IOException {
+        HttpUtil.sendJson(exchange, status, json, sessionId);
     }
 
-    private static void sendJson(HttpExchange exchange, int status, String json, String sessionId) throws IOException {
-        setCorsHeaders(exchange);
-        exchange.getResponseHeaders().set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-        exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type");
-        if (sessionId != null) {
-            exchange.getResponseHeaders().add("Set-Cookie", "sessionId=" + sessionId + "; Path=/; SameSite=Lax");
-        }
-        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
-        exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
-        exchange.sendResponseHeaders(status, bytes.length);
-        try (OutputStream os = exchange.getResponseBody()) { os.write(bytes); }
+    static void handleOptions(HttpExchange exchange) throws IOException {
+        HttpUtil.handleOptions(exchange);
     }
 
-    private static void handleOptions(HttpExchange exchange) throws IOException {
-        setCorsHeaders(exchange);
-        exchange.getResponseHeaders().set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-        exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type");
-        exchange.sendResponseHeaders(204, -1);
-    }
-
-    /** Helper to parse the attachments array from the incoming JSON body. */
     static List<AiClient.Attachment> extractAttachments(String json) {
-        List<AiClient.Attachment> list = new ArrayList<>();
-        if (json == null) return list;
-        int attIdx = json.indexOf("\"attachments\"");
-        if (attIdx == -1) return list;
-        int arrStart = json.indexOf('[', attIdx);
-        if (arrStart == -1) return list;
-
-        int depth = 0;
-        int objStart = -1;
-        for (int i = arrStart; i < json.length(); i++) {
-            char c = json.charAt(i);
-            if (c == '"') {
-                i++;
-                while (i < json.length()) {
-                    if (json.charAt(i) == '\\') {
-                        i += 2;
-                    } else if (json.charAt(i) == '"') {
-                        break;
-                    } else {
-                        i++;
-                    }
-                }
-                continue;
-            }
-            if (c == '{') {
-                if (depth == 0) objStart = i;
-                depth++;
-            } else if (c == '}') {
-                depth--;
-                if (depth == 0 && objStart != -1) {
-                    String objJson = json.substring(objStart, i + 1);
-                    String name = extractJsonStringField(objJson, "name");
-                    String type = extractJsonStringField(objJson, "type");
-                    String base64 = extractJsonStringField(objJson, "base64");
-                    String text = extractJsonStringField(objJson, "textContent");
-                    list.add(new AiClient.Attachment(name, type, base64, text));
-                    objStart = -1;
-                }
-            } else if (c == ']' && depth == 0) {
-                break;
-            }
-        }
-        return list;
+        return HttpUtil.extractAttachments(json);
     }
 
-    /** Very small helper to pull a string field out of a flat JSON body like {"message":"hi"}. */
-    private static String extractJsonStringField(String json, String field) {
-        String key = "\"" + field + "\"";
-        int keyIndex = json.indexOf(key);
-        if (keyIndex == -1) return null;
-        int colon = json.indexOf(':', keyIndex + key.length());
-        if (colon == -1) return null;
-        int firstQuote = json.indexOf('"', colon + 1);
-        if (firstQuote == -1) return null;
-        StringBuilder sb = new StringBuilder();
-        int i = firstQuote + 1;
-        while (i < json.length() && json.charAt(i) != '"') {
-            char c = json.charAt(i);
-            if (c == '\\' && i + 1 < json.length()) {
-                i++;
-                char next = json.charAt(i);
-                switch (next) {
-                    case 'n': sb.append('\n'); break;
-                    case 't': sb.append('\t'); break;
-                    case 'r': sb.append('\r'); break;
-                    case 'b': sb.append('\b'); break;
-                    case 'f': sb.append('\f'); break;
-                    case '"': sb.append('"'); break;
-                    case '\\': sb.append('\\'); break;
-                    case '/': sb.append('/'); break;
-                    case 'u':
-                        if (i + 4 < json.length()) {
-                            String hex = json.substring(i + 1, i + 5);
-                            try {
-                                sb.append((char) Integer.parseInt(hex, 16));
-                                i += 4;
-                            } catch (NumberFormatException ex) {
-                                sb.append('u');
-                            }
-                        } else {
-                            sb.append('u');
-                        }
-                        break;
-                    default: sb.append(next);
-                }
-            } else {
-                sb.append(c);
-            }
-            i++;
-        }
-        return sb.toString();
+    static String extractJsonStringField(String json, String field) {
+        return HttpUtil.extractJsonStringField(json, field);
     }
 
-    private static String escapeJson(String s) {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            switch (c) {
-                case '\\': sb.append("\\\\"); break;
-                case '"': sb.append("\\\""); break;
-                case '\n': sb.append("\\n"); break;
-                case '\r': sb.append("\\r"); break;
-                case '\t': sb.append("\\t"); break;
-                case '\b': sb.append("\\b"); break;
-                case '\f': sb.append("\\f"); break;
-                default:
-                    if (c < 0x20) {
-                        sb.append(String.format("\\u%04x", (int) c));
-                    } else {
-                        sb.append(c);
-                    }
-            }
-        }
-        return sb.toString();
+    static String escapeJson(String s) {
+        return HttpUtil.escapeJson(s);
     }
 
     private static class ActionResult {
@@ -1112,8 +934,8 @@ public class ChatbotServer {
         if (!assessment.allowedImmediately) {
             String warnMsg = "[SECURITY ALERT] **[HUMAN-IN-THE-LOOP SECURITY ALERT]**\n"
                     + "Jarvis Zero-Trust Security Guard has sandboxed this action:\n"
-                    + "• Risk: " + assessment.riskLevel + "\n"
-                    + "• Reason: " + assessment.reason + "\n\n"
+                    + "â€¢ Risk: " + assessment.riskLevel + "\n"
+                    + "â€¢ Reason: " + assessment.reason + "\n\n"
                     + "To authorize this action, reply:\n"
                     + "-> `approve " + assessment.approvalToken + "`\n"
                     + "Or click Approve in the HUD. (Token expires in 60s)";
@@ -1502,14 +1324,14 @@ public class ChatbotServer {
 
             long now = System.currentTimeMillis();
             if (!wakeInProgress.compareAndSet(false, true)) {
-                System.out.println("[Wake] REJECTED duplicate wake signal — wake pipeline already in progress.");
+                System.out.println("[Wake] REJECTED duplicate wake signal â€” wake pipeline already in progress.");
                 sendJson(exchange, 200, "{\"success\":false,\"reason\":\"already_active\"}", null);
                 return;
             }
 
             if (now - lastWakeTimestamp.get() < WAKE_DEBOUNCE_MS) {
                 wakeInProgress.set(false);
-                System.out.println("[Wake] REJECTED wake signal — within 4s debounce cooldown.");
+                System.out.println("[Wake] REJECTED wake signal â€” within 4s debounce cooldown.");
                 sendJson(exchange, 200, "{\"success\":false,\"reason\":\"cooldown_active\"}", null);
                 return;
             }
@@ -1619,7 +1441,7 @@ public class ChatbotServer {
                 .replaceAll("\\[SECURITY ALERT\\]", "Security alert.")
                 .replaceAll("\\[[^\\]]+\\]\\([^)]+\\)", "")
                 .replaceAll("[*#_~]", "")
-                .replaceAll("(?m)^\\s*[-*•]\\s+", "")
+                .replaceAll("(?m)^\\s*[-*â€¢]\\s+", "")
                 .replaceAll("https?://\\S+", "")
                 .replaceAll("\\r?\\n+", ". ")
                 .replaceAll("\\s+", " ")

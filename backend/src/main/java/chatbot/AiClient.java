@@ -286,7 +286,7 @@ public class AiClient {
         return sb.toString();
     }
 
-    private static String escapeJson(String s) {
+    static String escapeJson(String s) {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
@@ -614,7 +614,7 @@ public class AiClient {
     }
 
     /** Argument parser for flat string or primitive values without recursive regex stack overflow. */
-    private Map<String, String> parseSimpleArgs(String argsJson) {
+    static Map<String, String> parseSimpleArgs(String argsJson) {
         Map<String, String> map = new HashMap<>();
         if (argsJson == null || argsJson.isBlank()) return map;
 

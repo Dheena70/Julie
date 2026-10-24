@@ -67,6 +67,15 @@ public class PromptLoaderTest {
         String nonExistent = PromptLoader.loadPrivate("does_not_exist_file_xyz");
         check("Missing private file returns empty string gracefully", nonExistent != null && nonExistent.isEmpty());
 
+        // 7. Regression: 60KB+ HTML payload in JSON must not cause StackOverflowError
+        StringBuilder largeHtml = new StringBuilder();
+        for (int i = 0; i < 1500; i++) {
+            largeHtml.append("<div class=\"row\" id=\"row-").append(i).append("\">Line content ").append(i).append("</div>\n");
+        }
+        String largeJson = "{\"command\":\"test\",\"html\":\"" + AiClient.escapeJson(largeHtml.toString()) + "\"}";
+        var parsed = AiClient.parseSimpleArgs(largeJson);
+        check("Regression: 60KB+ payload parsed without StackOverflowError", parsed.containsKey("html") && parsed.get("html").length() > 50000);
+
         System.out.println("\nPromptLoader Tests: " + passed + " passed, " + failed + " failed.");
         System.exit(failed == 0 ? 0 : 1);
     }
