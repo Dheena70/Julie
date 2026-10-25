@@ -45,6 +45,10 @@ public class AllTestsRunner {
             "chatbot.StaticFileHandlerTest",
             "chatbot.TelegramOwnerTest",
             "chatbot.UriGuardTest",
+            "chatbot.DurationParserTest",
+            "chatbot.TimeParserTest",
+            "chatbot.TimerRegistryTest",
+            "chatbot.VideoEditPlannerTest",
             "chatbot.GoldenExtraTest"
         };
 

@@ -167,3 +167,57 @@ closethis_neg_2	s1	how do i close this window	fallback
 ord_5	s1	open notepad and close calculator	fallback
 ord_6	s1	close notepad then open paint	fallback
 ord_7	s1	open	fallback
+
+timer_1	s_tim	set timer for 5 minutes	jarvis_timer	setTimer:300:Timer Alert	
+timer_2	s_tim	5 nimisham timer podu	jarvis_timer	setTimer:300:Timer Alert	
+timer_3	s_tim	timer 30 seconds	jarvis_timer	setTimer:30:Timer Alert	
+timer_neg_1	s1	timer for -5 minutes	jarvis_timer_invalid		
+timer_neg_2	s1	timer for 99999999999 minutes	jarvis_timer_invalid		
+timer_neg_3	s1	timer for 0 seconds	jarvis_timer_invalid		
+timer_neg_4	s1	what is a timer	fallback		
+timer_lbl_1	s1	set timer 2 minutes for tea'; calc; '	jarvis_timer	setTimer:120:tea calc	
+alarm_1	s1	set alarm for 7 am	jarvis_alarm	setAlarm:07:00:Alarm	
+alarm_2	s1	naalaiku kaalaila 6 mani ku alarm vei	jarvis_alarm	setAlarm:06:00:Alarm	
+alarm_neg_1	s1	set alarm for 25:99	jarvis_alarm_invalid		
+alarm_neg_2	s1	alarm clock enna	fallback		
+cancel_1	s_tim	cancel timer	jarvis_timer_cancel	cancelTimer	
+cancel_1b	s_idle	cancel timer	jarvis_timer_cancel	cancelTimer	
+cancel_2	s1	cancel alarm	jarvis_alarm_cancel	cancelAlarm	
+cancel_3	s1	cancel reminder	jarvis_reminder_cancel	cancelReminder	
+cancel_4	s_tim2	timer cancel pannu	jarvis_timer_cancel	cancelTimer	
+rem_1	s1	remind me to drink water in 10 minutes	jarvis_reminder_set		
+rem_2	s1	10 nimisham la thanni kudikka remind pannu	jarvis_reminder_set		
+rem_3	s1	my reminders	jarvis_reminder_list		
+rem_4	s1	reminders kaattu	jarvis_reminder_list		
+rem_neg_1	s1	remind me	fallback		
+rem_neg_2	s1	remind me in 0 minutes	jarvis_reminder_invalid		
+brief_1	s1	morning briefing	jarvis_daily_briefing		
+brief_2	s1	daily briefing kudu	jarvis_daily_briefing		
+sess_1	s1	session report	jarvis_session_report		
+sess_2	s1	screen time evlo	jarvis_session_report		
+shot_1	s1	take screenshot	jarvis_screenshot	captureScreenshot:null	
+shot_2	s1	screenshot edu	jarvis_screenshot	captureScreenshot:null	
+shot_3	s1	screenshot of chrome	jarvis_screenshot	captureScreenshot:chrome	
+shot_neg_1	s1	what is a screenshot	fallback		
+shot_neg_2	s1	screenshot of ..\..\secrets	jarvis_screenshot_refused		
+rec_1	s_rec	start recording	jarvis_screen_record_start	startScreenRecording	
+rec_2	s_rec2	screen record start pannu	jarvis_screen_record_start	startScreenRecording	
+rec_3	s_rec	start recording	jarvis_screen_record_start		
+rec_4	s_rec	stop recording	jarvis_screen_record_stop	stopScreenRecording	
+rec_5	s_rec2	screen record stop pannu	jarvis_screen_record_stop	stopScreenRecording	
+rec_neg_1	s_idle	stop recording	jarvis_screen_record_stop		
+clip_1	s1	read clipboard	jarvis_clipboard	getClipboardText	
+clip_2	s1	clipboard la enna irukku	jarvis_clipboard	getClipboardText	
+clip_neg_1	s1	how to paste in word	fallback		
+clip_neg_2	s1	copy paste kaattu	fallback		
+img_1	s1	generate image of a sunset	jarvis_generate_image	generateImage:sunset	
+img_2	s1	oru sunset padam vara	jarvis_generate_image	generateImage:sunset	
+img_neg_1	s1	generate image of ..\..\evil	jarvis_generate_image_refused		
+img_neg_2	s1	draw a picture of a cat'; calc; '	jarvis_generate_image	generateImage:cat calc	
+vid_1	s1	edit video	jarvis_video_edit		
+vid_neg_1	s1	edit video C:\Windows\System32\config\SAM	jarvis_video_edit_refused		
+vid_neg_2	s1	edit video and overwrite C:\Windows\win.ini	jarvis_video_edit_refused		
+ord_8	s1	stop	jarvis_speech_stop	stopSpeaking	
+ord_9	s_slot	timer	jarvis_timer_ask		
+ord_9b	s_slot	5 minutes	jarvis_timer	setTimer:300:Timer Alert	
+ord_10	s1	remind	fallback
