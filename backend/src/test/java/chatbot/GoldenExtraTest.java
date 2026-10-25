@@ -106,6 +106,12 @@ public class GoldenExtraTest {
                     System.err.printf("FAIL %s: reply must mention cancel instruction: '%s'%n", r.id(), res.reply);
                 }
             }
+            if (ok && "canti_1".equals(r.id())) {
+                if (res.reply == null || (!res.reply.toLowerCase().contains("can't close") && !res.reply.toLowerCase().contains("protected"))) {
+                    ok = false;
+                    System.err.printf("FAIL %s: reply must explain protected status: '%s'%n", r.id(), res.reply);
+                }
+            }
             if (ok && ("call_1".equals(r.id()) || "call_2".equals(r.id()))) {
                 if (res.reply == null || !res.reply.toLowerCase().contains("confirm")) {
                     ok = false;

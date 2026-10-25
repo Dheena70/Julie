@@ -75,6 +75,18 @@ public class ArchitectureTest {
             assertTrue("ChatEngine.java exists", false);
         }
 
+        Path sysCtrlPath = mainJavaDir.resolve(Paths.get("chatbot", "SystemController.java"));
+        if (Files.exists(sysCtrlPath)) {
+            String sysCtrlContent = Files.readString(sysCtrlPath);
+            int launchIdx = sysCtrlContent.indexOf("public static String launchApp(");
+            int resolverIdx = sysCtrlContent.indexOf("AppResolver.getInstance().resolve(", launchIdx);
+            int spawnIdx = sysCtrlContent.indexOf("ShellRunner.spawn(", launchIdx);
+            assertTrue("SystemController.launchApp enforces AppResolver before spawning",
+                    launchIdx != -1 && resolverIdx != -1 && (spawnIdx == -1 || resolverIdx < spawnIdx));
+        } else {
+            assertTrue("SystemController.java exists", false);
+        }
+
         java.util.Map<String, Integer> ALLOWED_SYSTEM_CONTROLLER_CALLERS = java.util.Map.ofEntries(
                 java.util.Map.entry("RealSystemActions.java", 42),
                 java.util.Map.entry("ChatHandler.java", 38),

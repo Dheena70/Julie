@@ -1507,6 +1507,9 @@ if (isRestartCommand) {
             if (app.equals("ultron") || app.contains("ultron")) {
                 return new ChatResult("Closing 3D Stage and returning to Julie fullscreen, Boss.", "jarvis_ultron_close", 1.0);
             }
+            if (app.equalsIgnoreCase("antigravity")) {
+                return new ChatResult("I can't close that, Boss. Antigravity IDE is protected.", "jarvis_close_antigravity", 1.0);
+            }
             Optional<AppResolver.AppEntry> appEntry = AppResolver.getInstance().resolve(app);
             if (appEntry.isPresent()) {
                 String specificCloseIntent = "jarvis_close_" + app.replaceAll("\\s+", "_");

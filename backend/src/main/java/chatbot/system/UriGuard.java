@@ -22,6 +22,7 @@ public final class UriGuard {
         set.add("spotify");
         set.add("ms-settings");
         set.add("ms-clock");
+        set.add("microsoft.windows.camera");
         set.add("mailto");
         ALLOWED_SCHEMES = Collections.unmodifiableSet(set);
     }
@@ -47,7 +48,16 @@ public final class UriGuard {
         }
 
         try {
-            URI uri = URI.create(trimmed);
+            int colon = trimmed.indexOf(':');
+            if (colon <= 0) {
+                return false;
+            }
+            String schemePrefix = trimmed.substring(0, colon).toLowerCase(Locale.ROOT);
+            if (!ALLOWED_SCHEMES.contains(schemePrefix)) {
+                return false;
+            }
+            String toParse = trimmed.endsWith(":") ? trimmed + "/" : trimmed;
+            URI uri = URI.create(toParse);
             String scheme = uri.getScheme();
             if (scheme == null) {
                 return false;

@@ -137,7 +137,7 @@ cchr_1	s1	close chrome	jarvis_close_chrome	closeApp:chrome
 cchr_2	s_cchr2	close chrome tab	jarvis_close_tab	getActiveWindowTitle;simulateHotkey:ctrl+w
 @window	s_cchr3	@window Untitled - Notepad
 cchr_3	s_cchr3	close chrome tab	jarvis_close_tab	getActiveWindowTitle
-canti_1	s1	close antigravity	jarvis_close_antigravity	closeApp:antigravity
+canti_1	s1	close antigravity	jarvis_close_antigravity		PROTECTED: Antigravity IDE is hosting the agent and cannot be terminated
 call_1	s_closeall	close all apps	jarvis_close_all
 call_1b	s_closeall	confirm	jarvis_close_all	closeAllApps
 call_1c	s_new	confirm	fallback
