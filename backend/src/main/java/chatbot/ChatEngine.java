@@ -14,6 +14,8 @@ import chatbot.system.SystemActions;
 import chatbot.system.RealSystemActions;
 import java.time.Clock;
 import chatbot.system.DangerGuard;
+import chatbot.system.AppResolver;
+import java.util.Optional;
 
 /**
  * ChatEngine
@@ -222,6 +224,7 @@ public class ChatEngine {
 
     private final SystemActions actions;
     private final Clock clock;
+    private long pendingCloseAllTimestamp = 0L;
 
     public ChatEngine(String csvPath) throws IOException {
         this(csvPath, new RealSystemActions(), Clock.systemDefaultZone());
@@ -319,7 +322,17 @@ public class ChatEngine {
             return new ChatResult(response, "jarvis_speech_stop", 1.0);
         }
 
-        if (rawTrimLower.startsWith("approve ") || rawTrimLower.equals("approve") || rawTrimLower.startsWith("confirm ") || rawTrimLower.equals("confirm")) {
+        if (rawTrimLower.equals("confirm") && this.pendingCloseAllTimestamp > 0L) {
+            long elapsed = clock.millis() - this.pendingCloseAllTimestamp;
+            this.pendingCloseAllTimestamp = 0L;
+            if (elapsed <= 10_000L) {
+                return new ChatResult(actions.closeAllApps(), "jarvis_close_all", 1.0);
+            }
+        }
+
+        boolean isSecurityApproval = rawTrimLower.matches("(?i)^(?:approve|confirm)\\s+sec_[0-9a-f]+$")
+                || (rawTrimLower.equals("approve") && !SecurityGuard.getInstance().getPendingActions().isEmpty());
+        if (isSecurityApproval) {
             String token = rawTrimLower.replaceAll("^(approve|confirm)\\s*", "").trim();
             SecurityGuard.PendingAction approved = null;
             if (!token.isEmpty()) {
@@ -1338,6 +1351,18 @@ if (isRestartCommand) {
             return new ChatResult(careReply, "jarvis_health_care", 1.0);
         }
 
+        boolean isCompoundOrChained = rawTrimLower.contains(" and close ")
+                || rawTrimLower.contains(" and open ")
+                || rawTrimLower.contains(" then open ")
+                || rawTrimLower.contains(" then close ")
+                || rawTrimLower.contains(" & ")
+                || rawTrimLower.contains(" | ")
+                || rawTrimLower.contains(" ; ")
+                || rawTrimLower.contains(" /c ");
+        if (isCompoundOrChained) {
+            return new ChatResult("Compound commands are not supported, Boss.", "fallback", 0.0);
+        }
+
         // PRIORITY ACTION 2: Launch Apps & Websites Directly (English & Tamil)
         boolean isMemoryOrFavoriteQuestion = rawTrimLower.contains("favorite") || rawTrimLower.contains("favourite")
                 || rawTrimLower.contains("remember") || rawTrimLower.contains("memory") || rawTrimLower.contains("know about");
@@ -1372,7 +1397,8 @@ if (isRestartCommand) {
             if (app.equals("ultron") || app.contains("ultron")) {
                 return new ChatResult("Opening 3D Holographic Stage for you, Boss.", "jarvis_ultron_open", 1.0);
             }
-            if (!app.isEmpty() && !app.startsWith("3d") && !app.contains("water") && !app.contains("model")) {
+            Optional<AppResolver.AppEntry> appEntry = AppResolver.getInstance().resolve(app);
+            if (appEntry.isPresent()) {
                 String specificIntent = "jarvis_" + app.replaceAll("\\s+", "_");
                 boolean hasSpecificIntent = false;
                 for (Intent it : intents) {
@@ -1418,7 +1444,28 @@ if (isRestartCommand) {
         }
 
         // PRIORITY ACTION 4: Close Apps Directly (English & Tamil)
-        boolean isCloseAll = rawTrimLower.equals("close all")
+        boolean isCloseTab = rawTrimLower.equals("close chrome tab")
+                || rawTrimLower.equals("close tab")
+                || rawTrimLower.equals("chrome tab close")
+                || rawTrimLower.equals("close the tab")
+                || rawTrimLower.equals("close current tab")
+                || rawTrimLower.contains("chrome tab close")
+                || rawTrimLower.contains("tab close pannu");
+        if (isCloseTab) {
+            String activeWin = actions.getActiveWindowTitle();
+            if (activeWin != null && (activeWin.toLowerCase().contains("chrome") || activeWin.toLowerCase().contains("edge"))) {
+                actions.simulateHotkey("ctrl+w");
+                return new ChatResult("Closed Chrome tab, Boss.", "jarvis_close_tab", 1.0);
+            } else {
+                return new ChatResult("Chrome is not in focus, Boss. Active window is " + activeWin + ".", "jarvis_close_tab", 1.0);
+            }
+        }
+
+        boolean isCloseAllQuestionOrNegation = rawTrimLower.startsWith("how ") || rawTrimLower.startsWith("what ")
+                || rawTrimLower.startsWith("why ") || rawTrimLower.contains("dont ") || rawTrimLower.contains("don't ")
+                || rawTrimLower.contains("do not ");
+
+        boolean isCloseAll = !isCloseAllQuestionOrNegation && (rawTrimLower.equals("close all")
                 || rawTrimLower.equals("close the all")
                 || rawTrimLower.equals("close all apps")
                 || rawTrimLower.equals("close all the apps")
@@ -1433,17 +1480,20 @@ if (isRestartCommand) {
                 || rawTrimLower.contains("ellathayum close")
                 || rawTrimLower.contains("ella app-aiyum close")
                 || rawTrimLower.contains("ella app close")
+                || rawTrimLower.contains("ella apps um close")
+                || rawTrimLower.contains("ella apps close")
                 || rawTrimLower.contains("ellathayum moodu")
                 || rawTrimLower.equals("kill all")
-                || rawTrimLower.equals("terminate all");
+                || rawTrimLower.equals("terminate all"));
         if (isCloseAll) {
-            return new ChatResult(actions.closeAllApps(), "jarvis_close_all", 1.0);
+            this.pendingCloseAllTimestamp = clock.millis();
+            return new ChatResult("Close all apps? Unsaved work will be lost. Say 'confirm' to proceed.", "jarvis_close_all", 1.0);
         }
 
-        boolean isCloseCommand = rawTrimLower.startsWith("close ") || rawTrimLower.startsWith("terminate ") || rawTrimLower.startsWith("kill ") || rawTrimLower.startsWith("exit ")
+        boolean isCloseCommand = !isCloseTab && (rawTrimLower.startsWith("close ") || rawTrimLower.startsWith("terminate ") || rawTrimLower.startsWith("kill ") || rawTrimLower.startsWith("exit ")
                 || rawTrimLower.endsWith(" close pannu") || rawTrimLower.endsWith(" close panu") || rawTrimLower.endsWith(" close")
                 || rawTrimLower.contains(" close pannu") || rawTrimLower.contains(" close panu")
-                || rawTrimLower.contains(" ah close") || rawTrimLower.contains(" a close") || rawTrimLower.contains(" moodu");
+                || rawTrimLower.contains(" ah close") || rawTrimLower.contains(" a close") || rawTrimLower.contains(" moodu"));
 
         if (isCloseCommand) {
             String app = rawTrimLower
@@ -1457,7 +1507,8 @@ if (isRestartCommand) {
             if (app.equals("ultron") || app.contains("ultron")) {
                 return new ChatResult("Closing 3D Stage and returning to Julie fullscreen, Boss.", "jarvis_ultron_close", 1.0);
             }
-            if (!app.isEmpty() && !app.startsWith("3d") && !app.contains("water") && !app.contains("model")) {
+            Optional<AppResolver.AppEntry> appEntry = AppResolver.getInstance().resolve(app);
+            if (appEntry.isPresent()) {
                 String specificCloseIntent = "jarvis_close_" + app.replaceAll("\\s+", "_");
                 boolean hasSpecificIntent = false;
                 for (Intent it : intents) {

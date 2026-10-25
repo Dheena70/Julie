@@ -1,6 +1,8 @@
 package chatbot;
 
+import chatbot.system.AppResolver;
 import chatbot.system.ShellRunner;
+import java.util.Optional;
 import chatbot.system.UriGuard;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -197,48 +199,39 @@ public class SystemController {
         APP_ALIASES.put("on-screen keyboard", "osk");
     }
 
-    /** Launches a desktop application by name, alias, or dynamic Start Menu search. */
+    /** Launches a desktop application by name or alias from the closed allowlist. */
     public static String launchApp(String appName) {
         if (appName == null || appName.isBlank()) {
             return "Application name cannot be empty.";
         }
-        wakeScreen();
-        String cleanName = appName.trim().toLowerCase();
-
-        // 1. Direct Alias Match
-        String command = APP_ALIASES.get(cleanName);
-        if (command != null) {
-            try {
-                if (command.startsWith("http://") || command.startsWith("https://")) {
-                    openUrl(command);
-                    return "Opening " + cleanName + " for you, Sir.";
-                } else if (command.startsWith("shell:")) {
-                    ShellRunner.spawn(List.of("explorer.exe", command));
-                } else if (command.contains(":\\")) {
-                    ShellRunner.spawn(List.of(command));
-                } else {
-                    ShellRunner.spawn(List.of("rundll32.exe", "url.dll,FileProtocolHandler", command));
-                }
-                return "Launching " + appName + ", Sir.";
-            } catch (Exception e) {
-                // fall through to dynamic PowerShell search
-            }
+        Optional<AppResolver.AppEntry> resolved = AppResolver.getInstance().resolve(appName);
+        if (resolved.isEmpty()) {
+            return "I don't have '" + appName + "' in my app list, Boss.";
         }
-
-        // 2. Dynamic Start Menu discovery via PowerShell Get-StartApps
+        wakeScreen();
+        AppResolver.AppEntry entry = resolved.get();
         try {
-            String psScript = "$apps = Get-StartApps;\n"
-                    + "$match = $apps | Where-Object { $_.Name -like '*' + " + ShellRunner.psQuote(cleanName) + " + '*' } | Select-Object -First 1;\n"
-                    + "if ($match) {\n"
-                    + "    Start-Process 'explorer.exe' ('shell:AppsFolder\\' + $match.AppID);\n"
-                    + "    Write-Output 'FOUND';\n"
-                    + "} else {\n"
-                    + "    Start-Process -FilePath " + ShellRunner.psQuote(cleanName) + " -ErrorAction SilentlyContinue;\n"
-                    + "    Write-Output 'ATTEMPTED';\n"
-                    + "};\n";
-
-            ShellRunner.powershellEncoded(psScript, Duration.ofSeconds(3));
-            return "Launching " + appName + ", Sir.";
+            switch (entry.type()) {
+                case "folder":
+                    return openFolder(entry.launchTarget());
+                case "url":
+                    UriGuard.validate(entry.launchTarget());
+                    openUrl(entry.launchTarget());
+                    return "Opening " + entry.alias() + " for you, Boss.";
+                case "uri":
+                    UriGuard.validate(entry.launchTarget());
+                    launchProtocolUri(entry.launchTarget());
+                    return "Opening " + entry.alias() + " for you, Boss.";
+                case "exe":
+                default:
+                    String target = entry.launchTarget();
+                    if (target.endsWith(".exe")) {
+                        ShellRunner.spawn(List.of("rundll32.exe", "url.dll,FileProtocolHandler", target));
+                    } else {
+                        ShellRunner.spawn(List.of(target));
+                    }
+                    return "Launching " + entry.alias() + ", Boss.";
+            }
         } catch (Exception e) {
             return "Could not launch " + appName + ": " + e.getMessage();
         }
@@ -1549,66 +1542,21 @@ public class SystemController {
             return closeAllApps();
         }
 
-        String procName;
-        switch (clean) {
-            case "notepad": procName = "notepad"; break;
-            case "calc":
-            case "calculator": procName = "CalculatorApp,calc"; break;
-            case "chrome":
-            case "google chrome": procName = "chrome"; break;
-            case "edge":
-            case "microsoft edge": procName = "msedge"; break;
-            case "spotify": procName = "spotify"; break;
-            case "paint":
-            case "mspaint": procName = "mspaint"; break;
-            case "code":
-            case "vscode":
-            case "vs code": procName = "code"; break;
-            case "cmd": procName = "cmd"; break;
-            case "powershell": procName = "powershell"; break;
-            case "taskmgr":
-            case "task manager": procName = "taskmgr"; break;
-            case "whatsapp": procName = "WhatsApp"; break;
-            case "antigravity":
-            case "antigravity ide": procName = "Antigravity"; break;
-            case "telegram":
-            case "telegram desktop": procName = "Telegram,Unigram"; break;
-            case "instagram": procName = "Instagram"; break;
-            case "chatgpt": procName = "ChatGPT"; break;
-            case "vlc":
-            case "vlc media player": procName = "vlc"; break;
-            case "anydesk": procName = "AnyDesk"; break;
-            case "canva": procName = "Canva"; break;
-            case "snipping tool":
-            case "snippingtool": procName = "SnippingTool"; break;
-            case "word": procName = "WINWORD"; break;
-            case "excel": procName = "EXCEL"; break;
-            case "powerpoint":
-            case "ppt": procName = "POWERPNT"; break;
-            case "onenote": procName = "ONENOTE"; break;
-            case "outlook": procName = "Outlook"; break;
-            case "winrar": procName = "WinRAR"; break;
-            case "perplexity": procName = "Perplexity"; break;
-            case "xampp": procName = "xampp"; break;
-            case "zotero": procName = "zotero"; break;
-            case "photos": procName = "Photos"; break;
-            case "camera": procName = "Camera"; break;
-            case "sticky notes":
-            case "stickynotes": procName = "StickyNotes"; break;
-            case "filmora":
-            case "filmora 15":
-            case "wondershare filmora": procName = "Filmora"; break;
-            case "angry birds":
-            case "angry birds 2": procName = "AngryBirds"; break;
-            case "beach buggy":
-            case "beach buggy racing": procName = "BeachBuggy"; break;
-            case "solitaire": procName = "Solitaire"; break;
-            default: procName = clean; break;
+        Optional<AppResolver.AppEntry> resolved = AppResolver.getInstance().resolve(appName);
+        if (resolved.isEmpty()) {
+            return "I don't have '" + appName + "' in my app list, Boss.";
+        }
+        AppResolver.AppEntry entry = resolved.get();
+        String procName = entry.processName();
+        if (procName == null || procName.isBlank() || procName.equalsIgnoreCase("explorer")
+                || procName.equalsIgnoreCase("system") || procName.equalsIgnoreCase("svchost")
+                || procName.equalsIgnoreCase("antigravity")) {
+            return "Closing " + appName + " is protected, Boss.";
         }
 
         try {
             String script =
-                "$names = '" + procName + "'.Split(',');\n"
+                "$names = " + ShellRunner.psQuote(procName) + ".Split(',');\n"
                 + "$found = $false;\n"
                 + "foreach ($n in $names) {\n"
                 + "    $trimmed = $n.Trim();\n"

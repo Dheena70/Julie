@@ -25,7 +25,23 @@ public class GoldenExtraTest {
     }
 
     static final boolean RECORD = Boolean.getBoolean("golden.record");
-    static final Clock CLOCK = Clock.fixed(Instant.parse("2026-10-25T10:00:00Z"), ZoneId.of("Asia/Kolkata"));
+
+    public static class MutableClock extends Clock {
+        private Instant instant;
+        private final ZoneId zone;
+        public MutableClock(Instant initial, ZoneId zone) {
+            this.instant = initial;
+            this.zone = zone;
+        }
+        public void advanceSeconds(long seconds) {
+            this.instant = this.instant.plusSeconds(seconds);
+        }
+        @Override public ZoneId getZone() { return zone; }
+        @Override public Clock withZone(ZoneId zone) { return new MutableClock(instant, zone); }
+        @Override public Instant instant() { return instant; }
+    }
+
+    static final MutableClock CLOCK = new MutableClock(Instant.parse("2026-10-25T10:00:00Z"), ZoneId.of("Asia/Kolkata"));
 
     public static void main(String[] args) throws Exception {
         Path inputPath = Paths.get("src", "test", "resources", "golden_extra.tsv");
@@ -42,6 +58,29 @@ public class GoldenExtraTest {
         recorded.add("id\tsession\tphrase\texpectedIntent\texpectedCalls\tnotes");
 
         for (Row r : rows) {
+            if (r.id().startsWith("@advance") || r.phrase().startsWith("@advance")) {
+                String phrase = r.phrase().isBlank() ? r.id() : r.phrase();
+                String secStr = phrase.replaceAll("[^0-9]", "");
+                if (!secStr.isEmpty()) {
+                    CLOCK.advanceSeconds(Long.parseLong(secStr));
+                }
+                continue;
+            }
+
+            if (r.id().startsWith("@window") || r.phrase().startsWith("@window")) {
+                String phrase = r.phrase().isBlank() ? r.id() : r.phrase();
+                String title = phrase.replace("@window", "").trim();
+                Ctx c = sessions.computeIfAbsent(r.session(), s -> {
+                    try {
+                        FakeSystemActions f = new FakeSystemActions();
+                        return new Ctx(f, new ChatEngine("data/intents.csv", f, CLOCK));
+                    } catch (IOException e) {
+                        throw new RuntimeException(e);
+                    }
+                });
+                c.fake.activeWindowTitle = title;
+                continue;
+            }
             Ctx c = sessions.computeIfAbsent(r.session(), s -> {
                 try {
                     FakeSystemActions f = new FakeSystemActions();
@@ -65,6 +104,12 @@ public class GoldenExtraTest {
                 if (res.reply == null || !res.reply.toLowerCase().contains("cancel")) {
                     ok = false;
                     System.err.printf("FAIL %s: reply must mention cancel instruction: '%s'%n", r.id(), res.reply);
+                }
+            }
+            if (ok && ("call_1".equals(r.id()) || "call_2".equals(r.id()))) {
+                if (res.reply == null || !res.reply.toLowerCase().contains("confirm")) {
+                    ok = false;
+                    System.err.printf("FAIL %s: reply must request confirmation: '%s'%n", r.id(), res.reply);
                 }
             }
             if (ok) {

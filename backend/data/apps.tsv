@@ -1,0 +1,30 @@
+alias	launchTarget	processName	type
+calculator	calc.exe	CalculatorApp	exe
+calc	calc.exe	CalculatorApp	exe
+notepad	notepad.exe	notepad	exe
+task manager	taskmgr.exe	Taskmgr	exe
+taskmgr	taskmgr.exe	Taskmgr	exe
+terminal	wt.exe	WindowsTerminal	exe
+cmd	cmd.exe	cmd	exe
+paint	mspaint.exe	mspaint	exe
+excel	excel.exe	EXCEL	exe
+word	winword.exe	WINWORD	exe
+settings	ms-settings:	SystemSettings	uri
+desktop	desktop	explorer	folder
+downloads	downloads	explorer	folder
+downloads folder	downloads	explorer	folder
+telegram	telegram.exe	Telegram	exe
+instagram	https://instagram.com	chrome	url
+canva	https://canva.com	chrome	url
+anydesk	anydesk.exe	AnyDesk	exe
+solitaire	solitaire	Solitaire	exe
+angry birds	angrybirds	AngryBirds	exe
+beach buggy	beachbuggy	BeachBuggy	exe
+vlc	vlc.exe	vlc	exe
+chatgpt	https://chatgpt.com	chrome	url
+filmora	filmora.exe	Filmora	exe
+antigravity	antigravity	Antigravity	exe
+chrome	chrome.exe	chrome	exe
+camera	microsoft.windows.camera:	WindowsCamera	uri
+spotify	spotify.exe	Spotify	exe
+youtube	https://www.youtube.com	chrome	url

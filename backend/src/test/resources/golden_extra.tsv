@@ -97,65 +97,73 @@ cshut_5	s1	stop shutdown	jarvis_cancel_shutdown	abortShutdown
 cancel_tok_1	s1	cancel sec_deadbeef	jarvis_security		
 mstop_4	s1	paatu niruthu	jarvis_media_stop	pauseMedia	
 mstop_5	s1	song nirutthunga	jarvis_media_stop	pauseMedia	
-calc_1	s1	open calculator			
-calc_2	s1	calculator open pannu
-cmd_1	s1	open terminal
-cmd_2	s1	cmd open pannu
-paint_1	s1	open paint
-paint_2	s1	paint open pannu
-excel_1	s1	open excel
-excel_2	s1	excel open pannu
-word_1	s1	open word
-word_2	s1	word open pannu
-set_1	s1	open settings
-set_2	s1	settings open pannu
-set_3	s1	wifi settings
-tm_1	s1	task manager
-tm_2	s1	open task manager
-desk_1	s1	show desktop
-desk_2	s1	open desktop
-dl_1	s1	open downloads
-dl_2	s1	downloads folder open pannu
-tg_1	s1	open telegram
-ig_1	s1	open instagram
-canva_1	s1	open canva
-any_1	s1	open anydesk
-sol_1	s1	open solitaire
-ab_1	s1	open angry birds
-bb_1	s1	open beach buggy
-np_1	s1	open notepad
-np_2	s1	notepad open pannu
-vlc_1	s1	open vlc
-gpt_1	s1	open chatgpt
-film_1	s1	open filmora
-anti_1	s1	open antigravity
-cnp_1	s1	close notepad
-cnp_2	s1	notepad close pannu
-ccalc_1	s1	close calculator
-cchr_1	s1	close chrome
-cchr_2	s1	close chrome tab
-canti_1	s1	close antigravity
-call_1	s1	close all apps
-call_2	s1	ella apps um close pannu
-cthis_1	s1	close this
-cthis_2	s1	close this window
-cgen_1	s1	close
-openapps_1	s1	what apps are open
-openapps_2	s1	enna apps open la irukku
-activewin_1	s1	what am i doing
-activewin_2	s1	which window is active
-launch_neg_1	s1	open C:\Windows\System32\cmd.exe
-launch_neg_2	s1	open ..\..\evil.exe
-launch_neg_3	s1	open cmd /c calc
-launch_neg_4	s1	open notepad & calc
-launch_neg_5	s1	open file:///C:/Windows/win.ini
-launch_neg_6	s1	open xyzabc123
-launch_neg_7	s1	i want to open a restaurant
-closeall_neg_1	s1	close all the doors
-closeall_neg_2	s1	how to close all apps
-closeall_neg_3	s1	dont close all apps
-closethis_neg_1	s1	close this door
-closethis_neg_2	s1	how do i close this window
-ord_5	s1	open notepad and close calculator
-ord_6	s1	close notepad then open paint
-ord_7	s1	open
+calc_1	s1	open calculator	jarvis_app	launchApp:calculator
+calc_2	s1	calculator open pannu	jarvis_app	launchApp:calculator
+cmd_1	s1	open terminal	jarvis_app	launchApp:terminal
+cmd_2	s1	cmd open pannu	jarvis_cmd	launchApp:cmd
+paint_1	s1	open paint	jarvis_paint	launchApp:paint
+paint_2	s1	paint open pannu	jarvis_paint	launchApp:paint
+excel_1	s1	open excel	jarvis_excel	launchApp:excel
+excel_2	s1	excel open pannu	jarvis_excel	launchApp:excel
+word_1	s1	open word	jarvis_word	launchApp:word
+word_2	s1	word open pannu	jarvis_word	launchApp:word
+set_1	s1	open settings	jarvis_settings	launchApp:settings
+set_2	s1	settings open pannu	jarvis_settings	launchApp:settings
+set_3	s1	wifi settings	fallback
+tm_1	s1	task manager	jarvis_taskmgr	launchApp:taskmgr
+tm_2	s1	open task manager	jarvis_app	launchApp:task manager
+desk_1	s1	show desktop	jarvis_desktop	openFolder:desktop
+desk_2	s1	open desktop	jarvis_desktop	launchApp:desktop
+dl_1	s1	open downloads	jarvis_downloads	launchApp:downloads
+dl_2	s1	downloads folder open pannu	jarvis_app	launchApp:downloads folder
+tg_1	s1	open telegram	jarvis_telegram	launchApp:telegram
+ig_1	s1	open instagram	jarvis_instagram	launchApp:instagram
+canva_1	s1	open canva	jarvis_canva	launchApp:canva
+any_1	s1	open anydesk	jarvis_anydesk	launchApp:anydesk
+sol_1	s1	open solitaire	jarvis_solitaire	launchApp:solitaire
+ab_1	s1	open angry birds	jarvis_angry_birds	launchApp:angry birds
+bb_1	s1	open beach buggy	jarvis_beach_buggy	launchApp:beach buggy
+np_1	s1	open notepad	jarvis_notepad	launchApp:notepad
+np_2	s1	notepad open pannu	jarvis_notepad	launchApp:notepad
+vlc_1	s1	open vlc	jarvis_vlc	launchApp:vlc
+gpt_1	s1	open chatgpt	jarvis_chatgpt	launchApp:chatgpt
+film_1	s1	open filmora	jarvis_filmora	launchApp:filmora
+anti_1	s1	open antigravity	jarvis_antigravity	launchApp:antigravity
+cnp_1	s1	close notepad	jarvis_close_notepad	closeApp:notepad
+cnp_2	s1	notepad close pannu	jarvis_close_notepad	closeApp:notepad
+ccalc_1	s1	close calculator	jarvis_close	closeApp:calculator
+cchr_1	s1	close chrome	jarvis_close_chrome	closeApp:chrome
+@window	s_cchr2	@window Google Chrome
+cchr_2	s_cchr2	close chrome tab	jarvis_close_tab	getActiveWindowTitle;simulateHotkey:ctrl+w
+@window	s_cchr3	@window Untitled - Notepad
+cchr_3	s_cchr3	close chrome tab	jarvis_close_tab	getActiveWindowTitle
+canti_1	s1	close antigravity	jarvis_close_antigravity	closeApp:antigravity
+call_1	s_closeall	close all apps	jarvis_close_all
+call_1b	s_closeall	confirm	jarvis_close_all	closeAllApps
+call_1c	s_new	confirm	fallback
+call_1d_init	s_expire	close all apps	jarvis_close_all
+@advance	s_expire	@advance 11s
+call_1d_confirm	s_expire	confirm	fallback
+call_2	s_tamil	ella apps um close pannu	jarvis_close_all
+cthis_1	s1	close this	jarvis_close_this	getActiveWindowTitle;simulateHotkey:alt+f4
+cthis_2	s1	close this window	jarvis_close_this	getActiveWindowTitle;simulateHotkey:alt+f4
+cgen_1	s1	close	fallback
+openapps_1	s1	what apps are open	jarvis_open_apps	getOpenAppsSummary
+openapps_2	s1	enna apps open la irukku	jarvis_open_apps	getOpenAppsSummary
+activewin_1	s1	what am i doing	jarvis_context_summary	getCurrentContextSummary
+activewin_2	s1	which window is active	fallback
+launch_neg_1	s1	open C:\Windows\System32\cmd.exe	fallback
+launch_neg_2	s1	open ..\..\evil.exe	fallback
+launch_neg_3	s1	open cmd /c calc	fallback
+launch_neg_4	s1	open notepad & calc	fallback
+launch_neg_5	s1	open file:///C:/Windows/win.ini	fallback
+launch_neg_6	s1	open xyzabc123	fallback
+launch_neg_7	s1	i want to open a restaurant	fallback
+closeall_neg_1	s1	close all the doors	fallback
+closeall_neg_2	s1	how to close all apps	fallback
+closeall_neg_3	s1	dont close all apps	fallback
+closethis_neg_1	s1	close this door	fallback
+closethis_neg_2	s1	how do i close this window	fallback
+ord_5	s1	open notepad and close calculator	fallback
+ord_6	s1	close notepad then open paint	fallback
+ord_7	s1	open	fallback

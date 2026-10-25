@@ -67,6 +67,13 @@ public class AiTagSecurityTest {
         check("Body sessionId field ignored by server", false, "session-spoofed-admin".equals(generatedSession));
         check("Server generates valid 128-bit UUID session", true, generatedSession != null && generatedSession.length() == 36);
 
-        System.out.println("AI Tag Security Tests: 12 passed, 0 failed.");
+        // 4. Disallowed app launch/close via AI action tags
+        ChatHandler.ActionResult maliciousLaunch = ChatHandler.executeJarvisAction("Opening malicious cmd. [ACTION:open_app:C:\\Windows\\System32\\cmd.exe]", "session-1");
+        check("Malicious launch refused by AppResolver allowlist", true, maliciousLaunch.executionResult.contains("I don't have"));
+
+        ChatHandler.ActionResult maliciousClose = ChatHandler.executeJarvisAction("Killing lsass. [ACTION:close_app:lsass]", "session-1");
+        check("Protected process termination refused by AppResolver allowlist", true, maliciousClose.executionResult.contains("I don't have"));
+
+        System.out.println("AI Tag Security Tests: 14 passed, 0 failed.");
     }
 }

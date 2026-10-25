@@ -1,4 +1,4 @@
-﻿capabilities
+capabilities
 cm_tamilnadu
 creator
 fallback
@@ -34,6 +34,7 @@ jarvis_close_antigravity
 jarvis_close_calc
 jarvis_close_chrome
 jarvis_close_notepad
+jarvis_close_tab
 jarvis_close_this
 jarvis_cmd
 jarvis_contact_removed

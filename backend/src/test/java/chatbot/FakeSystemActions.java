@@ -8,6 +8,7 @@ import java.util.List;
 public class FakeSystemActions implements SystemActions {
 
     public final List<String> calls = Collections.synchronizedList(new ArrayList<>());
+    public volatile String activeWindowTitle = "Code - Visual Studio Code";
 
     private void record(String call) {
         calls.add(call);
@@ -220,7 +221,7 @@ public class FakeSystemActions implements SystemActions {
     @Override
     public String getActiveWindowTitle() {
         record("getActiveWindowTitle");
-        return "Code - Visual Studio Code";
+        return activeWindowTitle;
     }
 
     @Override
