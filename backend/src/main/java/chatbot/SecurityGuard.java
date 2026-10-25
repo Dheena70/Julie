@@ -61,16 +61,23 @@ public class SecurityGuard {
 
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
-    // Dangerous patterns in shell / powershell
-    private static final Pattern DESTRUCTIVE_SHELL_PATTERNS = Pattern.compile(
-        "(?i)\\b(rmdir|rd|del|erase|Remove-Item|ri|rm)\\b.*(/s|/q|-recurse|-force|\\*)|" +
-        "\\b(format|diskpart|bcdedit|reg\\s+delete|vssadmin|wbadmin)\\b|" +
-        "\\b(shutdown|restart-computer|Stop-Computer)\\b|" +
-        "\\b(net\\s+user|net\\s+localgroup)\\b.*(/add|/delete)|" +
-        "\\b(taskkill)\\b.*(/f|explorer|csrss|winlogon|svchost)|" +
-        "(iex|Invoke-Expression|downloadstring|encodedcommand)",
+    // Strict allowlist for read-only PowerShell queries that do not modify state or invoke external code
+    private static final Pattern SAFE_READONLY_POWERSHELL = Pattern.compile(
+        "^\\s*(Get-Date|Get-Process(?:\\s+-[a-zA-Z]+\\s+[a-zA-Z0-9_-]+|\\s+[a-zA-Z0-9_-]+)?|Get-Service(?:\\s+[a-zA-Z0-9_-]+)?|Get-Volume|Get-Disk|Get-Location|Get-Host|Get-Uptime|Get-Clipboard|\\[System\\.DateTime\\]::Now|\\[System\\.TimeZoneInfo\\]::Local)(\\s*\\|\\s*(Select-Object|Format-Table|Format-List|Out-String)(?:\\s+[a-zA-Z0-9_,\\s-]+)?)?\\s*$",
         Pattern.CASE_INSENSITIVE
     );
+
+    public static boolean isSafeReadOnlyShell(String script) {
+        if (script == null || script.isBlank()) return false;
+        String trimmed = script.trim();
+        // Reject dangerous characters that could chain commands, write to disk, or invoke code blocks
+        if (trimmed.contains(";") || trimmed.contains("&") || trimmed.contains(">")
+                || trimmed.contains("<") || trimmed.contains("`") || trimmed.contains("$(")
+                || trimmed.contains("{") || trimmed.contains("}") || trimmed.contains("\n") || trimmed.contains("\r")) {
+            return false;
+        }
+        return SAFE_READONLY_POWERSHELL.matcher(trimmed).matches();
+    }
 
     private static final SecurityGuard INSTANCE = new SecurityGuard();
     public static SecurityGuard getInstance() { return INSTANCE; }
@@ -95,15 +102,18 @@ public class SecurityGuard {
         String type = actionType.trim().toLowerCase();
         String p = param != null ? param.trim() : "";
 
-        // 1. High-risk destructive commands
+        // 1. PowerShell / shell: DEFAULT DENY with strict read-only allowlist
         if ("powershell".equals(type) || "shell".equals(type)) {
-            if (DESTRUCTIVE_SHELL_PATTERNS.matcher(p).find()) {
-                String token = generateToken();
-                String desc = "Potentially destructive shell command: " + p;
-                pendingActions.put(token, new PendingAction(token, type, p, desc, RiskLevel.HIGH_DESTRUCTIVE));
-                logAudit("BLOCKED / HELD FOR APPROVAL: " + desc + " [Token: " + token + "]");
-                return new SecurityAssessment(RiskLevel.HIGH_DESTRUCTIVE, false, desc, token);
+            if (isSafeReadOnlyShell(p)) {
+                logAudit("Allowed safe read-only shell command: " + p);
+                return new SecurityAssessment(RiskLevel.SAFE, true, "Safe read-only shell query", null);
             }
+            // DEFAULT DENY: Any non-allowlisted PowerShell command requires human approval!
+            String token = generateToken();
+            String desc = "PowerShell command requires human approval: " + p;
+            pendingActions.put(token, new PendingAction(token, type, p, desc, RiskLevel.HIGH_DESTRUCTIVE));
+            logAudit("BLOCKED / HELD FOR APPROVAL: " + desc + " [Token: " + token + "]");
+            return new SecurityAssessment(RiskLevel.HIGH_DESTRUCTIVE, false, desc, token);
         }
 
         if ("delete_file".equals(type) || "delete_folder".equals(type) || "format".equals(type)) {

@@ -74,6 +74,24 @@ public class SecurityAndMemoryTest {
         check("YouTube action is SAFE", SecurityGuard.RiskLevel.SAFE, safe2.riskLevel);
         check("YouTube action allowed immediately", true, safe2.allowedImmediately);
 
+        // 1b. Safe Read-Only PowerShell allowlist
+        SecurityGuard.SecurityAssessment psSafe1 = guard.assessAction("powershell", "Get-Date");
+        check("Get-Date is SAFE", SecurityGuard.RiskLevel.SAFE, psSafe1.riskLevel);
+        check("Get-Date allowed immediately", true, psSafe1.allowedImmediately);
+
+        SecurityGuard.SecurityAssessment psSafe2 = guard.assessAction("powershell", "Get-Process | Select-Object -First 5");
+        check("Get-Process is SAFE", SecurityGuard.RiskLevel.SAFE, psSafe2.riskLevel);
+        check("Get-Process allowed immediately", true, psSafe2.allowedImmediately);
+
+        // 1c. Default Deny: arbitrary shell command requires approval
+        SecurityGuard.SecurityAssessment psDefaultDeny = guard.assessAction("powershell", "New-Item -Path C:\\test.txt -ItemType File");
+        check("New-Item is HIGH_DESTRUCTIVE (default deny)", SecurityGuard.RiskLevel.HIGH_DESTRUCTIVE, psDefaultDeny.riskLevel);
+        check("New-Item NOT allowed immediately", false, psDefaultDeny.allowedImmediately);
+
+        SecurityGuard.SecurityAssessment psChained = guard.assessAction("powershell", "Get-Date; Remove-Item C:\\test");
+        check("Chained command is HIGH_DESTRUCTIVE", SecurityGuard.RiskLevel.HIGH_DESTRUCTIVE, psChained.riskLevel);
+        check("Chained command NOT allowed immediately", false, psChained.allowedImmediately);
+
         // 2. Destructive actions MUST be blocked and require human approval
         SecurityGuard.SecurityAssessment danger1 = guard.assessAction("powershell", "rmdir /s /q C:\\test");
         check("rmdir /s /q is HIGH_DESTRUCTIVE", SecurityGuard.RiskLevel.HIGH_DESTRUCTIVE, danger1.riskLevel);
