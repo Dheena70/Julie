@@ -247,6 +247,16 @@ public class SecurityGuard {
         return sb.toString();
     }
 
+    private volatile File auditLogFile = new File("security_audit.log");
+
+    public void setAuditLogFile(File file) {
+        this.auditLogFile = file != null ? file : new File("security_audit.log");
+    }
+
+    public File getAuditLogFile() {
+        return this.auditLogFile;
+    }
+
     private void logAudit(String message) {
         String entry = "[" + LocalDateTime.now(clock).format(TIME_FMT) + "] " + message;
         auditLogs.add(entry);
@@ -254,7 +264,7 @@ public class SecurityGuard {
             auditLogs.remove(0);
         }
         try {
-            File logFile = new File("security_audit.log");
+            File logFile = getAuditLogFile();
             try (PrintWriter out = new PrintWriter(new FileWriter(logFile, true))) {
                 out.println(entry);
             }

@@ -1,5 +1,6 @@
 package chatbot;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
@@ -33,6 +34,12 @@ public class ReminderManager {
 
     public static ReminderManager getInstance() {
         return INSTANCE;
+    }
+
+    private volatile Clock clock = Clock.systemDefaultZone();
+
+    public void setClock(Clock clock) {
+        this.clock = clock != null ? clock : Clock.systemDefaultZone();
     }
 
     public void setTelegramBot(TelegramBot bot) {
@@ -222,7 +229,7 @@ public class ReminderManager {
     }
 
     private long secondsUntil(int hour, int minute) {
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(this.clock);
         LocalDateTime target = now.withHour(hour).withMinute(minute).withSecond(0).withNano(0);
         if (target.isBefore(now) || target.isEqual(now)) {
             target = target.plusDays(1);

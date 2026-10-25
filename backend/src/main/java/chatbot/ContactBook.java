@@ -14,7 +14,19 @@ import java.util.regex.Pattern;
  */
 public class ContactBook {
 
-    private static final String DATA_FILE = "data/all_contacts.json";
+    private static volatile String dataFile = "data/all_contacts.json";
+
+    public static void setDataFile(String path) {
+        dataFile = path != null ? path : "data/all_contacts.json";
+    }
+
+    public static void resetDataFile() {
+        dataFile = "data/all_contacts.json";
+    }
+
+    public static String getDataFile() {
+        return dataFile;
+    }
     private static final Map<String, String> nameToPhone = new HashMap<>(); // lowercase name -> normalized phone
     private static final Map<String, String> phoneToName = new HashMap<>();
     private static final List<ContactEntry> allEntries = new ArrayList<>();
@@ -49,7 +61,7 @@ public class ContactBook {
         nameToPhone.clear();
         phoneToName.clear();
 
-        File file = new File(DATA_FILE);
+        File file = new File(dataFile);
         if (!file.exists()) return;
 
         try {
@@ -84,7 +96,7 @@ public class ContactBook {
             }
             sb.append("]\n");
 
-            Files.writeString(new File(DATA_FILE).toPath(), sb.toString(), StandardCharsets.UTF_8);
+            Files.writeString(new File(dataFile).toPath(), sb.toString(), StandardCharsets.UTF_8);
         } catch (IOException e) {
             System.err.println("Failed to save all_contacts.json: " + e.getMessage());
         }

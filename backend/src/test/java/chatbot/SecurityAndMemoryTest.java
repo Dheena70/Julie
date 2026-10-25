@@ -22,10 +22,28 @@ public class SecurityAndMemoryTest {
         }
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
+        java.nio.file.Path tempDir = java.nio.file.Files.createTempDirectory("jarvis_test_sec_");
+        try {
+            MemoryVault.getInstance().setVaultFile(tempDir.resolve("jarvis_vault.enc").toFile());
+            SecurityGuard.getInstance().setAuditLogFile(tempDir.resolve("security_audit.log").toFile());
+            ContactBook.setDataFile(tempDir.resolve("all_contacts.json").toString());
+            EmergencyManager.setDataFile(tempDir.resolve("emergency_contacts.json").toString());
         testMemoryVault();
         testSecurityGuard();
-        testChatEngineIntegration();
+            testChatEngineIntegration();
+        } finally {
+            MemoryVault.getInstance().setVaultFile(null);
+            SecurityGuard.getInstance().setAuditLogFile(null);
+            ContactBook.resetDataFile();
+            EmergencyManager.resetDataFile();
+            try {
+                java.nio.file.Files.walk(tempDir)
+                    .sorted(java.util.Comparator.reverseOrder())
+                    .map(java.nio.file.Path::toFile)
+                    .forEach(File::delete);
+            } catch (Exception ignored) {}
+        }
 
         System.out.println("\nSecurity & Memory Tests: " + passed + " passed, " + failed + " failed.");
         if (failed > 0) {
@@ -44,7 +62,7 @@ public class SecurityAndMemoryTest {
         check("Memory recall for pet", "Thor", vault.recall("user_pet"));
 
         // 2. Encryption on disk test
-        File file = new File("jarvis_vault.enc");
+        File file = vault.getVaultFile();
         check("Encrypted vault file exists on disk", true, file.exists());
         check("Encrypted vault file has non-zero size", true, file.length() > 16);
 

@@ -18,7 +18,19 @@ import java.util.regex.Pattern;
  */
 public class EmergencyManager {
 
-    private static final String DATA_FILE = "data/emergency_contacts.json";
+    private static volatile String dataFile = "data/emergency_contacts.json";
+
+    public static void setDataFile(String path) {
+        dataFile = path != null ? path : "data/emergency_contacts.json";
+    }
+
+    public static void resetDataFile() {
+        dataFile = "data/emergency_contacts.json";
+    }
+
+    public static String getDataFile() {
+        return dataFile;
+    }
     private static final List<Contact> contacts = new ArrayList<>();
 
     public static class Contact {
@@ -52,7 +64,7 @@ public class EmergencyManager {
     /** Loads emergency contacts from data/emergency_contacts.json or sets defaults. */
     public static synchronized void loadContacts() {
         contacts.clear();
-        File file = new File(DATA_FILE);
+        File file = new File(dataFile);
         if (file.exists()) {
             try {
                 String content = Files.readString(file.toPath(), StandardCharsets.UTF_8);
@@ -102,7 +114,7 @@ public class EmergencyManager {
             }
             sb.append("]\n");
 
-            Files.writeString(new File(DATA_FILE).toPath(), sb.toString(), StandardCharsets.UTF_8);
+            Files.writeString(new File(dataFile).toPath(), sb.toString(), StandardCharsets.UTF_8);
         } catch (IOException e) {
             System.err.println("Failed to save emergency_contacts.json: " + e.getMessage());
         }

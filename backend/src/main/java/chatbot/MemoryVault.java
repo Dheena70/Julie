@@ -27,7 +27,15 @@ public class MemoryVault {
     private static final int IV_LENGTH_BYTES = 12;
 
     private final Map<String, String> memories = new ConcurrentHashMap<>();
-    private final File vaultFile = new File(VAULT_FILE_NAME);
+    private volatile File vaultFile = new File(VAULT_FILE_NAME);
+
+    public synchronized void setVaultFile(File file) {
+        this.vaultFile = file != null ? file : new File(VAULT_FILE_NAME);
+    }
+
+    public File getVaultFile() {
+        return this.vaultFile;
+    }
 
     private MemoryVault() {
         loadFromDisk();

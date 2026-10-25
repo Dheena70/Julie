@@ -1,5 +1,8 @@
 package chatbot;
 
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -33,6 +36,17 @@ public class ProactiveManager {
     private final AtomicLong lastLateNightRemark = new AtomicLong(0);
     private final AtomicLong lastBatteryWarning = new AtomicLong(0);
 
+    private volatile Clock clock = Clock.systemDefaultZone();
+
+    public void setClock(Clock clock) {
+        this.clock = clock != null ? clock : Clock.systemDefaultZone();
+        this.sessionStartTime.set(this.clock.millis());
+    }
+
+    public Clock getClock() {
+        return this.clock;
+    }
+
     // Continuous work session tracking
     private final AtomicLong sessionStartTime = new AtomicLong(System.currentTimeMillis());
     private final AtomicLong lastBreakAlertTime = new AtomicLong(0);
@@ -64,6 +78,7 @@ public class ProactiveManager {
     public void setTelegramBot(TelegramBot bot) {
         this.telegramBot = bot;
     }
+
 
     private ProactiveManager() {}
 
@@ -123,7 +138,7 @@ public class ProactiveManager {
     private void checkMorningBriefing() {
         LocalTime now = LocalTime.now();
         int hour = now.getHour();
-        long current = System.currentTimeMillis();
+        long current = clock.millis();
 
         // Morning window: 7 AM – 11 AM
         if (hour >= 7 && hour < 11) {
@@ -181,7 +196,7 @@ public class ProactiveManager {
     private void checkTimeBasedRemarks() {
         LocalTime now = LocalTime.now();
         int hour = now.getHour();
-        long current = System.currentTimeMillis();
+        long current = clock.millis();
 
         // Morning greeting (6 AM - 11 AM)
         if (hour >= 6 && hour < 11) {
@@ -206,8 +221,8 @@ public class ProactiveManager {
         LocalTime now = LocalTime.now();
         int hour = now.getHour();
         int minute = now.getMinute();
-        String today = java.time.LocalDate.now().toString();
-        long currentMs = System.currentTimeMillis();
+        String today = java.time.LocalDate.now(clock).toString();
+        long currentMs = clock.millis();
 
         // 1. Morning Wish & Sleep Check (7:00 AM - 9:00 AM)
         if (hour >= 7 && hour < 9 && !today.equals(lastMorningWishDate)) {
@@ -386,7 +401,7 @@ public class ProactiveManager {
             boolean charging = diag.toLowerCase().contains("online") 
                             || diag.toLowerCase().contains("charging");
 
-            long now = System.currentTimeMillis();
+            long now = clock.millis();
 
             // Low battery alert (<= 20% and discharging)
             if (percent > 0 && percent <= 20 && !charging) {
@@ -457,7 +472,7 @@ public class ProactiveManager {
     // ==================== WORK SESSION & FATIGUE GUARDIAN ====================
 
     private void checkWorkSessionAndFatigue() {
-        long current = System.currentTimeMillis();
+        long current = clock.millis();
         long activeDurationMs = current - sessionStartTime.get();
 
         // Check if user has been continuously working for over 60 minutes
@@ -477,7 +492,7 @@ public class ProactiveManager {
     }
 
     public String getWorkSessionReport() {
-        long current = System.currentTimeMillis();
+        long current = clock.millis();
         long durationMs = current - sessionStartTime.get();
         long totalMins = durationMs / (60 * 1000L);
         long hours = totalMins / 60;
