@@ -66,6 +66,15 @@ public class ArchitectureTest {
         assertTrue("Zero Runtime.getRuntime().exec calls in src/main/java: " + runtimeExecViolations,
                 runtimeExecViolations.isEmpty());
 
+        Path chatEnginePath = mainJavaDir.resolve(Paths.get("chatbot", "ChatEngine.java"));
+        if (Files.exists(chatEnginePath)) {
+            String chatEngineContent = Files.readString(chatEnginePath);
+            assertTrue("ChatEngine.java contains zero references to SystemController",
+                    !chatEngineContent.contains("SystemController"));
+        } else {
+            assertTrue("ChatEngine.java exists", false);
+        }
+
         System.out.println("\nArchitecture Tests: " + passed + " passed, " + failed + " failed.");
         if (failed > 0) {
             System.exit(1);

@@ -1,6 +1,9 @@
 package chatbot;
 
 import java.io.IOException;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
 
 /**
  * ChatEngineTest
@@ -21,7 +24,9 @@ public class ChatEngineTest {
     private static int failed = 0;
 
     public static void main(String[] args) throws IOException {
-        ChatEngine engine = new ChatEngine("data/intents.csv");
+        FakeSystemActions fake = new FakeSystemActions();
+        Clock clock = Clock.fixed(Instant.now(), ZoneId.systemDefault());
+        ChatEngine engine = new ChatEngine("data/intents.csv", fake, clock);
 
         check("greeting matches 'hi'", "greeting", engine.getResponse("hi").intent);
         check("greeting matches tanglish 'vanakkam'", "greeting", engine.getResponse("vanakkam").intent);
