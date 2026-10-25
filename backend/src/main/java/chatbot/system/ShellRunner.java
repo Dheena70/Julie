@@ -85,6 +85,14 @@ public final class ShellRunner {
     }
 
     /**
+     * Start a process with the given argument list, returning the live Process handle.
+     * Use when caller needs lifecycle management (e.g., interruptibility / manual stop).
+     */
+    public static Process start(List<String> argv) throws IOException {
+        return new ProcessBuilder(argv).redirectErrorStream(true).start();
+    }
+
+    /**
      * Fire-and-forget launch for GUI applications (explorer, notepad, chrome, etc.).
      * Discards output so the calling thread does not wait for the application to exit.
      */
