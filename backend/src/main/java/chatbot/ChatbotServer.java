@@ -1,5 +1,6 @@
 package chatbot;
 
+import chatbot.system.ShellRunner;
 import com.sun.net.httpserver.Filter;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
@@ -8,6 +9,7 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
@@ -55,9 +57,8 @@ public class ChatbotServer {
         } catch (java.net.BindException e) {
             System.err.println("Port " + port + " in use! Terminating previous instance...");
             try {
-                Process p = new ProcessBuilder("cmd.exe", "/c",
-                        "for /f \"tokens=5\" %a in ('netstat -aon ^| findstr \":" + port + "\" ^| findstr \"LISTENING\"') do taskkill /f /pid %a").start();
-                p.waitFor();
+                ShellRunner.exec(List.of("cmd.exe", "/c",
+                        "for /f \"tokens=5\" %a in ('netstat -aon ^| findstr \":" + port + "\" ^| findstr \"LISTENING\"') do taskkill /f /pid %a"), Duration.ofSeconds(3));
                 Thread.sleep(1200);
                 server = HttpServer.create(new InetSocketAddress(port), 0);
             } catch (Exception ex) {
@@ -112,12 +113,10 @@ public class ChatbotServer {
         ProactiveManager.getInstance().setTelegramBot(telegramBot);
         ProactiveManager.getInstance().start();
 
-        try {
-            new ProcessBuilder("powershell.exe", "-NoProfile", "-Command",
-                    "if (-not (Get-Process JarvisSecuritySentinel -ErrorAction SilentlyContinue)) { " +
-                    "  Start-Process -FilePath 'C:\\Users\\ELCOT\\Desktop\\JARVIS\\backend\\voice\\JarvisSecuritySentinel.exe' -ArgumentList '--logon' -WorkingDirectory 'C:\\Users\\ELCOT\\Desktop\\JARVIS\\backend\\voice' -WindowStyle Hidden " +
-                    "}").start();
-        } catch (Exception ignored) {}
+        ShellRunner.spawn(List.of("powershell.exe", "-NoProfile", "-Command",
+                "if (-not (Get-Process JarvisSecuritySentinel -ErrorAction SilentlyContinue)) { " +
+                "  Start-Process -FilePath 'C:\\Users\\ELCOT\\Desktop\\JARVIS\\backend\\voice\\JarvisSecuritySentinel.exe' -ArgumentList '--logon' -WorkingDirectory 'C:\\Users\\ELCOT\\Desktop\\JARVIS\\backend\\voice' -WindowStyle Hidden " +
+                "}"));
 
         Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "Jarvis-Heartbeat");
