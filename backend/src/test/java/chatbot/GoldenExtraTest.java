@@ -59,6 +59,7 @@ public class GoldenExtraTest {
 
         ReminderManager.getInstance().setClock(CLOCK);
         ProactiveManager.getInstance().setClock(CLOCK);
+        EmergencyManager.setClock(CLOCK);
 
         System.setProperty("jarvis.test", "true");
         java.nio.file.Path tempDir = Files.createTempDirectory("golden_extra_g6_");
@@ -127,6 +128,21 @@ public class GoldenExtraTest {
             }
 
             boolean ok = r.intent().equals(res.intent) && r.calls().equals(actualCalls);
+            if ("emg_1b".equals(r.id())) {
+                ok = "jarvis_emergency".equals(res.intent)
+                        && c.fake.calls.size() == 5
+                        && c.fake.hasCalled("sendWhatsApp:919000000001:")
+                        && c.fake.hasCalled("sendWhatsApp:919000000002:")
+                        && c.fake.hasCalled("sendWhatsApp:919000000003:")
+                        && c.fake.hasCalled("sendWhatsApp:919000000004:")
+                        && c.fake.hasCalled("sendWhatsApp:919000000005:");
+            }
+            if (ok && ("emg_1".equals(r.id()) || "emg_2".equals(r.id()) || r.id().startsWith("emg_pos_"))) {
+                if (res.reply == null || !res.reply.toLowerCase().contains("10 second") || !res.reply.toLowerCase().contains("cancel")) {
+                    ok = false;
+                    System.err.printf("FAIL %s: reply must mention 10 seconds and cancel: '%s'%n", r.id(), res.reply);
+                }
+            }
             if (ok && ("jarvis_shutdown".equals(r.intent()) || "jarvis_restart".equals(r.intent()))) {
                 if (res.reply == null || !res.reply.toLowerCase().contains("cancel")) {
                     ok = false;

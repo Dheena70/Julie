@@ -63,6 +63,18 @@ public class ChatEngine {
     private String fallbackResponse = "Sorry, I didn't understand that.";
 
     /** Pending contact selection state for WhatsApp recipient disambiguation. */
+        public static class PendingEmergency {
+        public final long timestamp;
+        public final boolean awaitingConfirmation;
+
+        public PendingEmergency(long timestamp, boolean awaitingConfirmation) {
+            this.timestamp = timestamp;
+            this.awaitingConfirmation = awaitingConfirmation;
+        }
+    }
+
+    private PendingEmergency pendingEmergency = null;
+
     public static class PendingContactChoice {
         public final String originalQuery;
         public final List<ContactBook.ContactEntry> choices;
@@ -298,6 +310,32 @@ public class ChatEngine {
     private ChatResult getResponseInternal(String message) {
         if (message == null || message.isBlank()) {
             return new ChatResult(fallbackResponse, "fallback", 0.0);
+        }
+
+        // 0. Pending Emergency SOS Countdown and Confirmation
+        if (pendingEmergency != null) {
+            String raw = message.trim().toLowerCase();
+            if (raw.equals("cancel") || raw.contains("cancel emergency")
+                    || raw.contains("dont send") || raw.contains("do not send")
+                    || raw.contains("stop")) {
+                pendingEmergency = null;
+                return new ChatResult("Emergency alert cancelled, Boss.", "jarvis_emergency_cancelled", 1.0);
+            }
+            if (pendingEmergency.awaitingConfirmation) {
+                if (raw.equals("yes") || raw.equals("confirm") || raw.equals("send") || raw.contains("send alert")) {
+                    pendingEmergency = null;
+                    String broadcastResult = EmergencyManager.broadcastEmergency(null);
+                    return new ChatResult(broadcastResult, "jarvis_emergency", 1.0);
+                }
+                pendingEmergency = null;
+            } else {
+                long elapsed = clock.millis() - pendingEmergency.timestamp;
+                if (raw.equals("yes") || raw.equals("confirm") || elapsed >= 10000L) {
+                    pendingEmergency = null;
+                    String broadcastResult = EmergencyManager.broadcastEmergency(null);
+                    return new ChatResult(broadcastResult, "jarvis_emergency", 1.0);
+                }
+            }
         }
 
         // 1. Process Natural Language Memory (Learn / Recall from Encrypted MemoryVault)
@@ -974,22 +1012,40 @@ public class ChatEngine {
         }
 
         // 0B. Full Broadcast SOS to All Family Members
-        boolean isEmergency = rawTrimLower.contains("emergency")
-                || rawTrimLower.contains("sos")
-                || rawTrimLower.contains("danger")
-                || rawTrimLower.equals("help me")
-                || rawTrimLower.equals("save me")
-                || rawTrimLower.matches(".*\\b(save me|help me please|please help me|emergency help)\\b.*")
-                || (rawTrimLower.contains("help") && (rawTrimLower.contains("emergency") || rawTrimLower.contains("kudumbam") || rawTrimLower.contains("save")))
-                || rawTrimLower.contains("family members gu emergency")
-                || rawTrimLower.contains("family members ku emergency")
-                || rawTrimLower.contains("family ku emergency")
-                || rawTrimLower.contains("emergency msg")
-                || rawTrimLower.contains("emergency message");
+        boolean isEmergencyQuestionOrCompound =
+                (rawTrimLower.contains("emergency") || rawTrimLower.contains("sos"))
+                && (rawTrimLower.contains("what is") || rawTrimLower.contains("how to") || rawTrimLower.contains("meaning of")
+                || rawTrimLower.contains("number") || rawTrimLower.contains("exit")
+                || rawTrimLower.contains("meeting") || rawTrimLower.contains("state of")
+                || rawTrimLower.contains("dont send") || rawTrimLower.contains("don't send") || rawTrimLower.contains("do not send")
+                || rawTrimLower.contains("never send"));
 
-        if (isEmergency) {
-            String broadcastResult = EmergencyManager.broadcastEmergency(null);
-            return new ChatResult(broadcastResult, "jarvis_emergency", 1.0);
+        if (isEmergencyQuestionOrCompound) {
+            return new ChatResult(fallbackResponse, "fallback", 0.0);
+        }
+
+        if (rawTrimLower.equals("emergency")) {
+            pendingEmergency = new PendingEmergency(clock.millis(), true);
+            return new ChatResult("Do you want me to send an emergency alert? Say yes to confirm.", "jarvis_emergency_ask", 1.0);
+        }
+
+        boolean isExplicitSos = rawTrimLower.equals("sos")
+                || rawTrimLower.equals("emergency alert")
+                || rawTrimLower.equals("send sos")
+                || rawTrimLower.equals("send sos please")
+                || rawTrimLower.equals("send emergency alert")
+                || rawTrimLower.equals("emergency help")
+                || rawTrimLower.equals("help me")
+                || rawTrimLower.equals("help me please")
+                || rawTrimLower.equals("please help me")
+                || rawTrimLower.equals("save me")
+                || (rawTrimLower.contains("sos") && (rawTrimLower.contains("send") || rawTrimLower.contains("alert") || rawTrimLower.contains("help") || rawTrimLower.contains("please")))
+                || (rawTrimLower.contains("emergency") && (rawTrimLower.contains("alert") || rawTrimLower.contains("help") || rawTrimLower.contains("msg") || rawTrimLower.contains("message") || rawTrimLower.contains("send")))
+                || (rawTrimLower.contains("help") && (rawTrimLower.contains("emergency") || rawTrimLower.contains("save") || rawTrimLower.contains("kudumbam")));
+
+        if (isExplicitSos) {
+            pendingEmergency = new PendingEmergency(clock.millis(), false);
+            return new ChatResult("Sending emergency alert in 10 seconds. Say cancel to stop, Boss.", "jarvis_emergency_pending", 1.0);
         }
 
         // Emergency Contacts Management Commands

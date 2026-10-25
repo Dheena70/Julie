@@ -1,5 +1,6 @@
 package chatbot;
 
+import java.time.Clock;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -59,8 +60,13 @@ public class EmergencyManager {
     }
 
     private static final EmergencyNotifier DEFAULT_NOTIFIER = (target, message) -> SystemController.sendWhatsApp(target, message);
+    private static volatile Clock clock = Clock.systemDefaultZone();
     private static volatile EmergencyNotifier notifier = DEFAULT_NOTIFIER;
     private static volatile boolean asyncDispatch = true;
+
+    public static void setClock(Clock c) {
+        clock = c != null ? c : Clock.systemDefaultZone();
+    }
 
     public static void setNotifier(EmergencyNotifier customNotifier) {
         notifier = customNotifier != null ? customNotifier : DEFAULT_NOTIFIER;
@@ -375,7 +381,7 @@ public class EmergencyManager {
      */
     public static synchronized String broadcastEmergency(String customAlert, String locationUrl) {
         ensureLoaded();
-        String timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("hh:mm a, dd MMM yyyy"));
+        String timestamp = LocalDateTime.now(clock).format(DateTimeFormatter.ofPattern("hh:mm a, dd MMM yyyy"));
 
         String mapsLink = (locationUrl != null && !locationUrl.isBlank()) ? locationUrl.trim() : resolveLiveLocationUrl();
 

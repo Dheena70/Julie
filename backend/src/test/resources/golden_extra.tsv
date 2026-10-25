@@ -247,13 +247,13 @@ emg_1	s1	emergency alert	jarvis_emergency_pending
 emg_1b	s1	yes	jarvis_emergency	sendWhatsApp:919000000001:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000002:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000003:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000004:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000005:[EMERGENCY] URGENT SOS ALERT:	
 emg_1c	s1c	emergency alert	jarvis_emergency_pending		
 emg_1d	s1c	cancel	jarvis_emergency_cancelled		
-emg_2	s1	sos	jarvis_emergency_pending		
-emg_pos_1	s1	send sos please	jarvis_emergency_pending		
-emg_pos_2	s1	emergency help	jarvis_emergency_pending		
-emg_neg_1	s1	what is the emergency number	fallback		
-emg_neg_2	s1	emergency exit	fallback		
-emg_neg_3	s1	dont send emergency alert	fallback		
-emg_neg_4	s1	emergency	jarvis_emergency_ask		
+emg_2	s1e2	sos	jarvis_emergency_pending		
+emg_pos_1	s1p1	send sos please	jarvis_emergency_pending		
+emg_pos_2	s1p2	emergency help	jarvis_emergency_pending		
+emg_neg_1	s1n1	what is the emergency number	fallback		
+emg_neg_2	s1n2	emergency exit	fallback		
+emg_neg_3	s1n3	dont send emergency alert	fallback		
+emg_neg_4	s1n4	emergency	jarvis_emergency_ask		
 health_1	s1	i feel sick	fallback		
 health_2	s1	enaku udambu sari illa	fallback		
 wa_1	s1	send whatsapp to dad hi	jarvis_whatsapp_confirm		
