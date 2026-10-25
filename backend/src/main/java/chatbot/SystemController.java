@@ -1219,7 +1219,10 @@ public class SystemController {
      * Executes arbitrary PowerShell commands safely on Windows for general Jarvis tasks.
      * Blocks catastrophic system commands (formatting, system32 destruction).
      */
-    public static String executePowerShell(String script) {
+    /**
+     * Direct execution of PowerShell commands without secondary security check (for approved actions and internal use).
+     */
+    public static String executePowerShellDirect(String script) {
         if (script == null || script.isBlank()) return "Empty command.";
 
         // Security Guardrails: Protect critical OS paths and formats
@@ -1235,6 +1238,27 @@ public class SystemController {
         }
         String result = r.output().trim();
         return result.isEmpty() ? "Command executed successfully, Sir." : result;
+    }
+
+    /**
+     * Executes arbitrary PowerShell commands with mandatory SecurityGuard risk assessment gate.
+     */
+    public static String executePowerShell(String script) {
+        if (script == null || script.isBlank()) return "Empty command.";
+
+        // Security Guardrails: Protect critical OS paths and formats
+        String lower = script.toLowerCase();
+        if (lower.contains("format ") || lower.contains("system32") || lower.contains("del /f /s /q c:\\")
+                || lower.contains("remove-item -recurse -force c:\\windows")) {
+            return "[BLOCKED] Blocked for security: That command could damage your Windows operating system.";
+        }
+
+        SecurityGuard.SecurityAssessment assessment = SecurityGuard.getInstance().assessAction("powershell", script);
+        if (!assessment.allowedImmediately) {
+            return "[SECURITY BLOCKED] Action held for approval: " + assessment.reason + ". Approval token: " + assessment.approvalToken;
+        }
+
+        return executePowerShellDirect(script);
     }
 
     /**
@@ -1374,7 +1398,8 @@ public class SystemController {
                 "  if ($recognizer -ne $null) { $recognizer.Dispose() } " +
                 "}";
 
-            String result = executePowerShell(psScript);
+            ShellRunner.Result r = ShellRunner.powershell(psScript, Duration.ofSeconds(timeoutSeconds + 5));
+            String result = r.timedOut() ? null : r.output();
             if (result == null) return "ERROR: Listening failed.";
             result = result.trim();
             if (result.isEmpty() || "Command executed successfully, Sir.".equals(result) || "NO_SPEECH_DETECTED".equals(result)) {
@@ -1497,7 +1522,7 @@ public class SystemController {
             + "}\n";
 
         try {
-            String out = executePowerShellEncoded(script);
+            String out = ShellRunner.powershellEncoded(script, Duration.ofSeconds(10)).output();
             if (out != null && out.contains("CLOSED:")) {
                 String names = out.replace("CLOSED:", "").trim();
                 return "Closed running applications (" + names + "), Boss. Verified all closed.";
@@ -1609,7 +1634,7 @@ public class SystemController {
                 + "    if ($stillRunning) { Write-Output 'STILL_RUNNING'; } else { Write-Output 'OK'; }\n"
                 + "}\n";
 
-            String out = executePowerShellEncoded(script);
+            String out = ShellRunner.powershellEncoded(script, Duration.ofSeconds(8)).output();
             if (out != null && out.contains("OK")) {
                 return "Closed " + appName + ", Boss. Verified successfully.";
             } else if (out != null && out.contains("STILL_RUNNING")) {
@@ -1957,7 +1982,7 @@ public class SystemController {
             "  } " +
             "} catch { Write-Output 'Unknown window' }";
 
-        String result = executePowerShell(script);
+        String result = ShellRunner.powershell(script, Duration.ofSeconds(5)).output();
         if (result == null || result.isBlank()) return "Unknown window";
         return result.trim();
     }
@@ -2055,7 +2080,7 @@ public class SystemController {
             + "    Write-Output 'No active application windows detected, Boss.';\n"
             + "}\n";
 
-        String result = executePowerShellEncoded(script);
+        String result = ShellRunner.powershellEncoded(script, Duration.ofSeconds(6)).output();
         if (result == null || result.isBlank()) return "No active application windows detected, Boss.";
         return result.trim();
     }
@@ -2084,7 +2109,7 @@ public class SystemController {
             "$t = [System.Windows.Forms.Clipboard]::GetText(); " +
             "if ($t -and $t.Length -gt 500) { $t.Substring(0,500) + '...[truncated]' } elseif ($t) { $t } else { 'Clipboard is empty.' }";
 
-        String result = executePowerShell(script);
+        String result = ShellRunner.powershell(script, Duration.ofSeconds(5)).output();
         if (result == null || result.isBlank()) return "Clipboard is empty.";
         return result.trim();
     }
