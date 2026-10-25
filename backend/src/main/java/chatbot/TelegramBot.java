@@ -529,7 +529,7 @@ public class TelegramBot {
                 || lower.contains("system ah restart") || lower.contains("laptop ah restart")
                 || lower.contains("pc ah restart")
                 || lower.contains("restart pannu") || lower.contains("reboot pannu")) {
-            String res = SystemController.restart(3);
+            String res = SystemController.restart(30);
             sendMessage(chatId, res);
             return;
         }

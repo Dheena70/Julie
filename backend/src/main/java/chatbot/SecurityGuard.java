@@ -127,7 +127,8 @@ public class SecurityGuard {
             return new SecurityAssessment(RiskLevel.HIGH_DESTRUCTIVE, false, desc, token);
         }
 
-        if ("delete_file".equals(type) || "delete_folder".equals(type) || "format".equals(type)) {
+        if ("delete_file".equals(type) || "delete_folder".equals(type) || "format".equals(type)
+                || "shutdown".equals(type) || "restart".equals(type)) {
             String token = generateToken();
             String desc = "File or directory deletion request on target: " + p;
             pendingActions.put(token, new PendingAction(token, type, p, desc, RiskLevel.HIGH_DESTRUCTIVE));

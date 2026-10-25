@@ -13,6 +13,7 @@ import java.util.regex.Pattern;
 import chatbot.system.SystemActions;
 import chatbot.system.RealSystemActions;
 import java.time.Clock;
+import chatbot.system.DangerGuard;
 
 /**
  * ChatEngine
@@ -337,8 +338,11 @@ public class ChatEngine {
             }
         }
 
-        if (rawTrimLower.startsWith("reject ") || rawTrimLower.equals("reject") || rawTrimLower.startsWith("cancel ") || rawTrimLower.equals("cancel")) {
-            String token = rawTrimLower.replaceAll("^(reject|cancel)\\s*", "").trim();
+        boolean isSecurityTokenCancel = rawTrimLower.matches("(?i)^(?:cancel|reject)\\s+sec_[0-9a-f]+$")
+                || ((rawTrimLower.equals("cancel") || rawTrimLower.equals("reject"))
+                    && !SecurityGuard.getInstance().getPendingActions().isEmpty());
+        if (isSecurityTokenCancel) {
+            String token = rawTrimLower.replaceAll("^(?i)(?:reject|cancel)\\s*", "").trim();
             boolean rejected = false;
             if (!token.isEmpty()) {
                 rejected = SecurityGuard.getInstance().rejectAction(token);
@@ -1131,36 +1135,30 @@ public class ChatEngine {
         }
 
         // PRIORITY ACTION 1.9: Pause / Stop Media & Songs (English & Tamil)
-        boolean isStopMedia = rawTrimLower.contains("stop song") || rawTrimLower.contains("stop the song")
-                || rawTrimLower.contains("pause song") || rawTrimLower.contains("pause the song")
-                || rawTrimLower.contains("stop music") || rawTrimLower.contains("pause music")
-                || rawTrimLower.contains("stop media") || rawTrimLower.contains("pause media")
-                || rawTrimLower.contains("stop video") || rawTrimLower.contains("pause video")
-                || rawTrimLower.contains("stop audio") || rawTrimLower.contains("pause audio")
-                || rawTrimLower.contains("stop youtube") || rawTrimLower.contains("pause youtube")
-                || rawTrimLower.contains("youtube stop") || rawTrimLower.contains("youtube pause")
-                || rawTrimLower.contains("song ah stop") || rawTrimLower.contains("song stop")
-                || rawTrimLower.contains("song ah pause") || rawTrimLower.contains("song pause")
-                || rawTrimLower.contains("paatta stop") || rawTrimLower.contains("paatta pause")
-                || rawTrimLower.contains("paatta niruthu") || rawTrimLower.contains("paattu niruthu")
-                || rawTrimLower.contains("paatu niruthu") || rawTrimLower.contains("paatu stop")
-                || rawTrimLower.contains("music ah stop") || rawTrimLower.contains("music stop")
-                || rawTrimLower.contains("music pause") || rawTrimLower.contains("music ah pause")
-                || rawTrimLower.contains("video stop") || rawTrimLower.contains("video pause")
-                || rawTrimLower.contains("video ah stop") || rawTrimLower.contains("audio stop")
-                || rawTrimLower.contains("audio pause") || rawTrimLower.contains("stop playback")
-                || rawTrimLower.contains("pause playback") || rawTrimLower.equals("stop")
-                || rawTrimLower.equals("pause") || rawTrimLower.contains("niruthu")
-                || ((rawTrimLower.contains("stop") || rawTrimLower.contains("pause"))
-                    && (rawTrimLower.contains("song") || rawTrimLower.contains("music") || rawTrimLower.contains("paatu")
-                        || rawTrimLower.contains("paattu") || rawTrimLower.contains("media") || rawTrimLower.contains("youtube")
-                        || rawTrimLower.contains("video") || rawTrimLower.contains("audio")));
+boolean hasMediaStopVerb = Pattern.compile("\\b(?:stop|pause|halt|niruth\\w*|nirutt\\w*|nippa\\w*)\\b", Pattern.CASE_INSENSITIVE)
+        .matcher(rawTrimLower).find();
+boolean hasMediaContext = rawTrimLower.contains("song") || rawTrimLower.contains("music")
+        || rawTrimLower.contains("paatu") || rawTrimLower.contains("paattu")
+        || rawTrimLower.contains("paatta") || rawTrimLower.contains("media")
+        || rawTrimLower.contains("youtube") || rawTrimLower.contains("video")
+        || rawTrimLower.contains("audio") || rawTrimLower.contains("playback");
 
-        if (isStopMedia) {
-            return new ChatResult(actions.pauseMedia(), "jarvis_media_stop", 1.0);
-        }
+boolean isStopMedia = (hasMediaStopVerb && hasMediaContext)
+        || rawTrimLower.equals("stop music") || rawTrimLower.equals("pause music")
+        || rawTrimLower.equals("music stop") || rawTrimLower.equals("music pause")
+        || rawTrimLower.equals("stop song") || rawTrimLower.equals("pause song")
+        || rawTrimLower.equals("song stop") || rawTrimLower.equals("song pause")
+        || rawTrimLower.equals("stop media") || rawTrimLower.equals("pause media")
+        || rawTrimLower.equals("stop playback") || rawTrimLower.equals("pause playback")
+        || rawTrimLower.equals("pause")
+        || rawTrimLower.equals("niruthu") || rawTrimLower.equals("nirutthu")
+        || rawTrimLower.equals("niruthunga") || rawTrimLower.equals("nirutthunga");
 
-        // PRIORITY ACTION: Screen Recording (Start & Stop)
+if (isStopMedia) {
+    return new ChatResult(actions.pauseMedia(), "jarvis_media_stop", 1.0);
+}
+
+// PRIORITY ACTION: Screen Recording (Start & Stop)
         boolean isStopRecord = rawTrimLower.contains("stop screen record") || rawTrimLower.contains("stop recording")
                 || rawTrimLower.contains("stop screen recording") || rawTrimLower.contains("stop record")
                 || rawTrimLower.contains("recording stop") || rawTrimLower.contains("end screen recording");
@@ -1197,19 +1195,12 @@ public class ChatEngine {
         }
 
         // PRIORITY ACTION: Lock Workstation (English & Tamil)
-        boolean isLockCommand = !rawTrimLower.contains("unlock") && (rawTrimLower.equals("lock") || rawTrimLower.equals("lock pc")
-                || rawTrimLower.equals("lock the pc") || rawTrimLower.equals("lock system")
-                || rawTrimLower.equals("lock the system") || rawTrimLower.equals("lock laptop")
-                || rawTrimLower.equals("lock the laptop") || rawTrimLower.equals("lock the computer")
-                || rawTrimLower.equals("lock computer") || rawTrimLower.contains("lock the system")
-                || rawTrimLower.contains("lock screen") || rawTrimLower.contains("screen lock")
-                || rawTrimLower.contains("system ah lock") || rawTrimLower.contains("laptop ah lock")
-                || rawTrimLower.contains("pc ah lock") || rawTrimLower.contains("lock pannu"));
-        if (isLockCommand) {
-            return new ChatResult(actions.lockWorkstation(), "jarvis_lock", 1.0);
-        }
+boolean isLockCommand = DangerGuard.isExplicit("lock", message);
+if (isLockCommand) {
+    return new ChatResult(actions.lockWorkstation(), "jarvis_lock", 1.0);
+}
 
-        // PRIORITY ACTION: Wake / Turn ON Screen
+// PRIORITY ACTION: Wake / Turn ON Screen
         boolean isWakeScreen = rawTrimLower.equals("wake") || rawTrimLower.equals("wake screen")
                 || rawTrimLower.equals("turn on screen") || rawTrimLower.equals("screen on")
                 || rawTrimLower.equals("screen open") || rawTrimLower.contains("screen ah on")
@@ -1229,56 +1220,34 @@ public class ChatEngine {
         }
 
         // PRIORITY ACTION: System Sleep / Standby Mode (Tamil & English)
-        boolean isSleepMode = rawTrimLower.equals("sleep") || rawTrimLower.equals("sleep mode")
-                || rawTrimLower.equals("system sleep") || rawTrimLower.equals("laptop sleep")
-                || rawTrimLower.equals("pc sleep") || rawTrimLower.equals("sleep system")
-                || rawTrimLower.equals("sleep laptop") || rawTrimLower.equals("sleep pc")
-                || rawTrimLower.contains("sleep mode") || rawTrimLower.contains("sleep mode podu")
-                || rawTrimLower.contains("sleep podu") || rawTrimLower.contains("go to sleep")
-                || rawTrimLower.contains("sleep the system") || rawTrimLower.contains("system ah sleep")
-                || rawTrimLower.contains("laptop ah sleep") || rawTrimLower.contains("system sleep mode")
-                || rawTrimLower.contains("laptop sleep mode") || rawTrimLower.contains("sleep pannu")
-                || rawTrimLower.contains("put system to sleep") || rawTrimLower.contains("put laptop to sleep")
-                || rawTrimLower.contains("put pc to sleep") || rawTrimLower.contains("sleep computer")
-                || rawTrimLower.contains("standby");
-        if (isSleepMode) {
-            return new ChatResult(actions.sleepSystem(), "system_sleep", 1.0);
-        }
+boolean isSleepMode = DangerGuard.isExplicit("sleep", message);
+if (isSleepMode) {
+    return new ChatResult(actions.sleepSystem(), "system_sleep", 1.0);
+}
 
-        // PRIORITY ACTION: Cancel / Abort Shutdown
-        boolean isCancelShutdown = rawTrimLower.contains("cancel shutdown") || rawTrimLower.contains("abort shutdown")
-                || rawTrimLower.contains("stop shutdown") || rawTrimLower.contains("shutdown cancel")
-                || rawTrimLower.contains("shutdown abort") || rawTrimLower.contains("shutdown pannatha")
-                || rawTrimLower.contains("shutdown vendam");
-        if (isCancelShutdown) {
-            return new ChatResult(actions.abortShutdown(), "jarvis_cancel_shutdown", 1.0);
-        }
+// PRIORITY ACTION: Cancel / Abort Shutdown
+boolean isCancelShutdown = rawTrimLower.contains("cancel shutdown") || rawTrimLower.contains("cancel the shutdown")
+        || rawTrimLower.contains("abort shutdown") || rawTrimLower.contains("stop shutdown")
+        || rawTrimLower.contains("shutdown cancel") || rawTrimLower.contains("shutdown abort");
 
-        // PRIORITY ACTION: Shutdown Machine (English & Tamil)
-        boolean isShutdownCommand = (rawTrimLower.contains("shutdown") || rawTrimLower.contains("shoutdown")
-                || rawTrimLower.contains("shut down") || rawTrimLower.contains("power off")
-                || rawTrimLower.contains("turn off pc") || rawTrimLower.contains("turn off computer")
-                || rawTrimLower.contains("turn off laptop") || rawTrimLower.contains("switch off pc")
-                || rawTrimLower.contains("switch off laptop") || rawTrimLower.contains("system ah off")
-                || rawTrimLower.contains("system ah shutdown") || rawTrimLower.contains("laptop ah shutdown")
-                || rawTrimLower.contains("pc ah shutdown") || rawTrimLower.contains("laptop off pannu"))
-                && !isCancelShutdown;
-        if (isShutdownCommand) {
-            return new ChatResult(actions.shutdown(5), "jarvis_shutdown", 1.0);
-        }
 
-        // PRIORITY ACTION: Restart Machine (English & Tamil)
-        boolean isRestartCommand = (rawTrimLower.contains("restart") || rawTrimLower.contains("reboot"))
-                && (rawTrimLower.contains("pc") || rawTrimLower.contains("system") || rawTrimLower.contains("laptop")
-                    || rawTrimLower.contains("computer") || rawTrimLower.equals("restart") || rawTrimLower.equals("reboot")
-                    || rawTrimLower.contains("restart pannu") || rawTrimLower.contains("reboot pannu")
-                    || rawTrimLower.contains("system ah restart") || rawTrimLower.contains("laptop ah restart")
-                    || rawTrimLower.contains("restart the system") || rawTrimLower.contains("restart system"));
-        if (isRestartCommand) {
-            return new ChatResult(actions.restart(3), "jarvis_restart", 1.0);
-        }
+if (isCancelShutdown) {
+    return new ChatResult(actions.abortShutdown(), "jarvis_cancel_shutdown", 1.0);
+}
 
-        // PRIORITY ACTION: Check if anyone is using the laptop (Tamil & English)
+// PRIORITY ACTION: Shutdown Machine (English & Tamil)
+boolean isShutdownCommand = DangerGuard.isExplicit("shutdown", message);
+if (isShutdownCommand) {
+    return new ChatResult(actions.shutdown(30), "jarvis_shutdown", 1.0);
+}
+
+// PRIORITY ACTION: Restart Machine (English & Tamil)
+boolean isRestartCommand = DangerGuard.isExplicit("restart", message);
+if (isRestartCommand) {
+    return new ChatResult(actions.restart(30), "jarvis_restart", 1.0);
+}
+
+// PRIORITY ACTION: Check if anyone is using the laptop (Tamil & English)
         boolean isCheckUsage = rawTrimLower.contains("system use pandr")
                 || rawTrimLower.contains("system use panr")
                 || rawTrimLower.contains("laptop use pandr")
@@ -1542,7 +1511,10 @@ public class ChatEngine {
         double bestScore = 0;
 
         for (Intent intent : intents) {
-            double score = 0;
+    if (isDangerousIntent(intent.name) && !DangerGuard.isExplicit(toDangerVerb(intent.name), message)) {
+        continue;
+    }
+    double score = 0;
             for (String pattern : intent.patterns) {
                 if (matchesPattern(normalized, pattern)) {
                     int patternWordCount = Math.max(1, pattern.split("\\s+").length);
@@ -1798,5 +1770,20 @@ public class ChatEngine {
             }
         }
         return null;
+    }
+
+    private static boolean isDangerousIntent(String intentName) {
+        return "jarvis_shutdown".equals(intentName)
+                || "jarvis_restart".equals(intentName)
+                || "jarvis_lock".equals(intentName)
+                || "system_sleep".equals(intentName);
+    }
+
+    private static String toDangerVerb(String intentName) {
+        if ("jarvis_shutdown".equals(intentName)) return "shutdown";
+        if ("jarvis_restart".equals(intentName)) return "restart";
+        if ("jarvis_lock".equals(intentName)) return "lock";
+        if ("system_sleep".equals(intentName)) return "sleep";
+        return intentName;
     }
 }

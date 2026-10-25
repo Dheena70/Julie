@@ -562,11 +562,11 @@ public class ChatHandler implements HttpHandler {
                 actionName = "System Sleep";
                 break;
             case "restart":
-                executionResult = SystemController.restart(3);
+                executionResult = SystemController.restart(30);
                 actionName = "System Restart";
                 break;
             case "shutdown":
-                executionResult = SystemController.shutdown(5);
+                executionResult = SystemController.shutdown(30);
                 actionName = "System Shutdown";
                 break;
             case "battery":

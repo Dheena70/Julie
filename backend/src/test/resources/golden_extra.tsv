@@ -41,16 +41,16 @@ wake_1	s1	wake screen	screen_wake	wakeScreen
 wake_2	s1	screen on pannu	screen_wake	wakeScreen	
 sleep_1	s1	sleep computer	system_sleep	sleepSystem	
 sleep_2	s1	sleep mode ku po	system_sleep	sleepSystem	
-shut_1	s1	shutdown pc	jarvis_shutdown	shutdown:5	
-shut_2	s1	computer ah shutdown pannu	jarvis_shutdown	shutdown:5	
-cshut_1	s1	cancel shutdown	jarvis_security		BUG-DANGER: 'cancel shutdown' intercepted by security reject line 340, fails to abort shutdown
+shut_1	s1	shutdown pc	jarvis_shutdown	shutdown:30	
+shut_2	s1	computer ah shutdown pannu	jarvis_shutdown	shutdown:30	
+cshut_1	s1	cancel shutdown	jarvis_cancel_shutdown	abortShutdown	FIXED: 'cancel shutdown' routes directly to cancel shutdown
 cshut_2	s1	shutdown cancel pannu	jarvis_cancel_shutdown	abortShutdown	
-restart_1	s1	restart computer	jarvis_restart	restart:3	NOTE: fast-path uses 3s delay instead of 30s
-restart_2	s1	restart pannu	jarvis_restart	restart:3	NOTE: fast-path uses 3s delay instead of 30s
-shutdown_neg_1	s1	what does shutdown mean	jarvis_shutdown	shutdown:5	BUG-DANGER: definition query triggers real shutdown
-shutdown_neg_2	s1	dont shutdown	jarvis_shutdown	shutdown:5	BUG-DANGER: negated instruction triggers real shutdown
-shutdown_neg_3	s1	how do i restart a pc	jarvis_restart	restart:3	BUG-DANGER: question triggers real restart in 3s
-shutdown_neg_4	s1	i will lock the door	jarvis_lock	lockWorkstation	BUG-DANGER: door lock sentence triggers PC workstation lock
+restart_1	s1	restart computer	jarvis_restart	restart:30	FIXED: 30s delay with abort notice
+restart_2	s1	restart pannu	jarvis_restart	restart:30	FIXED: 30s delay with abort notice
+shutdown_neg_1	s1	what does shutdown mean	fallback		FIXED: definition query rejected by DangerGuard
+shutdown_neg_2	s1	dont shutdown	fallback		FIXED: negated instruction rejected by DangerGuard
+shutdown_neg_3	s1	how do i restart a pc	fallback		FIXED: question rejected by DangerGuard
+shutdown_neg_4	s1	i will lock the door	fallback		FIXED: door lock sentence rejected by DangerGuard
 volup_1	s1	volume up	jarvis_vol_up	changeVolume:up	
 volup_2	s1	volume athigam pannu	fallback		GAP: intents.csv vol_up lacks 'volume athigam pannu'
 voldn_1	s1	volume down	jarvis_vol_down	changeVolume:down	
@@ -62,7 +62,7 @@ speechstop_1	s1	stop talking	jarvis_speech_stop	stopSpeaking
 speechstop_2	s1	konjam amaidhiya iru	fallback		GAP: tanglish 'konjam amaidhiya iru' not mapped to stopSpeaking
 mstop_1	s1	stop music	jarvis_media_stop	pauseMedia	
 mstop_2	s1	pause the song	jarvis_media_stop	pauseMedia	
-mstop_3	s1	paatu nirutthu	jarvis_play	playYouTube:paatu nirutthu	BUG-OR-GAP: 'paatu' keyword hijacked by YouTube play, plays song instead of stopping
+mstop_3	s1	paatu nirutthu	jarvis_media_stop	pauseMedia	FIXED: 'paatu nirutthu' recognized as media stop before play match
 play_1	s1	play music	jarvis_play	playYouTube:tamil top hits songs	
 spot_1	s1	play kesariya on spotify	jarvis_spotify	playSpotify:kesariya	
 yt_1	s1	play kesariya on youtube	jarvis_play	playYouTube:kesariya	
@@ -81,3 +81,19 @@ ord_1	s1	stop	jarvis_speech_stop	stopSpeaking	OVERLAP: 'stop' mapped to speech s
 ord_2	s1	pause	jarvis_media_stop	pauseMedia	OVERLAP: 'pause' mapped to media stop
 ord_3	s1	turn off	fallback		OVERLAP: ambiguous bare 'turn off' correctly falls back
 ord_4	s1	turn off the screen and wifi	fallback		OVERLAP: compound instruction falls back to AI
+shutdown_neg_5	s1	shutdown pannadha	fallback		
+shutdown_neg_6	s1	shutdown vendaam	fallback		
+shutdown_neg_7	s1	why did my pc shutdown	fallback		
+shutdown_neg_8	s1	shutdown panna enna aagum	fallback		
+restart_neg_1	s1	restart panna vendaam	fallback		
+lock_neg_2	s1	lock pannaadhe	fallback		
+sleep_neg_1	s1	i cant sleep	fallback		
+shut_3	s1	shutdown	jarvis_shutdown	shutdown:30	
+shut_4	s1	please shut down the pc	jarvis_shutdown	shutdown:30	
+shut_5	s1	shutdown pannunga	jarvis_shutdown	shutdown:30	
+cshut_3	s1	cancel the shutdown	jarvis_cancel_shutdown	abortShutdown	
+cshut_4	s1	abort shutdown	jarvis_cancel_shutdown	abortShutdown	
+cshut_5	s1	stop shutdown	jarvis_cancel_shutdown	abortShutdown	
+cancel_tok_1	s1	cancel sec_deadbeef	jarvis_security		
+mstop_4	s1	paatu niruthu	jarvis_media_stop	pauseMedia	
+mstop_5	s1	song nirutthunga	jarvis_media_stop	pauseMedia	
