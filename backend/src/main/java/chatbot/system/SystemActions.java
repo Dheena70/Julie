@@ -24,11 +24,15 @@ public interface SystemActions {
     String playYouTube(String query);
     String playSpotify(String query);
     String captureScreenshot(String target);
+    boolean isScreenRecording();
     String startScreenRecording();
     String stopScreenRecording();
     String simulateHotkey(String combo);
     String setTimer(int seconds, String reason);
+    String cancelTimer();
     String setAlarm(String timeStr, String label);
+    String cancelAlarm();
+    String cancelReminder();
     String sendWhatsApp(String target, String message);
     String getBatteryStatus();
     String getDiskStatus();

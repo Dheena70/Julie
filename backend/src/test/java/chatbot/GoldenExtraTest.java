@@ -57,6 +57,9 @@ public class GoldenExtraTest {
         List<String> recorded = new ArrayList<>();
         recorded.add("id\tsession\tphrase\texpectedIntent\texpectedCalls\tnotes");
 
+        ReminderManager.getInstance().setClock(CLOCK);
+        ProactiveManager.getInstance().setClock(CLOCK);
+
         for (Row r : rows) {
             if (r.id().startsWith("@advance") || r.phrase().startsWith("@advance")) {
                 String phrase = r.phrase().isBlank() ? r.id() : r.phrase();
@@ -91,7 +94,12 @@ public class GoldenExtraTest {
             });
 
             c.fake.calls.clear();
-            ChatEngine.ChatResult res = c.engine.getResponse(r.phrase());
+            ChatEngine.ChatResult res;
+            try {
+                res = c.engine.getResponse(r.phrase());
+            } catch (Throwable t) {
+                res = new ChatEngine.ChatResult("CRASH: " + t.getClass().getSimpleName() + ": " + t.getMessage(), "crash", 0.0);
+            }
             String actualCalls = String.join(";", c.fake.calls);
 
             if (RECORD) {

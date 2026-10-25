@@ -1,5 +1,6 @@
 package chatbot;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
@@ -33,6 +34,12 @@ public class ReminderManager {
 
     public static ReminderManager getInstance() {
         return INSTANCE;
+    }
+
+    private volatile Clock clock = Clock.systemDefaultZone();
+
+    public void setClock(Clock clock) {
+        this.clock = clock != null ? clock : Clock.systemDefaultZone();
     }
 
     public void setTelegramBot(TelegramBot bot) {
@@ -97,6 +104,17 @@ public class ReminderManager {
             }
 
             return scheduleReminder(delaySeconds, task);
+        }
+
+        // ========== PATTERN 4: Tanglish "10 nimisham la ... remind pannu" ==========
+        Pattern tanglish = Pattern.compile("(\\d+)\\s*(?:nimisham|nimisam|minutes?|mins?)\\s*(?:la)?\\s*(.+?)\\s*remind\\s*(?:pannu|sei)?", Pattern.CASE_INSENSITIVE);
+        Matcher m4 = tanglish.matcher(message);
+        if (m4.find()) {
+            int amount = Integer.parseInt(m4.group(1));
+            String task = m4.group(2).trim();
+            long delaySeconds = amount * 60L;
+            if (delaySeconds <= 0) delaySeconds = 60;
+            return scheduleReminder(delaySeconds, task.isEmpty() ? "Reminder" : task);
         }
 
         // ========== PATTERN 3: Simple "remind me to ..." (default 5 min) ==========
@@ -164,6 +182,28 @@ public class ReminderManager {
         return sb.toString().trim();
     }
 
+    public int getActiveCount() {
+        return activeReminders.size();
+    }
+
+    public String cancelRemindersSmart(boolean confirmAll) {
+        int count = activeReminders.size();
+        if (count == 0) {
+            return "You have no active reminders, Boss.";
+        }
+        if (count == 1) {
+            java.util.Map.Entry<Long, String> entry = reminderTasks.entrySet().iterator().next();
+            String task = entry.getValue();
+            cancelAll();
+            return "Cancelled reminder: '" + task + "', Boss.";
+        }
+        if (confirmAll) {
+            cancelAll();
+            return "Cancelled all " + count + " reminders, Boss.";
+        }
+        return "You have " + count + " active reminders, Boss. Cancel all reminders? Say 'confirm' to proceed.";
+    }
+
     public String cancelAll() {
         int count = activeReminders.size();
         for (ScheduledFuture<?> f : activeReminders.values()) {
@@ -222,7 +262,7 @@ public class ReminderManager {
     }
 
     private long secondsUntil(int hour, int minute) {
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(this.clock);
         LocalDateTime target = now.withHour(hour).withMinute(minute).withSecond(0).withNano(0);
         if (target.isBefore(now) || target.isEqual(now)) {
             target = target.plusDays(1);

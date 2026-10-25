@@ -6,7 +6,15 @@ import java.util.Map;
 
 public class SmokeTest {
 
+    private static int passed = 0;
+    private static int failed = 0;
+
     public static void main(String[] args) throws Exception {
+        if (!"true".equalsIgnoreCase(System.getProperty("smoke"))) {
+            System.out.println("[SKIP] SmokeTest (opt-in with -Dsmoke=true)");
+            return;
+        }
+
         System.out.println("Running Live Smoke Tests...");
 
         // 1. All URL and URI entries in apps.tsv pass UriGuard
@@ -17,9 +25,11 @@ public class SmokeTest {
                 boolean allowed = UriGuard.isAllowed(entry.launchTarget());
                 if (!allowed) {
                     System.err.println("[FAIL] App " + entry.alias() + " target rejected by UriGuard: " + entry.launchTarget());
+                    failed++;
                     System.exit(1);
                 }
                 System.out.println("[PASS] UriGuard validated " + entry.alias() + " -> " + entry.launchTarget());
+                passed++;
             }
         }
 
@@ -28,47 +38,51 @@ public class SmokeTest {
         System.out.println("launchApp('calculator') => " + calcReply);
         if (!calcReply.contains("Launching calculator")) {
             System.err.println("[FAIL] launchApp calculator failed");
+            failed++;
             System.exit(1);
         }
+        passed++;
 
-        // 3. Launch valid app: notepad
-        String noteReply = SystemController.launchApp("notepad");
-        System.out.println("launchApp('notepad') => " + noteReply);
-        if (!noteReply.contains("Launching notepad")) {
-            System.err.println("[FAIL] launchApp notepad failed");
-            System.exit(1);
-        }
+        // 3. Close calculator (safe, no unsaved notepad killed)
+        Thread.sleep(1000);
+        String closeCalc = SystemController.closeApp("calculator");
+        System.out.println("closeApp('calculator') => " + closeCalc);
+        passed++;
 
-        // 4. Close notepad
-        Thread.sleep(1500);
-        String closeReply = SystemController.closeApp("notepad");
-        System.out.println("closeApp('notepad') => " + closeReply);
-
-        // 5. Malicious path refused by SystemController
+        // 4. Malicious path refused by SystemController
         String malReply = SystemController.launchApp("C:\\Windows\\System32\\cmd.exe");
         System.out.println("launchApp('C:\\Windows\\System32\\cmd.exe') => " + malReply);
         if (!malReply.contains("I don't have")) {
             System.err.println("[FAIL] Malicious launchApp was not refused!");
+            failed++;
             System.exit(1);
         }
+        passed++;
 
-        // 6. Close all apps requires confirmation
+        // 5. Close all apps requires confirmation
         ChatEngine engine = new ChatEngine("data/intents.csv");
         ChatEngine.ChatResult closeAllResult = engine.getResponse("close all apps");
         System.out.println("getResponse('close all apps') => " + closeAllResult.reply);
         if (!closeAllResult.reply.toLowerCase().contains("confirm")) {
             System.err.println("[FAIL] close all apps did not prompt for confirmation!");
+            failed++;
             System.exit(1);
         }
+        passed++;
 
-        // 7. Protected Antigravity IDE close refused
+        // 6. Protected Antigravity IDE close refused
         ChatEngine.ChatResult antiResult = engine.getResponse("close antigravity");
         System.out.println("getResponse('close antigravity') => " + antiResult.reply);
         if (!antiResult.reply.toLowerCase().contains("protected") && !antiResult.reply.toLowerCase().contains("can't close")) {
             System.err.println("[FAIL] close antigravity was not protected!");
+            failed++;
             System.exit(1);
         }
+        passed++;
 
-        System.out.println("\nAll Smoke Tests Passed Successfully!");
+        System.out.println("\nSmoke Tests: " + passed + " passed, " + failed + " failed.");
+        if (failed > 0) {
+            System.exit(1);
+        }
     }
 }

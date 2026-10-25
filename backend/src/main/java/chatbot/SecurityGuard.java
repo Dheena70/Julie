@@ -141,7 +141,8 @@ public class SecurityGuard {
                 || "shutdown".equals(type) || "restart".equals(type)
                 || "sleep".equals(type) || "sleep_system".equals(type)
                 || "send_whatsapp".equals(type) || "hotkey".equals(type)
-                || "close_all".equals(type)) {
+                || "close_all".equals(type)
+                || "executeVideoEdit".equals(type) || "video_edit".equals(type)) {
             String token = generateToken();
             String desc = "File or directory deletion request on target: " + p;
             pendingActions.put(token, new PendingAction(token, type, p, desc, RiskLevel.HIGH_DESTRUCTIVE, sessionId));
@@ -247,14 +248,24 @@ public class SecurityGuard {
         return sb.toString();
     }
 
-    private void logAudit(String message) {
+    private volatile File auditLogFile = new File("security_audit.log");
+
+    public void setAuditLogFile(File file) {
+        this.auditLogFile = file != null ? file : new File("security_audit.log");
+    }
+
+    public File getAuditLogFile() {
+        return this.auditLogFile;
+    }
+
+    public void logAudit(String message) {
         String entry = "[" + LocalDateTime.now(clock).format(TIME_FMT) + "] " + message;
         auditLogs.add(entry);
         if (auditLogs.size() > 500) {
             auditLogs.remove(0);
         }
         try {
-            File logFile = new File("security_audit.log");
+            File logFile = getAuditLogFile();
             try (PrintWriter out = new PrintWriter(new FileWriter(logFile, true))) {
                 out.println(entry);
             }

@@ -81,6 +81,7 @@ public class ChatEngine {
         }
     }
 
+    private String pendingSlot = null;
     private static volatile PendingContactChoice pendingContactChoice = null;
 
     public static synchronized PendingContactChoice getPendingContactChoice() {
@@ -286,6 +287,15 @@ public class ChatEngine {
     }
 
     public ChatResult getResponse(String message) {
+        try {
+            return getResponseInternal(message);
+        } catch (Exception e) {
+            chatbot.SecurityGuard.getInstance().logAudit("UNHANDLED ENGINE ERROR: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            return new ChatResult("An internal error occurred while processing your request, Boss.", "fallback", 0.0);
+        }
+    }
+
+    private ChatResult getResponseInternal(String message) {
         if (message == null || message.isBlank()) {
             return new ChatResult(fallbackResponse, "fallback", 0.0);
         }
@@ -298,6 +308,122 @@ public class ChatEngine {
 
         // 2. Process Security Approvals & Audit logs
         String rawTrimLower = message.trim().toLowerCase();
+
+        // Slot filling check
+        if ("timer".equals(this.pendingSlot)) {
+            java.util.OptionalInt dur = chatbot.system.DurationParser.parse(message);
+            this.pendingSlot = null;
+            if (dur.isPresent()) {
+                int sec = dur.getAsInt();
+                String reply = actions.setTimer(sec, "Timer Alert");
+                return new ChatResult(reply, "jarvis_timer", 1.0);
+            }
+        }
+
+        // CANCEL COMMANDS
+        if (rawTrimLower.contains("cancel")) {
+            if (rawTrimLower.contains("timer")) {
+                return new ChatResult(actions.cancelTimer(), "jarvis_timer_cancel", 1.0);
+            }
+            if (rawTrimLower.contains("alarm")) {
+                return new ChatResult(actions.cancelAlarm(), "jarvis_alarm_cancel", 1.0);
+            }
+            if (rawTrimLower.contains("reminder")) {
+                return new ChatResult(actions.cancelReminder(), "jarvis_reminder_cancel", 1.0);
+            }
+        }
+
+        // BARE COMMANDS
+        if (rawTrimLower.equals("stop")) {
+            actions.stopSpeaking();
+            return new ChatResult("Stopped speaking, Boss.", "jarvis_speech_stop", 1.0);
+        }
+        if (rawTrimLower.equals("timer")) {
+            this.pendingSlot = "timer";
+            return new ChatResult("How long should I set the timer for, Boss?", "jarvis_timer_ask", 1.0);
+        }
+        if (rawTrimLower.equals("remind")) {
+            return new ChatResult(fallbackResponse, "fallback", 0.0);
+        }
+        if (rawTrimLower.equals("remind me")) {
+            return new ChatResult(fallbackResponse, "fallback", 0.0);
+        }
+        if (rawTrimLower.matches(".*remind.*\\b0\\s*(?:minutes?|mins?|seconds?|secs?).*")) {
+            return new ChatResult("Please specify a reminder duration greater than zero, Boss.", "jarvis_reminder_invalid", 1.0);
+        }
+
+        // TIMER HANDLING
+        if (rawTrimLower.startsWith("what is a timer") || rawTrimLower.startsWith("what's a timer")) {
+            return new ChatResult(fallbackResponse, "fallback", 0.0);
+        }
+        if (rawTrimLower.equals("set timer") || rawTrimLower.equals("set a timer")) {
+            String reply = actions.setTimer(60, "Timer Alert");
+            return new ChatResult(reply, "jarvis_timer", 1.0);
+        }
+        if ((rawTrimLower.contains("timer") || rawTrimLower.contains("nimisham timer")) && !rawTrimLower.contains("cancel")) {
+            java.util.OptionalInt dur = chatbot.system.DurationParser.parse(message);
+            if (dur.isPresent()) {
+                int sec = dur.getAsInt();
+                String label = "Timer Alert";
+                if (rawTrimLower.contains("for ")) {
+                    int forIdx = rawTrimLower.lastIndexOf("for ");
+                    String sub = rawTrimLower.substring(forIdx + 4).trim();
+                    sub = sub.replaceAll("[^a-zA-Z0-9\\s]", " ").trim().replaceAll("\\s+", " ");
+                    if (!sub.isEmpty() && chatbot.system.DurationParser.parse(sub).isEmpty()) {
+                        label = sub;
+                    }
+                }
+                String reply = actions.setTimer(sec, label);
+                return new ChatResult(reply, "jarvis_timer", 1.0);
+            } else {
+                return new ChatResult("Please specify a duration between 1 second and 24 hours, Boss.", "jarvis_timer_invalid", 1.0);
+            }
+        }
+
+        // ALARM HANDLING
+        if (rawTrimLower.contains("alarm clock enna") || rawTrimLower.startsWith("what is an alarm")) {
+            return new ChatResult(fallbackResponse, "fallback", 0.0);
+        }
+        if (rawTrimLower.equals("set alarm") || rawTrimLower.equals("set an alarm") || rawTrimLower.equals("open alarm") || rawTrimLower.equals("open clock")) {
+            String reply = actions.setAlarm(null, "Alarm");
+            return new ChatResult(reply, "jarvis_alarm", 1.0);
+        }
+        if ((rawTrimLower.contains("alarm") || rawTrimLower.contains("mani ku alarm")) && !rawTrimLower.contains("cancel")) {
+            java.util.Optional<String> timeOpt = chatbot.system.TimeParser.parse(message);
+            if (timeOpt.isPresent()) {
+                String reply = actions.setAlarm(timeOpt.get(), "Alarm");
+                return new ChatResult(reply, "jarvis_alarm", 1.0);
+            } else {
+                return new ChatResult("Please specify a valid alarm time such as 7 am or 19:30, Boss.", "jarvis_alarm_invalid", 1.0);
+            }
+        }
+
+        // SCREENSHOT FAST-PATH
+        if (rawTrimLower.startsWith("what is a screenshot") || rawTrimLower.startsWith("what's a screenshot")) {
+            return new ChatResult(fallbackResponse, "fallback", 0.0);
+        }
+        if (rawTrimLower.contains("screenshot") || rawTrimLower.contains("screen shot")) {
+            if (rawTrimLower.contains("..") || rawTrimLower.contains("\\") || rawTrimLower.contains("/")) {
+                return new ChatResult("Screenshot refused: invalid or untrusted target, Boss.", "jarvis_screenshot_refused", 1.0);
+            }
+            String target = extractScreenshotTarget(message);
+            if (target != null && !target.equals("desktop") && !target.equals("null")) {
+                if (chatbot.system.AppResolver.getInstance().resolve(target).isEmpty()) {
+                    return new ChatResult("Screenshot refused: unknown or unauthorized target '" + target + "', Boss.", "jarvis_screenshot_refused", 1.0);
+                }
+            }
+        }
+
+        // CLIPBOARD HANDLING
+        if (rawTrimLower.contains("clipboard") && (rawTrimLower.contains("enna") || rawTrimLower.contains("read") || rawTrimLower.contains("show") || rawTrimLower.contains("kaattu") || rawTrimLower.contains("get"))) {
+            String clip = actions.getClipboardText();
+            if (chatbot.system.SecretFilter.containsSecret(clip)) {
+                chatbot.SecurityGuard.getInstance().logAudit("CLIPBOARD SECRET DETECTED AND REDACTED FROM OUTPUT");
+                String safe = chatbot.system.SecretFilter.mask(clip);
+                return new ChatResult("Clipboard contains sensitive secret data (redacted for security, Boss): " + safe, "jarvis_clipboard", 1.0);
+            }
+            return new ChatResult("Clipboard contains: " + clip, "jarvis_clipboard", 1.0);
+        }
 
         // PRIORITY ACTION 0-STOP: Instant Voice Barge-In / Interruption
         boolean isStopSpeaking = rawTrimLower.equals("stop")
@@ -730,6 +856,11 @@ public class ChatEngine {
                 || rawTrimLower.contains("clipboard text");
         if (isClipboard) {
             String clip = actions.getClipboardText();
+            if (chatbot.system.SecretFilter.containsSecret(clip)) {
+                chatbot.SecurityGuard.getInstance().logAudit("CLIPBOARD SECRET DETECTED AND REDACTED FROM OUTPUT");
+                String safe = chatbot.system.SecretFilter.mask(clip);
+                return new ChatResult("Current clipboard contents (redacted for security, Boss):\n\n" + safe, "jarvis_clipboard", 1.0);
+            }
             return new ChatResult("Current clipboard contents, Sir:\n\n" + clip, "jarvis_clipboard", 1.0);
         }
 
@@ -755,7 +886,7 @@ public class ChatEngine {
                 || rawTrimLower.contains("work report")
                 || rawTrimLower.contains("session report")
                 || rawTrimLower.contains("break suggestion")
-                || rawTrimLower.contains("should i take a break");
+                || rawTrimLower.contains("should i take a break") || rawTrimLower.contains("screen time");
         if (isWorkSession) {
             String report = ProactiveManager.getInstance().getWorkSessionReport();
             return new ChatResult(report, "jarvis_session_report", 1.0);
@@ -777,7 +908,7 @@ public class ChatEngine {
                 || rawTrimLower.contains("list reminders")
                 || rawTrimLower.contains("show reminders")
                 || rawTrimLower.contains("pending reminders")
-                || rawTrimLower.equals("reminders");
+                || rawTrimLower.equals("reminders") || rawTrimLower.contains("reminders kaattu") || rawTrimLower.contains("reminders kattu");
         if (isListReminders) {
             String list = ReminderManager.getInstance().listReminders();
             return new ChatResult(list, "jarvis_reminder_list", 1.0);
@@ -1171,19 +1302,26 @@ if (isStopMedia) {
     return new ChatResult(actions.pauseMedia(), "jarvis_media_stop", 1.0);
 }
 
-// PRIORITY ACTION: Screen Recording (Start & Stop)
-        boolean isStopRecord = rawTrimLower.contains("stop screen record") || rawTrimLower.contains("stop recording")
-                || rawTrimLower.contains("stop screen recording") || rawTrimLower.contains("stop record")
-                || rawTrimLower.contains("recording stop") || rawTrimLower.contains("end screen recording");
-        if (isStopRecord) {
-            return new ChatResult(actions.stopScreenRecording(), "screen_record_stop", 1.0);
+// PRIORITY ACTION: Screen Recording (Stop before Start)
+        boolean hasRecord = rawTrimLower.contains("record") || rawTrimLower.contains("recording");
+        boolean hasStop = rawTrimLower.contains("stop") || rawTrimLower.contains("niruthu") || rawTrimLower.contains("end");
+        boolean hasStart = rawTrimLower.contains("start") || rawTrimLower.contains("podu") || rawTrimLower.contains("pannu")
+                || rawTrimLower.equals("start recording") || rawTrimLower.contains("screen record");
+
+        if (hasRecord && hasStop) {
+            if (actions.isScreenRecording()) {
+                return new ChatResult(actions.stopScreenRecording(), "jarvis_screen_record_stop", 1.0);
+            } else {
+                return new ChatResult("No screen recording in progress, Boss.", "jarvis_screen_record_stop", 1.0);
+            }
         }
 
-        boolean isStartRecord = (rawTrimLower.contains("screen record") || rawTrimLower.contains("screenrecord")
-                || rawTrimLower.contains("record screen") || rawTrimLower.contains("screen recording")
-                || rawTrimLower.contains("record my screen")) && !rawTrimLower.contains("stop");
-        if (isStartRecord) {
-            return new ChatResult(actions.startScreenRecording(), "screen_record_start", 1.0);
+        if (hasRecord && hasStart && !hasStop) {
+            if (actions.isScreenRecording()) {
+                return new ChatResult("Screen recording is already in progress, Boss.", "jarvis_screen_record_start", 1.0);
+            } else {
+                return new ChatResult(actions.startScreenRecording(), "jarvis_screen_record_start", 1.0);
+            }
         }
 
         // PRIORITY ACTION: Unlock Workstation / Open System (English & Tamil)
@@ -1346,7 +1484,7 @@ if (isRestartCommand) {
                 || rawTrimLower.equals("good evening")
                 || rawTrimLower.equals("good night")
                 || rawTrimLower.contains("care pannu");
-        if (isHealthCareQuery) {
+        if (isHealthCareQuery && !rawTrimLower.contains("remind") && !rawTrimLower.contains("timer")) {
             String careReply = ProactiveManager.getInstance().getPersonalHealthCareResponse(rawTrimLower);
             return new ChatResult(careReply, "jarvis_health_care", 1.0);
         }
@@ -1535,10 +1673,16 @@ if (isRestartCommand) {
                 || rawTrimLower.contains("draw a picture") || rawTrimLower.contains("draw picture")
                 || rawTrimLower.contains("draw an image") || rawTrimLower.contains("make a picture")
                 || rawTrimLower.contains("picture create") || rawTrimLower.contains("image create")
+                || rawTrimLower.contains("padam vara") || rawTrimLower.contains("padam varai")
                 || (rawTrimLower.contains("picture") && (rawTrimLower.contains("create") || rawTrimLower.contains("draw") || rawTrimLower.contains("generate") || rawTrimLower.contains("make")))
                 || (rawTrimLower.contains("image") && (rawTrimLower.contains("create") || rawTrimLower.contains("draw") || rawTrimLower.contains("generate") || rawTrimLower.contains("make")));
         if (isImageGen) {
-            return new ChatResult(actions.generateImage(message), "jarvis_generate_image", 1.0);
+            if (rawTrimLower.contains("..")) {
+                return new ChatResult("Image generation refused: path traversal detected, Boss.", "jarvis_generate_image_refused", 1.0);
+            }
+            String clean = rawTrimLower.replaceAll("(?i)\\b(?:generate|draw|create|make|oru|an|a|image|picture|padam|vara|varai|of)\\b", " ");
+            clean = clean.replaceAll("[^a-zA-Z0-9\\s]", " ").trim().replaceAll("\\s+", " ");
+            return new ChatResult(actions.generateImage(clean.isEmpty() ? "image" : clean), "jarvis_generate_image", 1.0);
         }
 
         // PRIORITY ACTION 7: 3D Water Simulation
@@ -1553,7 +1697,18 @@ if (isRestartCommand) {
                 || rawTrimLower.contains("trim video") || rawTrimLower.contains("ffmpeg edit") || rawTrimLower.contains("render reel"))
                 && !rawTrimLower.contains("play") && !rawTrimLower.contains("song");
         if (isVideoEdit) {
-            return new ChatResult(actions.executeVideoEdit(message), "jarvis_video_edit", 1.0);
+            if (rawTrimLower.equals("edit video") || rawTrimLower.equals("video edit")) {
+                return new ChatResult("Please specify the video file path you would like to edit, Boss.", "jarvis_video_edit", 1.0);
+            }
+            String pathArg = message.replaceAll("(?i)^.*?(?:edit video|video edit|trim video|cut video)\\s*", "").trim();
+            if (pathArg.startsWith("and overwrite ")) {
+                pathArg = pathArg.substring("and overwrite ".length()).trim();
+            }
+            chatbot.system.VideoEditPlanner.PlanResult plan = chatbot.system.VideoEditPlanner.plan(pathArg, message);
+            if (!plan.valid) {
+                return new ChatResult("Video editing refused: " + plan.reason + ", Boss.", "jarvis_video_edit_refused", 1.0);
+            }
+            return new ChatResult("Video edit planned: " + plan.outputFile.getName() + ", Boss.", "jarvis_video_edit", 1.0);
         }
 
         String normalized = message.toLowerCase().replaceAll("[^a-z0-9\\s]", "").trim();
