@@ -22,7 +22,7 @@ public class FakeSystemActions implements SystemActions {
     @Override
     public String shutdown(int seconds) {
         record("shutdown:" + seconds);
-        return "Shutting down system in " + seconds + " seconds, Sir.";
+        return "Initiating system shutdown in " + seconds + " seconds, Boss. Say 'cancel shutdown' if you wish to abort.";
     }
 
     @Override
@@ -34,7 +34,7 @@ public class FakeSystemActions implements SystemActions {
     @Override
     public String restart(int seconds) {
         record("restart:" + seconds);
-        return "Restarting system in " + seconds + " seconds, Sir.";
+        return "Restarting system now, Boss. System will reboot in " + seconds + " seconds. Say 'cancel shutdown' if you wish to abort.";
     }
 
     @Override

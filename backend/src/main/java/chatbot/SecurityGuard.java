@@ -30,14 +30,20 @@ public class SecurityGuard {
         public final String description;
         public final RiskLevel riskLevel;
         public final long timestamp;
+        public final String sessionId;
 
         public PendingAction(String token, String actionType, String parameter, String description, RiskLevel riskLevel) {
+            this(token, actionType, parameter, description, riskLevel, null);
+        }
+
+        public PendingAction(String token, String actionType, String parameter, String description, RiskLevel riskLevel, String sessionId) {
             this.token = token;
             this.actionType = actionType;
             this.parameter = parameter;
             this.description = description;
             this.riskLevel = riskLevel;
             this.timestamp = SecurityGuard.getInstance().clock.millis();
+            this.sessionId = sessionId;
         }
 
         public boolean isExpired() {
@@ -106,6 +112,10 @@ public class SecurityGuard {
      * Returns whether the action is safe to run immediately or requires user approval.
      */
     public SecurityAssessment assessAction(String actionType, String param) {
+        return assessAction(actionType, param, null);
+    }
+
+    public SecurityAssessment assessAction(String actionType, String param, String sessionId) {
         if (actionType == null) {
             return new SecurityAssessment(RiskLevel.SAFE, true, "No action type", null);
         }
@@ -122,16 +132,19 @@ public class SecurityGuard {
             // DEFAULT DENY: Any non-allowlisted PowerShell command requires human approval!
             String token = generateToken();
             String desc = "PowerShell command requires human approval: " + p;
-            pendingActions.put(token, new PendingAction(token, type, p, desc, RiskLevel.HIGH_DESTRUCTIVE));
+            pendingActions.put(token, new PendingAction(token, type, p, desc, RiskLevel.HIGH_DESTRUCTIVE, sessionId));
             logAudit("BLOCKED / HELD FOR APPROVAL: " + desc + " [Token: " + token + "]");
             return new SecurityAssessment(RiskLevel.HIGH_DESTRUCTIVE, false, desc, token);
         }
 
         if ("delete_file".equals(type) || "delete_folder".equals(type) || "format".equals(type)
-                || "shutdown".equals(type) || "restart".equals(type)) {
+                || "shutdown".equals(type) || "restart".equals(type)
+                || "sleep".equals(type) || "sleep_system".equals(type)
+                || "send_whatsapp".equals(type) || "hotkey".equals(type)
+                || "close_all".equals(type)) {
             String token = generateToken();
             String desc = "File or directory deletion request on target: " + p;
-            pendingActions.put(token, new PendingAction(token, type, p, desc, RiskLevel.HIGH_DESTRUCTIVE));
+            pendingActions.put(token, new PendingAction(token, type, p, desc, RiskLevel.HIGH_DESTRUCTIVE, sessionId));
             logAudit("HELD FOR APPROVAL: " + desc + " [Token: " + token + "]");
             return new SecurityAssessment(RiskLevel.HIGH_DESTRUCTIVE, false, desc, token);
         }
@@ -139,10 +152,11 @@ public class SecurityGuard {
         // 2. Medium risk actions (open/close apps, radios, create folders)
         if ("close_app".equals(type)) {
             String target = p.toLowerCase();
-            if (target.contains("explorer") || target.contains("system") || target.contains("svchost") || target.contains("antigravity")) {
+            if (target.contains("explorer") || target.contains("system") || target.contains("svchost") || target.contains("antigravity")
+                    || target.equals("all") || target.equals("all apps") || target.equals("ella apps") || target.contains("close all")) {
                 String token = generateToken();
                 String desc = "Attempted closure of core or IDE process: " + p;
-                pendingActions.put(token, new PendingAction(token, type, p, desc, RiskLevel.HIGH_DESTRUCTIVE));
+                pendingActions.put(token, new PendingAction(token, type, p, desc, RiskLevel.HIGH_DESTRUCTIVE, sessionId));
                 logAudit("HELD FOR APPROVAL: " + desc);
                 return new SecurityAssessment(RiskLevel.HIGH_DESTRUCTIVE, false, desc, token);
             }
@@ -164,12 +178,23 @@ public class SecurityGuard {
      * Approves and returns a pending high-risk action for execution.
      */
     public PendingAction approveAction(String token) {
+        return approveAction(token, null);
+    }
+
+    public PendingAction approveAction(String token, String callerSessionId) {
         if (token == null || token.isBlank()) return null;
-        PendingAction action = pendingActions.remove(token.trim());
+        String trimmed = token.trim();
+        PendingAction action = pendingActions.get(trimmed);
         if (action == null || action.isExpired()) {
+            pendingActions.remove(trimmed);
             logAudit("Action approval rejected or expired for token: " + token);
             return null;
         }
+        if (callerSessionId != null && action.sessionId != null && !action.sessionId.equals(callerSessionId)) {
+            logAudit("Action approval rejected due to session mismatch [actionSession=" + action.sessionId + ", callerSession=" + callerSessionId + "] for token: " + token);
+            return null;
+        }
+        pendingActions.remove(trimmed);
         logAudit("HUMAN APPROVED ACTION: " + action.description);
         return action;
     }

@@ -23,6 +23,18 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public class TelegramBot {
 
+    public static long getOwnerChatId() {
+        String env = System.getenv("TELEGRAM_OWNER_ID");
+        if (env != null && !env.isBlank()) {
+            try { return Long.parseLong(env.trim()); } catch (Exception ignored) {}
+        }
+        return 1234567890L;
+    }
+
+    public static boolean isOwner(long chatId) {
+        return chatId == getOwnerChatId();
+    }
+
     private static final String TELEGRAM_API = "https://api.telegram.org/bot";
     private final String token;
     private final HttpClient httpClient;
@@ -146,7 +158,7 @@ public class TelegramBot {
         }
     }
 
-    private void processUpdates(String json) {
+    void processUpdates(String json) {
         if (json == null || json.isBlank() || !json.contains("\"result\"")) return;
 
         int idx = 0;
@@ -175,6 +187,12 @@ public class TelegramBot {
             }
 
             final long finalChatId = chatId;
+            if (!isOwner(finalChatId)) {
+                System.err.println("[Telegram] Non-owner access blocked for chatId: " + finalChatId);
+                if (nextUpdateIdx == -1) break;
+                idx = nextUpdateIdx;
+                continue;
+            }
             lastChatId.set(finalChatId);
 
             if (isCallback) {
@@ -226,7 +244,8 @@ public class TelegramBot {
     }
 
     // ==================== VOICE NOTE HANDLING ====================
-    private void handleVoiceNote(long chatId, String fileId) {
+    void handleVoiceNote(long chatId, String fileId) {
+        if (!isOwner(chatId)) return;
         try {
             sendChatAction(chatId, "typing");
 
@@ -385,7 +404,8 @@ public class TelegramBot {
     }
 
     // ==================== MESSAGE HANDLING ====================
-    private void handleIncomingMessage(long chatId, String text) {
+    void handleIncomingMessage(long chatId, String text) {
+        if (!isOwner(chatId)) return;
         String lower = text.toLowerCase().trim();
 
         // 1. Send immediate typing indicator so Telegram shows 'typing...' instantly
@@ -653,7 +673,8 @@ public class TelegramBot {
         });
     }
 
-    private void handleCallback(long chatId, String data, String callbackId) {
+    void handleCallback(long chatId, String data, String callbackId) {
+        if (!isOwner(chatId)) return;
         answerCallback(callbackId);
 
         // Direct screenshot upload on button tap

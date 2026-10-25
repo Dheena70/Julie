@@ -1144,7 +1144,7 @@ public class SystemController {
     public static String restart(int seconds) {
         int t = Math.max(2, seconds);
         ShellRunner.spawn(List.of("shutdown.exe", "/r", "/t", String.valueOf(t), "/f", "/c", "Jarvis remote restart initiated by Boss"));
-        return "Restarting system now, Boss. System will reboot in " + t + " seconds.";
+        return "Restarting system now, Boss. System will reboot in " + t + " seconds. Say 'cancel shutdown' if you wish to abort.";
     }
 
     /** Puts the Windows machine into System Sleep / Standby mode. */

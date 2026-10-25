@@ -61,6 +61,12 @@ public class GoldenExtraTest {
             }
 
             boolean ok = r.intent().equals(res.intent) && r.calls().equals(actualCalls);
+            if (ok && ("jarvis_shutdown".equals(r.intent()) || "jarvis_restart".equals(r.intent()))) {
+                if (res.reply == null || !res.reply.toLowerCase().contains("cancel")) {
+                    ok = false;
+                    System.err.printf("FAIL %s: reply must mention cancel instruction: '%s'%n", r.id(), res.reply);
+                }
+            }
             if (ok) {
                 pass++;
             } else {
