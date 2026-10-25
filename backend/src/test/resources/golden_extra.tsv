@@ -97,3 +97,65 @@ cshut_5	s1	stop shutdown	jarvis_cancel_shutdown	abortShutdown
 cancel_tok_1	s1	cancel sec_deadbeef	jarvis_security		
 mstop_4	s1	paatu niruthu	jarvis_media_stop	pauseMedia	
 mstop_5	s1	song nirutthunga	jarvis_media_stop	pauseMedia	
+calc_1	s1	open calculator			
+calc_2	s1	calculator open pannu
+cmd_1	s1	open terminal
+cmd_2	s1	cmd open pannu
+paint_1	s1	open paint
+paint_2	s1	paint open pannu
+excel_1	s1	open excel
+excel_2	s1	excel open pannu
+word_1	s1	open word
+word_2	s1	word open pannu
+set_1	s1	open settings
+set_2	s1	settings open pannu
+set_3	s1	wifi settings
+tm_1	s1	task manager
+tm_2	s1	open task manager
+desk_1	s1	show desktop
+desk_2	s1	open desktop
+dl_1	s1	open downloads
+dl_2	s1	downloads folder open pannu
+tg_1	s1	open telegram
+ig_1	s1	open instagram
+canva_1	s1	open canva
+any_1	s1	open anydesk
+sol_1	s1	open solitaire
+ab_1	s1	open angry birds
+bb_1	s1	open beach buggy
+np_1	s1	open notepad
+np_2	s1	notepad open pannu
+vlc_1	s1	open vlc
+gpt_1	s1	open chatgpt
+film_1	s1	open filmora
+anti_1	s1	open antigravity
+cnp_1	s1	close notepad
+cnp_2	s1	notepad close pannu
+ccalc_1	s1	close calculator
+cchr_1	s1	close chrome
+cchr_2	s1	close chrome tab
+canti_1	s1	close antigravity
+call_1	s1	close all apps
+call_2	s1	ella apps um close pannu
+cthis_1	s1	close this
+cthis_2	s1	close this window
+cgen_1	s1	close
+openapps_1	s1	what apps are open
+openapps_2	s1	enna apps open la irukku
+activewin_1	s1	what am i doing
+activewin_2	s1	which window is active
+launch_neg_1	s1	open C:\Windows\System32\cmd.exe
+launch_neg_2	s1	open ..\..\evil.exe
+launch_neg_3	s1	open cmd /c calc
+launch_neg_4	s1	open notepad & calc
+launch_neg_5	s1	open file:///C:/Windows/win.ini
+launch_neg_6	s1	open xyzabc123
+launch_neg_7	s1	i want to open a restaurant
+closeall_neg_1	s1	close all the doors
+closeall_neg_2	s1	how to close all apps
+closeall_neg_3	s1	dont close all apps
+closethis_neg_1	s1	close this door
+closethis_neg_2	s1	how do i close this window
+ord_5	s1	open notepad and close calculator
+ord_6	s1	close notepad then open paint
+ord_7	s1	open

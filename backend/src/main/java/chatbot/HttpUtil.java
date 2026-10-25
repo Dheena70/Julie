@@ -10,6 +10,7 @@ import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.regex.Pattern;
 
 public final class HttpUtil {
     private static final Gson GSON = new Gson();
@@ -40,7 +41,7 @@ public final class HttpUtil {
     public static void sendJson(HttpExchange exchange, int status, String json, String sessionId) throws IOException {
         setCorsHeaders(exchange);
         if (sessionId != null) {
-            exchange.getResponseHeaders().add("Set-Cookie", "sessionId=" + sessionId + "; Path=/; SameSite=Lax");
+            exchange.getResponseHeaders().set("Set-Cookie", "sessionId=" + sessionId + "; Path=/; SameSite=Lax; HttpOnly");
         }
         byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
@@ -55,18 +56,20 @@ public final class HttpUtil {
         exchange.sendResponseHeaders(204, -1);
     }
 
-    public static String getOrCreateSessionId(HttpExchange exchange, String body) {
-        String fromBody = extractJsonStringField(body, "sessionId");
-        if (fromBody != null && !fromBody.isBlank()) {
-            return fromBody;
-        }
+    private static final Pattern VALID_SESSION_UUID = Pattern.compile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
 
-        String cookieHeader = exchange.getRequestHeaders().getFirst("Cookie");
-        if (cookieHeader != null) {
-            for (String part : cookieHeader.split(";")) {
-                String[] kv = part.trim().split("=", 2);
-                if (kv.length == 2 && kv[0].equals("sessionId") && !kv[1].isBlank()) {
-                    return kv[1];
+    public static String getOrCreateSessionId(HttpExchange exchange, String body) {
+        if (exchange != null) {
+            String cookieHeader = exchange.getRequestHeaders().getFirst("Cookie");
+            if (cookieHeader != null) {
+                for (String part : cookieHeader.split(";")) {
+                    String[] kv = part.trim().split("=", 2);
+                    if (kv.length == 2 && kv[0].equals("sessionId") && !kv[1].isBlank()) {
+                        String val = kv[1].trim();
+                        if (VALID_SESSION_UUID.matcher(val).matches()) {
+                            return val;
+                        }
+                    }
                 }
             }
         }

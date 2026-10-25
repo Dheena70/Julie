@@ -61,6 +61,12 @@ public class AiTagSecurityTest {
         SecurityGuard.PendingAction doubleApprove = guard.approveAction(token, "session-alpha");
         check("Single-use token cannot be approved twice", null, doubleApprove);
 
-        System.out.println("AI Tag Security Tests: 10 passed, 0 failed.");
+        // 3. Client Body Session Spoofing Prevention
+        String bodyWithSpoofedSession = "{\"sessionId\":\"session-spoofed-admin\",\"message\":\"hello\"}";
+        String generatedSession = HttpUtil.getOrCreateSessionId(null, bodyWithSpoofedSession);
+        check("Body sessionId field ignored by server", false, "session-spoofed-admin".equals(generatedSession));
+        check("Server generates valid 128-bit UUID session", true, generatedSession != null && generatedSession.length() == 36);
+
+        System.out.println("AI Tag Security Tests: 12 passed, 0 failed.");
     }
 }

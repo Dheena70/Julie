@@ -28,7 +28,14 @@ public class TelegramBot {
         if (env != null && !env.isBlank()) {
             try { return Long.parseLong(env.trim()); } catch (Exception ignored) {}
         }
-        return 1234567890L;
+        java.nio.file.Path path = java.nio.file.Path.of("telegram_owner.txt");
+        if (java.nio.file.Files.exists(path)) {
+            try {
+                String line = java.nio.file.Files.readString(path).trim();
+                if (!line.isBlank()) return Long.parseLong(line);
+            } catch (Exception ignored) {}
+        }
+        return 0L;
     }
 
     public static boolean isOwner(long chatId) {
@@ -124,7 +131,7 @@ public class TelegramBot {
     /** Send proactive care alert directly to Boss on Telegram */
     public void sendProactiveAlert(String text) {
         Long chatId = lastChatId.get();
-        long targetId = (chatId != null && chatId != 0) ? chatId : 1234567890L;
+        long targetId = (chatId != null && chatId != 0) ? chatId : getOwnerChatId();
         sendMessage(targetId, text);
     }
 
@@ -183,7 +190,7 @@ public class TelegramBot {
                 chatId = parseLongAfter(updateBlock, 0, "\"from\"", "\"id\"");
             }
             if (chatId == 0) {
-                chatId = 1234567890L;
+                chatId = getOwnerChatId();
             }
 
             final long finalChatId = chatId;

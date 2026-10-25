@@ -34,7 +34,8 @@ public final class SecurityHandlers {
             }
             String body = HttpUtil.readBody(exchange);
             String token = HttpUtil.extractJsonStringField(body, "token");
-            SecurityGuard.PendingAction approved = SecurityGuard.getInstance().approveAction(token);
+            String sessionId = HttpUtil.getOrCreateSessionId(exchange, body);
+            SecurityGuard.PendingAction approved = SecurityGuard.getInstance().approveAction(token, sessionId);
             if (approved != null) {
                 String result = executePendingAction(approved);
                 String json = "{\"status\":\"approved\",\"description\":\"" + HttpUtil.escapeJson(approved.description)
@@ -59,7 +60,8 @@ public final class SecurityHandlers {
             }
             String body = HttpUtil.readBody(exchange);
             String token = HttpUtil.extractJsonStringField(body, "token");
-            boolean rejected = SecurityGuard.getInstance().rejectAction(token);
+            String sessionId = HttpUtil.getOrCreateSessionId(exchange, body);
+            boolean rejected = SecurityGuard.getInstance().rejectAction(token, sessionId);
             if (rejected) {
                 HttpUtil.sendJson(exchange, 200, "{\"status\":\"rejected\"}", null);
             } else {

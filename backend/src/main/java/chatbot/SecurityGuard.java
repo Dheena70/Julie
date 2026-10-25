@@ -203,13 +203,21 @@ public class SecurityGuard {
      * Cancels / rejects a pending action.
      */
     public boolean rejectAction(String token) {
+        return rejectAction(token, null);
+    }
+
+    public boolean rejectAction(String token, String callerSessionId) {
         if (token == null) return false;
-        PendingAction action = pendingActions.remove(token.trim());
-        if (action != null) {
-            logAudit("HUMAN REJECTED ACTION: " + action.description);
-            return true;
+        String trimmed = token.trim();
+        PendingAction action = pendingActions.get(trimmed);
+        if (action == null) return false;
+        if (callerSessionId != null && action.sessionId != null && !action.sessionId.equals(callerSessionId)) {
+            logAudit("Action rejection blocked due to session mismatch [actionSession=" + action.sessionId + ", callerSession=" + callerSessionId + "] for token: " + token);
+            return false;
         }
-        return false;
+        pendingActions.remove(trimmed);
+        logAudit("HUMAN REJECTED ACTION: " + action.description);
+        return true;
     }
 
     public List<PendingAction> getPendingActions() {
