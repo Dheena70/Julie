@@ -73,4 +73,63 @@ public final class MediaHandlers {
             HttpUtil.sendJson(exchange, 200, "{\"status\":\"cleared\"}", sessionId);
         }
     }
+
+    public static class ExecutiveBriefingHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+                HttpUtil.handleOptions(exchange);
+                return;
+            }
+            try {
+                String briefing = ProactiveManager.getInstance().deliverExecutiveBriefing();
+                String json = "{\"success\":true,\"briefing\":\"" + HttpUtil.escapeJson(briefing) + "\"}";
+                HttpUtil.sendJson(exchange, 200, json, null);
+            } catch (Exception e) {
+                HttpUtil.sendJson(exchange, 500, "{\"error\":\"" + HttpUtil.escapeJson(e.getMessage()) + "\"}", null);
+            }
+        }
+    }
+
+    public static class HealthReportHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+                HttpUtil.handleOptions(exchange);
+                return;
+            }
+            try {
+                String session = ProactiveManager.getInstance().getWorkSessionReport();
+                String routine = ProactiveManager.getInstance().getHealthAndRoutineStatus();
+                String json = "{\"success\":true,\"session\":\"" + HttpUtil.escapeJson(session)
+                        + "\",\"routine\":\"" + HttpUtil.escapeJson(routine) + "\"}";
+                HttpUtil.sendJson(exchange, 200, json, null);
+            } catch (Exception e) {
+                HttpUtil.sendJson(exchange, 500, "{\"error\":\"" + HttpUtil.escapeJson(e.getMessage()) + "\"}", null);
+            }
+        }
+    }
+
+    public static class GestureHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+                HttpUtil.handleOptions(exchange);
+                return;
+            }
+
+            try {
+                String body = HttpUtil.readBody(exchange);
+                String action = HttpUtil.extractJsonStringField(body, "action");
+                if (action == null || action.isBlank()) {
+                    action = "switch_next";
+                }
+
+                String result = SystemController.executeGestureAction(action);
+                HttpUtil.sendJson(exchange, 200, "{\"success\":true,\"result\":\"" + HttpUtil.escapeJson(result) + "\"}", null);
+            } catch (Exception e) {
+                HttpUtil.sendJson(exchange, 500, "{\"success\":false,\"error\":\"" + HttpUtil.escapeJson(e.getMessage()) + "\"}", null);
+            }
+        }
+    }
 }

@@ -1,0 +1,88 @@
+package chatbot;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+
+public final class SecurityHandlers {
+    private SecurityHandlers() {}
+
+    public static String executePendingAction(SecurityGuard.PendingAction action) {
+        if (action == null) return "No pending action provided.";
+        if ("powershell".equals(action.actionType) || "shell".equals(action.actionType)) {
+            return SystemController.executePowerShell(action.parameter);
+        } else if ("delete_file".equals(action.actionType) || "delete_folder".equals(action.actionType)) {
+            return SystemController.executePowerShell("Remove-Item -Path '" + action.parameter + "' -Recurse -Force");
+        } else if ("close_app".equals(action.actionType)) {
+            return SystemController.closeApp(action.parameter);
+        }
+        return SystemController.executePowerShell(action.parameter);
+    }
+
+    public static class ApproveHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+                HttpUtil.handleOptions(exchange);
+                return;
+            }
+            if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                HttpUtil.sendJson(exchange, 405, "{\"error\":\"Method not allowed\"}", null);
+                return;
+            }
+            String body = HttpUtil.readBody(exchange);
+            String token = HttpUtil.extractJsonStringField(body, "token");
+            SecurityGuard.PendingAction approved = SecurityGuard.getInstance().approveAction(token);
+            if (approved != null) {
+                String result = executePendingAction(approved);
+                String json = "{\"status\":\"approved\",\"description\":\"" + HttpUtil.escapeJson(approved.description)
+                        + "\",\"result\":\"" + HttpUtil.escapeJson(result) + "\"}";
+                HttpUtil.sendJson(exchange, 200, json, null);
+            } else {
+                HttpUtil.sendJson(exchange, 400, "{\"error\":\"Invalid or expired approval token\"}", null);
+            }
+        }
+    }
+
+    public static class RejectHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+                HttpUtil.handleOptions(exchange);
+                return;
+            }
+            if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                HttpUtil.sendJson(exchange, 405, "{\"error\":\"Method not allowed\"}", null);
+                return;
+            }
+            String body = HttpUtil.readBody(exchange);
+            String token = HttpUtil.extractJsonStringField(body, "token");
+            boolean rejected = SecurityGuard.getInstance().rejectAction(token);
+            if (rejected) {
+                HttpUtil.sendJson(exchange, 200, "{\"status\":\"rejected\"}", null);
+            } else {
+                HttpUtil.sendJson(exchange, 400, "{\"error\":\"Action not found or already processed\"}", null);
+            }
+        }
+    }
+
+    public static class AuditHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+                HttpUtil.handleOptions(exchange);
+                return;
+            }
+            List<String> logs = SecurityGuard.getInstance().getRecentAuditLogs(20);
+            StringBuilder sb = new StringBuilder("{\"logs\":[");
+            for (int i = 0; i < logs.size(); i++) {
+                sb.append("\"").append(HttpUtil.escapeJson(logs.get(i))).append("\"");
+                if (i < logs.size() - 1) sb.append(",");
+            }
+            sb.append("]}");
+            HttpUtil.sendJson(exchange, 200, sb.toString(), null);
+        }
+    }
+}
