@@ -254,6 +254,30 @@ emg_neg_1	s1n1	what is the emergency number	fallback
 emg_neg_2	s1n2	emergency exit	fallback		
 emg_neg_3	s1n3	dont send emergency alert	fallback		
 emg_neg_4	s1n4	emergency	jarvis_emergency_ask		
+emg_auto_1	s_auto1	emergency alert	jarvis_emergency_pending		
+@advance 11s	s_auto1	@advance 11s			
+emg_auto_1b	s_auto1		jarvis_emergency	sendWhatsApp:919000000001:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000002:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000003:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000004:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000005:[EMERGENCY] URGENT SOS ALERT:	DECISION: auto-fire 10s countdown without user message
+emg_auto_2	s_auto2	emergency alert	jarvis_emergency_pending		
+@advance 5s	s_auto2	@advance 5s			
+emg_auto_2b	s_auto2	cancel	jarvis_emergency_cancelled		
+@advance 20s	s_auto2	@advance 20s			
+emg_auto_2c	s_auto2		fallback		DECISION: cancelled timer does not fire
+emg_ask_1	s_ask1	help me	jarvis_emergency_ask		DECISION: under-block distress phrases route to ask tier
+emg_ask_2	s_ask2	udhavi	jarvis_emergency_ask		DECISION: under-block distress phrases route to ask tier
+emg_ask_3	s_ask3	udhavi venum	jarvis_emergency_ask		DECISION: under-block distress phrases route to ask tier
+emg_ask_4	s_ask4	kaapathunga	jarvis_emergency_ask		DECISION: under-block distress phrases route to ask tier
+emg_ask_5	s_ask5	i need help	jarvis_emergency_ask		DECISION: under-block distress phrases route to ask tier
+emg_ask_6	s_ask6	enaku help vennum	jarvis_emergency_ask		DECISION: under-block distress phrases route to ask tier
+emg_ask_7	s_ask7	call my family	jarvis_emergency_ask		DECISION: under-block distress phrases route to ask tier
+emg_ask_8	s_ask8	i am in danger	jarvis_emergency_ask		DECISION: under-block distress phrases route to ask tier
+emg_bare_help	s_help	help	fallback		DECISION: bare help is usage query, routes to fallback
+st_1	s_st	message dad	jarvis_whatsapp_awaiting_content		
+st_1b	s_st	sos	jarvis_emergency_pending		DECISION: emergency overrides pending whatsapp
+st_2	s_st	yes	jarvis_emergency	sendWhatsApp:919000000001:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000002:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000003:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000004:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000005:[EMERGENCY] URGENT SOS ALERT:	DECISION: yes confirms current emergency only, no whatsapp sent
+st_3a	s_st3	emergency alert	jarvis_emergency_pending		
+st_3b	s_st3	message dad hi	jarvis_emergency_pending		DECISION: command refused while emergency pending
+st_4a	s_st4a	emergency alert	jarvis_emergency_pending		
+st_4b	s_st4b	yes	fallback		DECISION: cross session yes returns nothing pending
 health_1	s1	i feel sick	fallback		
 health_2	s1	enaku udambu sari illa	fallback		
 wa_1	s1	send whatsapp to dad hi	jarvis_whatsapp_confirm		

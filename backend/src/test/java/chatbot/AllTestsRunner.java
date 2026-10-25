@@ -53,6 +53,8 @@ public class AllTestsRunner {
             "chatbot.PinLockoutTest",
             "chatbot.SecretFilterTest",
             "chatbot.AiOutgoingMaskTest",
+            "chatbot.EmergencyRaceTest",
+            "chatbot.EmergencyPartialFailureTest",
             "chatbot.GoldenExtraTest"
         };
 

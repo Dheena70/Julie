@@ -413,6 +413,7 @@ public class EmergencyManager {
         StringBuilder log = new StringBuilder();
         log.append("EMERGENCY PROTOCOL ACTIVATED: Broadcasting SOS with Live Location to all family members:\n");
 
+        List<String> failedContacts = new ArrayList<>();
         Runnable task = () -> {
             for (int i = 0; i < targets.size(); i++) {
                 Contact c = targets.get(i);
@@ -423,6 +424,7 @@ public class EmergencyManager {
                         Thread.sleep(7500);
                     }
                 } catch (Exception e) {
+                    failedContacts.add(c.name);
                     System.err.println("Emergency broadcast to " + c.name + " failed: " + e.getMessage());
                 }
             }
@@ -436,6 +438,9 @@ public class EmergencyManager {
         for (Contact c : targets) {
             String contactInfo = c.relation + " - " + c.name + " (" + (c.phone.isBlank() ? c.contactAlias : c.phone) + ")";
             log.append("- ").append(contactInfo).append(" : DISPATCH QUEUED\n");
+        }
+        if (!failedContacts.isEmpty()) {
+            log.append("\nAlert failed for ").append(String.join(", ", failedContacts)).append(", Boss, call manually!\n");
         }
         log.append("[GPS] Live GPS Map Link: ").append(mapsLink).append("\n");
         log.append("Emergency siren sounding and telemetry logged, Sir!");

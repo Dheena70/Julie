@@ -16,6 +16,11 @@ import java.time.Clock;
 import chatbot.system.DangerGuard;
 import chatbot.system.AppResolver;
 import java.util.Optional;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * ChatEngine
@@ -63,13 +68,22 @@ public class ChatEngine {
     private String fallbackResponse = "Sorry, I didn't understand that.";
 
     /** Pending contact selection state for WhatsApp recipient disambiguation. */
-        public static class PendingEmergency {
+    private static final ScheduledExecutorService EMERGENCY_SCHEDULER = Executors.newScheduledThreadPool(1, r -> {
+        Thread t = new Thread(r, "jarvis-emergency-scheduler");
+        t.setDaemon(true);
+        return t;
+    });
+
+    public static class PendingEmergency {
         public final long timestamp;
         public final boolean awaitingConfirmation;
+        public final ScheduledFuture<?> autoFireFuture;
+        public final AtomicBoolean resolved = new AtomicBoolean(false);
 
-        public PendingEmergency(long timestamp, boolean awaitingConfirmation) {
+        public PendingEmergency(long timestamp, boolean awaitingConfirmation, ScheduledFuture<?> autoFireFuture) {
             this.timestamp = timestamp;
             this.awaitingConfirmation = awaitingConfirmation;
+            this.autoFireFuture = autoFireFuture;
         }
     }
 
@@ -308,34 +322,138 @@ public class ChatEngine {
     }
 
     private ChatResult getResponseInternal(String message) {
+        // 0. Pending Emergency SOS Countdown and Confirmation
+        if (pendingEmergency != null) {
+            String raw = (message != null) ? message.trim().toLowerCase() : "";
+
+            // Check countdown auto-fire on simulated or elapsed time
+            if (!pendingEmergency.awaitingConfirmation) {
+                long elapsed = clock.millis() - pendingEmergency.timestamp;
+                if (elapsed >= 10000L) {
+                    if (pendingEmergency.resolved.compareAndSet(false, true)) {
+                        if (pendingEmergency.autoFireFuture != null) {
+                            pendingEmergency.autoFireFuture.cancel(false);
+                        }
+                        pendingEmergency = null;
+                        String broadcastResult = EmergencyManager.broadcastEmergency(null);
+                        return new ChatResult(broadcastResult, "jarvis_emergency", 1.0);
+                    }
+                }
+            }
+
+            if (raw.equals("cancel") || raw.contains("cancel emergency")
+                    || raw.contains("dont send") || raw.contains("do not send")
+                    || raw.contains("stop")) {
+                if (pendingEmergency.resolved.compareAndSet(false, true)) {
+                    if (pendingEmergency.autoFireFuture != null) {
+                        pendingEmergency.autoFireFuture.cancel(false);
+                    }
+                    pendingEmergency = null;
+                }
+                return new ChatResult("Emergency alert cancelled, Boss.", "jarvis_emergency_cancelled", 1.0);
+            }
+
+            if (pendingEmergency.awaitingConfirmation) {
+                long elapsed = clock.millis() - pendingEmergency.timestamp;
+                if (raw.equals("yes") || raw.equals("confirm") || raw.equals("send") || raw.contains("send alert")) {
+                    if (pendingEmergency.resolved.compareAndSet(false, true)) {
+                        pendingEmergency = null;
+                        String broadcastResult = EmergencyManager.broadcastEmergency(null);
+                        return new ChatResult(broadcastResult, "jarvis_emergency", 1.0);
+                    }
+                }
+                if (elapsed >= 30000L) {
+                    pendingEmergency = null;
+                    return new ChatResult("Emergency alert not sent, Boss.", "jarvis_emergency_cancelled", 1.0);
+                }
+                pendingEmergency = null;
+            } else {
+                if (raw.equals("yes") || raw.equals("confirm")) {
+                    if (pendingEmergency.resolved.compareAndSet(false, true)) {
+                        if (pendingEmergency.autoFireFuture != null) {
+                            pendingEmergency.autoFireFuture.cancel(false);
+                        }
+                        pendingEmergency = null;
+                        String broadcastResult = EmergencyManager.broadcastEmergency(null);
+                        return new ChatResult(broadcastResult, "jarvis_emergency", 1.0);
+                    }
+                }
+                return new ChatResult("Emergency alert is pending, say cancel or wait, Boss.", "jarvis_emergency_pending", 1.0);
+            }
+        }
+
         if (message == null || message.isBlank()) {
             return new ChatResult(fallbackResponse, "fallback", 0.0);
         }
 
-        // 0. Pending Emergency SOS Countdown and Confirmation
-        if (pendingEmergency != null) {
-            String raw = message.trim().toLowerCase();
-            if (raw.equals("cancel") || raw.contains("cancel emergency")
-                    || raw.contains("dont send") || raw.contains("do not send")
-                    || raw.contains("stop")) {
-                pendingEmergency = null;
-                return new ChatResult("Emergency alert cancelled, Boss.", "jarvis_emergency_cancelled", 1.0);
-            }
-            if (pendingEmergency.awaitingConfirmation) {
-                if (raw.equals("yes") || raw.equals("confirm") || raw.equals("send") || raw.contains("send alert")) {
-                    pendingEmergency = null;
-                    String broadcastResult = EmergencyManager.broadcastEmergency(null);
-                    return new ChatResult(broadcastResult, "jarvis_emergency", 1.0);
+        String rawTrimLower = message.trim().toLowerCase();
+
+        if (rawTrimLower.equals("yes")) {
+            return new ChatResult("Nothing pending, Boss.", "fallback", 0.0);
+        }
+
+        // 0B. Full Broadcast SOS to All Family Members & Distress Handling
+        boolean isEmergencyQuestionOrCompound =
+                (rawTrimLower.contains("emergency") || rawTrimLower.contains("sos"))
+                && (rawTrimLower.contains("what is") || rawTrimLower.contains("how to") || rawTrimLower.contains("meaning of")
+                || rawTrimLower.contains("number") || rawTrimLower.contains("exit")
+                || rawTrimLower.contains("meeting") || rawTrimLower.contains("state of")
+                || rawTrimLower.contains("dont send") || rawTrimLower.contains("don't send") || rawTrimLower.contains("do not send")
+                || rawTrimLower.contains("never send"));
+
+        if (isEmergencyQuestionOrCompound) {
+            return new ChatResult(fallbackResponse, "fallback", 0.0);
+        }
+
+        if (rawTrimLower.equals("help")) {
+            return new ChatResult(fallbackResponse, "fallback", 0.0);
+        }
+
+        boolean isEmergencyAskTier = rawTrimLower.equals("emergency")
+                || rawTrimLower.equals("help me")
+                || rawTrimLower.equals("help me please")
+                || rawTrimLower.equals("please help me")
+                || rawTrimLower.equals("i need help")
+                || rawTrimLower.equals("udhavi")
+                || rawTrimLower.equals("udhavi venum")
+                || rawTrimLower.equals("kaapathunga")
+                || rawTrimLower.equals("enaku help venum")
+                || rawTrimLower.equals("enaku help vennum")
+                || rawTrimLower.equals("call my family")
+                || rawTrimLower.equals("i am in danger")
+                || rawTrimLower.equals("danger")
+                || rawTrimLower.equals("save me");
+
+        if (isEmergencyAskTier) {
+            pendingEmergency = new PendingEmergency(clock.millis(), true, null);
+            return new ChatResult("Do you want me to send an emergency alert? Say yes to confirm, Boss.", "jarvis_emergency_ask", 1.0);
+        }
+
+        boolean isExplicitSos = rawTrimLower.equals("sos")
+                || rawTrimLower.equals("emergency alert")
+                || rawTrimLower.equals("send sos")
+                || rawTrimLower.equals("send sos please")
+                || rawTrimLower.equals("send emergency alert")
+                || rawTrimLower.equals("emergency help")
+                || rawTrimLower.equals("emergency msg")
+                || rawTrimLower.equals("emergency message")
+                || (rawTrimLower.contains("sos") && (rawTrimLower.contains("send") || rawTrimLower.contains("alert") || rawTrimLower.contains("help") || rawTrimLower.contains("please")))
+                || (rawTrimLower.contains("emergency") && (rawTrimLower.contains("alert") || rawTrimLower.contains("help") || rawTrimLower.contains("msg") || rawTrimLower.contains("message") || rawTrimLower.contains("send")))
+                || (rawTrimLower.contains("help") && (rawTrimLower.contains("emergency") || rawTrimLower.contains("kudumbam")));
+
+        if (isExplicitSos) {
+            ScheduledFuture<?> future = EMERGENCY_SCHEDULER.schedule(() -> {
+                PendingEmergency pe = pendingEmergency;
+                if (pe != null && !pe.awaitingConfirmation) {
+                    if (pe.resolved.compareAndSet(false, true)) {
+                        pendingEmergency = null;
+                        EmergencyManager.broadcastEmergency(null);
+                    }
                 }
-                pendingEmergency = null;
-            } else {
-                long elapsed = clock.millis() - pendingEmergency.timestamp;
-                if (raw.equals("yes") || raw.equals("confirm") || elapsed >= 10000L) {
-                    pendingEmergency = null;
-                    String broadcastResult = EmergencyManager.broadcastEmergency(null);
-                    return new ChatResult(broadcastResult, "jarvis_emergency", 1.0);
-                }
-            }
+            }, 10, TimeUnit.SECONDS);
+
+            pendingEmergency = new PendingEmergency(clock.millis(), false, future);
+            return new ChatResult("Sending emergency alert to your family in 10 seconds. If this is a medical emergency call 112 (or 108 ambulance) now, Boss. Say cancel to stop.", "jarvis_emergency_pending", 1.0);
         }
 
         // 1. Process Natural Language Memory (Learn / Recall from Encrypted MemoryVault)
@@ -345,7 +463,6 @@ public class ChatEngine {
         }
 
         // 2. Process Security Approvals & Audit logs
-        String rawTrimLower = message.trim().toLowerCase();
 
         // Slot filling check
         if ("timer".equals(this.pendingSlot)) {
@@ -1011,42 +1128,7 @@ public class ChatEngine {
             return new ChatResult(confirmReply, "jarvis_whatsapp", 1.0);
         }
 
-        // 0B. Full Broadcast SOS to All Family Members
-        boolean isEmergencyQuestionOrCompound =
-                (rawTrimLower.contains("emergency") || rawTrimLower.contains("sos"))
-                && (rawTrimLower.contains("what is") || rawTrimLower.contains("how to") || rawTrimLower.contains("meaning of")
-                || rawTrimLower.contains("number") || rawTrimLower.contains("exit")
-                || rawTrimLower.contains("meeting") || rawTrimLower.contains("state of")
-                || rawTrimLower.contains("dont send") || rawTrimLower.contains("don't send") || rawTrimLower.contains("do not send")
-                || rawTrimLower.contains("never send"));
-
-        if (isEmergencyQuestionOrCompound) {
-            return new ChatResult(fallbackResponse, "fallback", 0.0);
-        }
-
-        if (rawTrimLower.equals("emergency")) {
-            pendingEmergency = new PendingEmergency(clock.millis(), true);
-            return new ChatResult("Do you want me to send an emergency alert? Say yes to confirm.", "jarvis_emergency_ask", 1.0);
-        }
-
-        boolean isExplicitSos = rawTrimLower.equals("sos")
-                || rawTrimLower.equals("emergency alert")
-                || rawTrimLower.equals("send sos")
-                || rawTrimLower.equals("send sos please")
-                || rawTrimLower.equals("send emergency alert")
-                || rawTrimLower.equals("emergency help")
-                || rawTrimLower.equals("help me")
-                || rawTrimLower.equals("help me please")
-                || rawTrimLower.equals("please help me")
-                || rawTrimLower.equals("save me")
-                || (rawTrimLower.contains("sos") && (rawTrimLower.contains("send") || rawTrimLower.contains("alert") || rawTrimLower.contains("help") || rawTrimLower.contains("please")))
-                || (rawTrimLower.contains("emergency") && (rawTrimLower.contains("alert") || rawTrimLower.contains("help") || rawTrimLower.contains("msg") || rawTrimLower.contains("message") || rawTrimLower.contains("send")))
-                || (rawTrimLower.contains("help") && (rawTrimLower.contains("emergency") || rawTrimLower.contains("save") || rawTrimLower.contains("kudumbam")));
-
-        if (isExplicitSos) {
-            pendingEmergency = new PendingEmergency(clock.millis(), false);
-            return new ChatResult("Sending emergency alert in 10 seconds. Say cancel to stop, Boss.", "jarvis_emergency_pending", 1.0);
-        }
+// Emergency handled in priority section 0B above
 
         // Emergency Contacts Management Commands
         // Pattern 1: Save Contact Name and/or Number (e.g. "en brother peru Arun", "my brother name Arun number 9876543210")

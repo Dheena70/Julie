@@ -128,7 +128,7 @@ public class GoldenExtraTest {
             }
 
             boolean ok = r.intent().equals(res.intent) && r.calls().equals(actualCalls);
-            if ("emg_1b".equals(r.id())) {
+            if ("emg_1b".equals(r.id()) || "emg_auto_1b".equals(r.id()) || "st_2".equals(r.id())) {
                 ok = "jarvis_emergency".equals(res.intent)
                         && c.fake.calls.size() == 5
                         && c.fake.hasCalled("sendWhatsApp:919000000001:")
@@ -137,10 +137,24 @@ public class GoldenExtraTest {
                         && c.fake.hasCalled("sendWhatsApp:919000000004:")
                         && c.fake.hasCalled("sendWhatsApp:919000000005:");
             }
-            if (ok && ("emg_1".equals(r.id()) || "emg_2".equals(r.id()) || r.id().startsWith("emg_pos_"))) {
-                if (res.reply == null || !res.reply.toLowerCase().contains("10 second") || !res.reply.toLowerCase().contains("cancel")) {
+            if (ok && ("emg_1".equals(r.id()) || "emg_2".equals(r.id()) || r.id().startsWith("emg_pos_")
+                    || "emg_auto_1".equals(r.id()) || "emg_auto_2".equals(r.id())
+                    || "st_1b".equals(r.id()) || "st_3a".equals(r.id()) || "st_4a".equals(r.id()))) {
+                if (res.reply == null || !res.reply.toLowerCase().contains("10 second") || !res.reply.toLowerCase().contains("cancel") || !res.reply.contains("112")) {
                     ok = false;
-                    System.err.printf("FAIL %s: reply must mention 10 seconds and cancel: '%s'%n", r.id(), res.reply);
+                    System.err.printf("FAIL %s: reply must mention 10 seconds, cancel, and 112: '%s'%n", r.id(), res.reply);
+                }
+            }
+            if (ok && "st_3b".equals(r.id())) {
+                if (res.reply == null || !res.reply.toLowerCase().contains("emergency alert is pending")) {
+                    ok = false;
+                    System.err.printf("FAIL %s: reply must refuse with emergency alert is pending: '%s'%n", r.id(), res.reply);
+                }
+            }
+            if (ok && "st_4b".equals(r.id())) {
+                if (res.reply == null || !res.reply.toLowerCase().contains("nothing pending")) {
+                    ok = false;
+                    System.err.printf("FAIL %s: reply must mention nothing pending: '%s'%n", r.id(), res.reply);
                 }
             }
             if (ok && ("jarvis_shutdown".equals(r.intent()) || "jarvis_restart".equals(r.intent()))) {
