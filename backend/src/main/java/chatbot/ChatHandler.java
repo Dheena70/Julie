@@ -221,7 +221,7 @@ public class ChatHandler implements HttpHandler {
             }
 
             if (reply != null && reply.contains("[ACTION:")) {
-                ActionResult ar = executeJarvisAction(reply);
+                ActionResult ar = executeJarvisAction(reply, sessionId);
                 reply = ar.cleanedReply;
                 actionExecuted = ar.actionName;
 
@@ -235,7 +235,7 @@ public class ChatHandler implements HttpHandler {
                         List<AiClient.Turn> healHistory = new ArrayList<>(sessionHistory.getOrDefault(sessionId, new ArrayDeque<>()));
                         String healedReply = aiClient.ask(healPrompt, healHistory);
                         if (healedReply != null && healedReply.contains("[ACTION:")) {
-                            ActionResult healedAr = executeJarvisAction(healedReply);
+                            ActionResult healedAr = executeJarvisAction(healedReply, sessionId);
                             if (!healedAr.isFailure) {
                                 reply = "I detected an issue on the initial attempt, but I automatically self-healed and completed your task, Sir!\n\n" + healedAr.cleanedReply;
                                 actionExecuted = healedAr.actionName + " (Self-Healed)";
@@ -478,6 +478,10 @@ public class ChatHandler implements HttpHandler {
     }
 
     public static ActionResult executeJarvisAction(String reply) {
+        return executeJarvisAction(reply, null);
+    }
+
+    public static ActionResult executeJarvisAction(String reply, String sessionId) {
         int start = reply.indexOf("[ACTION:");
         int end = reply.indexOf("]", start);
         if (start == -1 || end == -1) {
@@ -491,7 +495,7 @@ public class ChatHandler implements HttpHandler {
         String actionType = parts[0].trim().toLowerCase();
         String param = parts.length > 1 ? parts[1].trim() : "";
 
-        SecurityGuard.SecurityAssessment assessment = SecurityGuard.getInstance().assessAction(actionType, param);
+        SecurityGuard.SecurityAssessment assessment = SecurityGuard.getInstance().assessAction(actionType, param, sessionId);
         if (!assessment.allowedImmediately) {
             String warnMsg = "[SECURITY ALERT] **[HUMAN-IN-THE-LOOP SECURITY ALERT]**\n"
                     + "Jarvis Zero-Trust Security Guard has sandboxed this action:\n"
@@ -562,11 +566,11 @@ public class ChatHandler implements HttpHandler {
                 actionName = "System Sleep";
                 break;
             case "restart":
-                executionResult = SystemController.restart(3);
+                executionResult = SystemController.restart(30);
                 actionName = "System Restart";
                 break;
             case "shutdown":
-                executionResult = SystemController.shutdown(5);
+                executionResult = SystemController.shutdown(30);
                 actionName = "System Shutdown";
                 break;
             case "battery":

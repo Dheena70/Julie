@@ -1,0 +1,169 @@
+id	session	phrase	expectedIntent	expectedCalls	notes
+greet_1	s1	hello	greeting		
+greet_2	s1	vanakkam	greeting		
+bye_1	s1	bye	goodbye		
+bye_2	s1	poitu varen	goodbye		
+ident_1	s1	who are you	identity		
+ident_2	s1	nee yaaru	fallback		BUG-OR-GAP: intents.csv has 'nee yaru', misses 'nee yaaru'
+cap_1	s1	what can you do	capabilities		
+cap_2	s1	unaku enna theriyum	fallback		GAP: phrase not in capabilities patterns
+thx_1	s1	thank you	thanks		
+thx_2	s1	nandri	thanks		
+mood_1	s1	how are you	mood		
+mood_2	s1	epdi irukka	fallback		BUG-OR-GAP: mood has 'epdi iruka', greeting has 'eppadi irukka', misses 'epdi irukka'
+time_1	s1	what time is it	time		
+time_2	s1	ippo time enna	time		
+cm_1	s1	who is the chief minister of tamil nadu	cm_tamilnadu		STALE-RISK: replace with web search
+joke_1	s1	tell me a joke	joke		
+joke_2	s1	oru joke sollu	joke		
+creator_1	s1	who built you	creator		
+creator_2	s1	unnai yaar create pannadhu	fallback		GAP: intents.csv has 'unna yaru create pannanga', misses 'unnai yaar create pannadhu'
+weather_1	s1	weather today	weather		
+weather_2	s1	inniku weather epdi	weather		
+fb_1	s1	asdfgh qwerty	fallback		
+bat_1	s1	battery level	jarvis_battery	getBatteryStatus	
+bat_2	s1	battery evlo irukku	jarvis_battery	getBatteryStatus	
+disk_1	s1	disk space	jarvis_disk	getDiskStatus	
+disk_2	s1	c drive free space	fallback		GAP: intents.csv has 'c drive space' and 'free disk space', misses 'c drive free space'
+sys_1	s1	system info	jarvis_sysinfo	getSystemInfo	
+sys_2	s1	system information kaattu	fallback		GAP: intents.csv has 'system info', misses 'system information'
+use_1	s1	cpu usage	fallback		SURPRISE: jarvis_check_usage is intruder surveillance; intents.csv has 'cpu info' not 'cpu usage'
+use_2	s1	ram usage evlo	fallback		SURPRISE: intents.csv has 'ram info' not 'ram usage'
+screenoff_1	s1	turn off screen	jarvis_screen_off	turnOffScreen	
+screenoff_2	s1	screen off pannu	jarvis_screen_off	turnOffScreen	
+dark_on_1	s1	turn on dark mode	jarvis_darkmode_on	toggleDarkMode:on	
+dark_on_2	s1	dark mode on pannu	jarvis_darkmode_on	toggleDarkMode:on	
+dark_off_1	s1	turn off dark mode	jarvis_darkmode_off	toggleDarkMode:off	
+dark_off_2	s1	dark mode off pannu	fallback		GAP: darkmode_off pattern lacks 'dark mode off pannu'
+lock_1	s1	lock pc	jarvis_lock	lockWorkstation	
+lock_2	s1	system lock pannu	jarvis_lock	lockWorkstation	
+wake_1	s1	wake screen	screen_wake	wakeScreen	
+wake_2	s1	screen on pannu	screen_wake	wakeScreen	
+sleep_1	s1	sleep computer	system_sleep	sleepSystem	
+sleep_2	s1	sleep mode ku po	system_sleep	sleepSystem	
+shut_1	s1	shutdown pc	jarvis_shutdown	shutdown:30	
+shut_2	s1	computer ah shutdown pannu	jarvis_shutdown	shutdown:30	
+cshut_1	s1	cancel shutdown	jarvis_cancel_shutdown	abortShutdown	FIXED: 'cancel shutdown' routes directly to cancel shutdown
+cshut_2	s1	shutdown cancel pannu	jarvis_cancel_shutdown	abortShutdown	
+restart_1	s1	restart computer	jarvis_restart	restart:30	FIXED: 30s delay with abort notice
+restart_2	s1	restart pannu	jarvis_restart	restart:30	FIXED: 30s delay with abort notice
+shutdown_neg_1	s1	what does shutdown mean	fallback		FIXED: definition query rejected by DangerGuard
+shutdown_neg_2	s1	dont shutdown	fallback		FIXED: negated instruction rejected by DangerGuard
+shutdown_neg_3	s1	how do i restart a pc	fallback		FIXED: question rejected by DangerGuard
+shutdown_neg_4	s1	i will lock the door	fallback		FIXED: door lock sentence rejected by DangerGuard
+volup_1	s1	volume up	jarvis_vol_up	changeVolume:up	
+volup_2	s1	volume athigam pannu	fallback		GAP: intents.csv vol_up lacks 'volume athigam pannu'
+voldn_1	s1	volume down	jarvis_vol_down	changeVolume:down	
+voldn_2	s1	volume kammi pannu	fallback		GAP: intents.csv vol_down lacks 'volume kammi pannu'
+mute_1	s1	mute volume	jarvis_mute	changeVolume:mute	
+mute_2	s1	sound mute pannu	jarvis_mute	changeVolume:mute	
+unmute_1	s1	unmute	jarvis_mute	changeVolume:mute	
+speechstop_1	s1	stop talking	jarvis_speech_stop	stopSpeaking	
+speechstop_2	s1	konjam amaidhiya iru	fallback		GAP: tanglish 'konjam amaidhiya iru' not mapped to stopSpeaking
+mstop_1	s1	stop music	jarvis_media_stop	pauseMedia	
+mstop_2	s1	pause the song	jarvis_media_stop	pauseMedia	
+mstop_3	s1	paatu nirutthu	jarvis_media_stop	pauseMedia	FIXED: 'paatu nirutthu' recognized as media stop before play match
+play_1	s1	play music	jarvis_play	playYouTube:tamil top hits songs	
+spot_1	s1	play kesariya on spotify	jarvis_spotify	playSpotify:kesariya	
+yt_1	s1	play kesariya on youtube	jarvis_play	playYouTube:kesariya	
+yt_2	s1	open youtube	jarvis_youtube	launchApp:youtube	
+spot_2	s1	open spotify	jarvis_app	launchApp:spotify	
+play_3	s1	play master songs	jarvis_play	playYouTube:master songs	
+bton_1	s1	turn on bluetooth	jarvis_bt_on	toggleRadio:bluetooth:on	
+bton_2	s1	bluetooth on pannu	jarvis_bt_on	toggleRadio:bluetooth:on	
+btoff_1	s1	turn off bluetooth	jarvis_bt_off	toggleRadio:bluetooth:off	
+btoff_2	s1	bluetooth off pannu	jarvis_bt_off	toggleRadio:bluetooth:off	
+wifion_1	s1	turn on wifi	jarvis_wifi_on	toggleRadio:wifi:on	
+wifion_2	s1	wifi on pannu	jarvis_wifi_on	toggleRadio:wifi:on	
+wifioff_1	s1	turn off wifi	jarvis_wifi_off	toggleRadio:wifi:off	
+wifioff_2	s1	wifi off pannu	jarvis_wifi_off	toggleRadio:wifi:off	
+ord_1	s1	stop	jarvis_speech_stop	stopSpeaking	OVERLAP: 'stop' mapped to speech stop, not media stop
+ord_2	s1	pause	jarvis_media_stop	pauseMedia	OVERLAP: 'pause' mapped to media stop
+ord_3	s1	turn off	fallback		OVERLAP: ambiguous bare 'turn off' correctly falls back
+ord_4	s1	turn off the screen and wifi	fallback		OVERLAP: compound instruction falls back to AI
+shutdown_neg_5	s1	shutdown pannadha	fallback		
+shutdown_neg_6	s1	shutdown vendaam	fallback		
+shutdown_neg_7	s1	why did my pc shutdown	fallback		
+shutdown_neg_8	s1	shutdown panna enna aagum	fallback		
+restart_neg_1	s1	restart panna vendaam	fallback		
+lock_neg_2	s1	lock pannaadhe	fallback		
+sleep_neg_1	s1	i cant sleep	fallback		
+shut_3	s1	shutdown	jarvis_shutdown	shutdown:30	
+shut_4	s1	please shut down the pc	jarvis_shutdown	shutdown:30	
+shut_5	s1	shutdown pannunga	jarvis_shutdown	shutdown:30	
+cshut_3	s1	cancel the shutdown	jarvis_cancel_shutdown	abortShutdown	
+cshut_4	s1	abort shutdown	jarvis_cancel_shutdown	abortShutdown	
+cshut_5	s1	stop shutdown	jarvis_cancel_shutdown	abortShutdown	
+cancel_tok_1	s1	cancel sec_deadbeef	jarvis_security		
+mstop_4	s1	paatu niruthu	jarvis_media_stop	pauseMedia	
+mstop_5	s1	song nirutthunga	jarvis_media_stop	pauseMedia	
+calc_1	s1	open calculator	jarvis_app	launchApp:calculator
+calc_2	s1	calculator open pannu	jarvis_app	launchApp:calculator
+cmd_1	s1	open terminal	jarvis_app	launchApp:terminal
+cmd_2	s1	cmd open pannu	jarvis_cmd	launchApp:cmd
+paint_1	s1	open paint	jarvis_paint	launchApp:paint
+paint_2	s1	paint open pannu	jarvis_paint	launchApp:paint
+excel_1	s1	open excel	jarvis_excel	launchApp:excel
+excel_2	s1	excel open pannu	jarvis_excel	launchApp:excel
+word_1	s1	open word	jarvis_word	launchApp:word
+word_2	s1	word open pannu	jarvis_word	launchApp:word
+set_1	s1	open settings	jarvis_settings	launchApp:settings
+set_2	s1	settings open pannu	jarvis_settings	launchApp:settings
+set_3	s1	wifi settings	fallback
+tm_1	s1	task manager	jarvis_taskmgr	launchApp:taskmgr
+tm_2	s1	open task manager	jarvis_app	launchApp:task manager
+desk_1	s1	show desktop	jarvis_desktop	openFolder:desktop
+desk_2	s1	open desktop	jarvis_desktop	launchApp:desktop
+dl_1	s1	open downloads	jarvis_downloads	launchApp:downloads
+dl_2	s1	downloads folder open pannu	jarvis_app	launchApp:downloads folder
+tg_1	s1	open telegram	jarvis_telegram	launchApp:telegram
+ig_1	s1	open instagram	jarvis_instagram	launchApp:instagram
+canva_1	s1	open canva	jarvis_canva	launchApp:canva
+any_1	s1	open anydesk	jarvis_anydesk	launchApp:anydesk
+sol_1	s1	open solitaire	jarvis_solitaire	launchApp:solitaire
+ab_1	s1	open angry birds	jarvis_angry_birds	launchApp:angry birds
+bb_1	s1	open beach buggy	jarvis_beach_buggy	launchApp:beach buggy
+np_1	s1	open notepad	jarvis_notepad	launchApp:notepad
+np_2	s1	notepad open pannu	jarvis_notepad	launchApp:notepad
+vlc_1	s1	open vlc	jarvis_vlc	launchApp:vlc
+gpt_1	s1	open chatgpt	jarvis_chatgpt	launchApp:chatgpt
+film_1	s1	open filmora	jarvis_filmora	launchApp:filmora
+anti_1	s1	open antigravity	jarvis_antigravity	launchApp:antigravity
+cnp_1	s1	close notepad	jarvis_close_notepad	closeApp:notepad
+cnp_2	s1	notepad close pannu	jarvis_close_notepad	closeApp:notepad
+ccalc_1	s1	close calculator	jarvis_close	closeApp:calculator
+cchr_1	s1	close chrome	jarvis_close_chrome	closeApp:chrome
+@window	s_cchr2	@window Google Chrome
+cchr_2	s_cchr2	close chrome tab	jarvis_close_tab	getActiveWindowTitle;simulateHotkey:ctrl+w
+@window	s_cchr3	@window Untitled - Notepad
+cchr_3	s_cchr3	close chrome tab	jarvis_close_tab	getActiveWindowTitle
+canti_1	s1	close antigravity	jarvis_close_antigravity		PROTECTED: Antigravity IDE is hosting the agent and cannot be terminated
+call_1	s_closeall	close all apps	jarvis_close_all
+call_1b	s_closeall	confirm	jarvis_close_all	closeAllApps
+call_1c	s_new	confirm	fallback
+call_1d_init	s_expire	close all apps	jarvis_close_all
+@advance	s_expire	@advance 11s
+call_1d_confirm	s_expire	confirm	fallback
+call_2	s_tamil	ella apps um close pannu	jarvis_close_all
+cthis_1	s1	close this	jarvis_close_this	getActiveWindowTitle;simulateHotkey:alt+f4
+cthis_2	s1	close this window	jarvis_close_this	getActiveWindowTitle;simulateHotkey:alt+f4
+cgen_1	s1	close	fallback
+openapps_1	s1	what apps are open	jarvis_open_apps	getOpenAppsSummary
+openapps_2	s1	enna apps open la irukku	jarvis_open_apps	getOpenAppsSummary
+activewin_1	s1	what am i doing	jarvis_context_summary	getCurrentContextSummary
+activewin_2	s1	which window is active	fallback
+launch_neg_1	s1	open C:\Windows\System32\cmd.exe	fallback
+launch_neg_2	s1	open ..\..\evil.exe	fallback
+launch_neg_3	s1	open cmd /c calc	fallback
+launch_neg_4	s1	open notepad & calc	fallback
+launch_neg_5	s1	open file:///C:/Windows/win.ini	fallback
+launch_neg_6	s1	open xyzabc123	fallback
+launch_neg_7	s1	i want to open a restaurant	fallback
+closeall_neg_1	s1	close all the doors	fallback
+closeall_neg_2	s1	how to close all apps	fallback
+closeall_neg_3	s1	dont close all apps	fallback
+closethis_neg_1	s1	close this door	fallback
+closethis_neg_2	s1	how do i close this window	fallback
+ord_5	s1	open notepad and close calculator	fallback
+ord_6	s1	close notepad then open paint	fallback
+ord_7	s1	open	fallback

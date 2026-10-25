@@ -16,7 +16,8 @@ public class GoldenBehaviorTest {
     };
 
     public static void main(String[] args) throws Exception {
-        ChatEngine engine = new ChatEngine("data/intents.csv");
+        FakeSystemActions fake = new FakeSystemActions();
+        ChatEngine engine = new ChatEngine("data/intents.csv", fake);
         List<String> now = new ArrayList<>();
         for (String p : PHRASES) {
             ChatEngine.ChatResult r = engine.getResponse(p);

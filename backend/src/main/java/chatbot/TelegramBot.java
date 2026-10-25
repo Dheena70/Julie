@@ -23,6 +23,25 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public class TelegramBot {
 
+    public static long getOwnerChatId() {
+        String env = System.getenv("TELEGRAM_OWNER_ID");
+        if (env != null && !env.isBlank()) {
+            try { return Long.parseLong(env.trim()); } catch (Exception ignored) {}
+        }
+        java.nio.file.Path path = java.nio.file.Path.of("telegram_owner.txt");
+        if (java.nio.file.Files.exists(path)) {
+            try {
+                String line = java.nio.file.Files.readString(path).trim();
+                if (!line.isBlank()) return Long.parseLong(line);
+            } catch (Exception ignored) {}
+        }
+        return 0L;
+    }
+
+    public static boolean isOwner(long chatId) {
+        return chatId == getOwnerChatId();
+    }
+
     private static final String TELEGRAM_API = "https://api.telegram.org/bot";
     private final String token;
     private final HttpClient httpClient;
@@ -112,7 +131,7 @@ public class TelegramBot {
     /** Send proactive care alert directly to Boss on Telegram */
     public void sendProactiveAlert(String text) {
         Long chatId = lastChatId.get();
-        long targetId = (chatId != null && chatId != 0) ? chatId : 1234567890L;
+        long targetId = (chatId != null && chatId != 0) ? chatId : getOwnerChatId();
         sendMessage(targetId, text);
     }
 
@@ -146,7 +165,7 @@ public class TelegramBot {
         }
     }
 
-    private void processUpdates(String json) {
+    void processUpdates(String json) {
         if (json == null || json.isBlank() || !json.contains("\"result\"")) return;
 
         int idx = 0;
@@ -171,10 +190,16 @@ public class TelegramBot {
                 chatId = parseLongAfter(updateBlock, 0, "\"from\"", "\"id\"");
             }
             if (chatId == 0) {
-                chatId = 1234567890L;
+                chatId = getOwnerChatId();
             }
 
             final long finalChatId = chatId;
+            if (!isOwner(finalChatId)) {
+                System.err.println("[Telegram] Non-owner access blocked for chatId: " + finalChatId);
+                if (nextUpdateIdx == -1) break;
+                idx = nextUpdateIdx;
+                continue;
+            }
             lastChatId.set(finalChatId);
 
             if (isCallback) {
@@ -226,7 +251,8 @@ public class TelegramBot {
     }
 
     // ==================== VOICE NOTE HANDLING ====================
-    private void handleVoiceNote(long chatId, String fileId) {
+    void handleVoiceNote(long chatId, String fileId) {
+        if (!isOwner(chatId)) return;
         try {
             sendChatAction(chatId, "typing");
 
@@ -385,7 +411,8 @@ public class TelegramBot {
     }
 
     // ==================== MESSAGE HANDLING ====================
-    private void handleIncomingMessage(long chatId, String text) {
+    void handleIncomingMessage(long chatId, String text) {
+        if (!isOwner(chatId)) return;
         String lower = text.toLowerCase().trim();
 
         // 1. Send immediate typing indicator so Telegram shows 'typing...' instantly
@@ -529,7 +556,7 @@ public class TelegramBot {
                 || lower.contains("system ah restart") || lower.contains("laptop ah restart")
                 || lower.contains("pc ah restart")
                 || lower.contains("restart pannu") || lower.contains("reboot pannu")) {
-            String res = SystemController.restart(3);
+            String res = SystemController.restart(30);
             sendMessage(chatId, res);
             return;
         }
@@ -653,7 +680,8 @@ public class TelegramBot {
         });
     }
 
-    private void handleCallback(long chatId, String data, String callbackId) {
+    void handleCallback(long chatId, String data, String callbackId) {
+        if (!isOwner(chatId)) return;
         answerCallback(callbackId);
 
         // Direct screenshot upload on button tap

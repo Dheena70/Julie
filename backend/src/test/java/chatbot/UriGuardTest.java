@@ -26,6 +26,7 @@ public class UriGuardTest {
         assertTrue("Spotify protocol allowed", UriGuard.isAllowed("spotify:track:6rqhFgbbKwnb9MLmUQDhG6"));
         assertTrue("ms-settings protocol allowed", UriGuard.isAllowed("ms-settings:network-wifi"));
         assertTrue("ms-clock protocol allowed", UriGuard.isAllowed("ms-clock:alarm"));
+        assertTrue("microsoft.windows.camera protocol allowed", UriGuard.isAllowed("microsoft.windows.camera:"));
         assertTrue("mailto protocol allowed", UriGuard.isAllowed("mailto:user@example.com?subject=Test"));
 
         assertTrue("file protocol blocked", !UriGuard.isAllowed("file:///C:/Windows/System32/calc.exe"));
