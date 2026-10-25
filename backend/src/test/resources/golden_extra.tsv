@@ -326,3 +326,8 @@ d3_1	s1	show 3d water	jarvis_3d_water
 d3_2	s1	open ultron	jarvis_ultron_open		
 d3_3	s1	close ultron	jarvis_ultron_close		
 dev_1	s1	developer agent mode	jarvis_developer_agent
+wa_urgent_1	s11	message dad emergency	jarvis_whatsapp_confirm		
+wa_unlock_1	s12	message dad hi	jarvis_whatsapp_locked		
+wa_dup_1	s13	message dad hi	jarvis_whatsapp_confirm		
+wa_dup_1b	s13	yes	jarvis_whatsapp	sendWhatsApp:919000000001:hi	
+wa_dup_1c	s13	yes	fallback		

@@ -641,7 +641,24 @@ public class ChatHandler implements HttpHandler {
                 String[] waParts = param.split("\\|", 2);
                 String waTarget = waParts[0].trim();
                 String waMsg = waParts.length > 1 ? waParts[1].trim() : "";
-                executionResult = SystemController.sendWhatsApp(waTarget, waMsg);
+                if (waTarget.replaceAll("[^0-9]", "").length() >= 7 || waTarget.matches(".*\\d{3,}.*")) {
+                    executionResult = "Direct phone numbers are not permitted, Boss.";
+                    actionName = "Security Check Rejected";
+                    break;
+                }
+                String resolvedPhone = EmergencyManager.findPhoneFor(waTarget);
+                if (resolvedPhone == null || resolvedPhone.isBlank()) {
+                    List<ContactBook.ContactEntry> matches = ContactBook.searchContacts(waTarget, 2);
+                    if (matches.size() == 1) {
+                        resolvedPhone = matches.get(0).phone;
+                    }
+                }
+                if (resolvedPhone == null || resolvedPhone.isBlank()) {
+                    executionResult = "Unknown recipient '" + waTarget + "', Boss.";
+                    actionName = "Security Check Rejected";
+                    break;
+                }
+                executionResult = SystemController.sendWhatsApp(resolvedPhone, waMsg);
                 actionName = "WhatsApp Message Sent";
                 break;
             case "video_edit":

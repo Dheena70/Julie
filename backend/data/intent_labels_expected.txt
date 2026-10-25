@@ -147,3 +147,5 @@ jarvis_memory_refused
 jarvis_unlock_locked
 jarvis_contacts_show
 jarvis_lang_unsupported
+
+jarvis_whatsapp_locked

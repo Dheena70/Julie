@@ -247,4 +247,14 @@ public class RealSystemActions implements SystemActions {
     public String executeVideoEdit(String prompt) {
         return SystemController.executeVideoEdit(prompt);
     }
+
+    @Override
+    public boolean isScreenLocked() {
+        try {
+            ShellRunner.Result r = ShellRunner.exec(java.util.List.of("tasklist.exe", "/FI", "IMAGENAME eq LogonUI.exe"), java.time.Duration.ofSeconds(3));
+            return r != null && r.output() != null && r.output().contains("LogonUI.exe");
+        } catch (Exception e) {
+            return false;
+        }
+    }
 }

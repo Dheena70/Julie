@@ -11,12 +11,28 @@ public final class SecurityHandlers {
 
     public static String executePendingAction(SecurityGuard.PendingAction action) {
         if (action == null) return "No pending action provided.";
-        if ("powershell".equals(action.actionType) || "shell".equals(action.actionType)) {
-            return SystemController.executePowerShellDirect(action.parameter);
-        } else if ("delete_file".equals(action.actionType) || "delete_folder".equals(action.actionType)) {
+        if ("delete_file".equals(action.actionType) || "delete_folder".equals(action.actionType)) {
             return SystemController.executePowerShellDirect("Remove-Item -Path '" + action.parameter + "' -Recurse -Force");
         } else if ("close_app".equals(action.actionType)) {
             return SystemController.closeApp(action.parameter);
+        } else if ("send_whatsapp".equals(action.actionType)) {
+            String[] waParts = action.parameter.split("\\|", 2);
+            String waTarget = waParts[0].trim();
+            String waMsg = waParts.length > 1 ? waParts[1].trim() : "";
+            if (waTarget.replaceAll("[^0-9]", "").length() >= 7 || waTarget.matches(".*\\d{3,}.*")) {
+                return "Direct phone numbers are not permitted, Boss.";
+            }
+            String resolvedPhone = EmergencyManager.findPhoneFor(waTarget);
+            if (resolvedPhone == null || resolvedPhone.isBlank()) {
+                java.util.List<ContactBook.ContactEntry> matches = ContactBook.searchContacts(waTarget, 2);
+                if (matches.size() == 1) {
+                    resolvedPhone = matches.get(0).phone;
+                }
+            }
+            if (resolvedPhone == null || resolvedPhone.isBlank()) {
+                return "Unknown recipient '" + waTarget + "', Boss.";
+            }
+            return SystemController.sendWhatsApp(resolvedPhone, waMsg);
         }
         return SystemController.executePowerShellDirect(action.parameter);
     }

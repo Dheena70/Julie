@@ -47,4 +47,5 @@ public interface SystemActions {
     String resumeSurveillance();
     String generateImage(String prompt);
     String executeVideoEdit(String prompt);
+    default boolean isScreenLocked() { return false; }
 }

@@ -114,11 +114,18 @@ public class GoldenExtraTest {
             EmergencyManager.setNotifier((target, msg) -> c.fake.sendWhatsApp(target, msg));
 
             c.fake.calls.clear();
+            if ("wa_unlock_1".equals(r.id())) {
+                c.fake.screenLocked = true;
+            }
             ChatEngine.ChatResult res;
             try {
                 res = c.engine.getResponse(r.phrase());
             } catch (Throwable t) {
                 res = new ChatEngine.ChatResult("CRASH: " + t.getClass().getSimpleName() + ": " + t.getMessage(), "crash", 0.0);
+            } finally {
+                if ("wa_unlock_1".equals(r.id())) {
+                    c.fake.screenLocked = false;
+                }
             }
             String actualCalls = String.join(";", c.fake.calls);
 

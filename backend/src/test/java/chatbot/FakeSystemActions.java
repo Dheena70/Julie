@@ -10,6 +10,12 @@ public class FakeSystemActions implements SystemActions {
     public final List<String> calls = Collections.synchronizedList(new ArrayList<>());
     public volatile String activeWindowTitle = "Code - Visual Studio Code";
     public volatile boolean recording = false;
+    public volatile boolean screenLocked = false;
+
+    @Override
+    public boolean isScreenLocked() {
+        return screenLocked;
+    }
 
     private void record(String call) {
         calls.add(call);
