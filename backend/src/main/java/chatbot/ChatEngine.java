@@ -10,6 +10,9 @@ import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import chatbot.system.SystemActions;
+import chatbot.system.RealSystemActions;
+import java.time.Clock;
 
 /**
  * ChatEngine
@@ -208,7 +211,20 @@ public class ChatEngine {
     /** Below this confidence, a matched intent is treated as too weak to trust on its own. */
     public static final double LOW_CONFIDENCE_THRESHOLD = 0.34;
 
+    private final SystemActions actions;
+    private final Clock clock;
+
     public ChatEngine(String csvPath) throws IOException {
+        this(csvPath, new RealSystemActions(), Clock.systemDefaultZone());
+    }
+
+    public ChatEngine(String csvPath, SystemActions actions) throws IOException {
+        this(csvPath, actions, Clock.systemDefaultZone());
+    }
+
+    public ChatEngine(String csvPath, SystemActions actions, Clock clock) throws IOException {
+        this.actions = actions != null ? actions : new RealSystemActions();
+        this.clock = clock != null ? clock : Clock.systemDefaultZone();
         loadIntents(csvPath);
     }
 
@@ -289,7 +305,7 @@ public class ChatEngine {
                 || rawTrimLower.startsWith("stop speaking")
                 || rawTrimLower.startsWith("stop talking");
         if (isStopSpeaking) {
-            boolean stopped = SystemController.stopSpeaking();
+            boolean stopped = actions.stopSpeaking();
             String response = stopped ? "Silenced, Sir." : "Standing by quietly, Sir.";
             return new ChatResult(response, "jarvis_speech_stop", 1.0);
         }
@@ -390,7 +406,7 @@ public class ChatEngine {
                     String msgToSend = pendingContactChoice.message;
                     pendingContactChoice = null;
 
-                    SystemController.sendWhatsApp(chosen.phone, msgToSend);
+                    actions.sendWhatsApp(chosen.phone, msgToSend);
                     return new ChatResult("Selected Option " + (chosenIdx + 1) + ": " + chosen.name + " (" + chosen.phone + "). Sending message on WhatsApp now, Sir!\nMessage: \"" + msgToSend + "\"", "jarvis_whatsapp", 1.0);
                 } else if (chosenIdx >= pendingContactChoice.choices.size()) {
                     return new ChatResult("Please choose a valid option number between 1 and " + pendingContactChoice.choices.size() + " (or type 'cancel').", "jarvis_whatsapp_pending", 1.0);
@@ -448,22 +464,22 @@ public class ChatEngine {
                     // Direct Emergency / Family Member match
                     String emergencyPhone = EmergencyManager.findPhoneFor(target);
                     if (emergencyPhone != null && !emergencyPhone.isBlank()) {
-                        return new ChatResult(SystemController.sendWhatsApp(emergencyPhone, cleanMsg), "jarvis_whatsapp", 1.0);
+                        return new ChatResult(actions.sendWhatsApp(emergencyPhone, cleanMsg), "jarvis_whatsapp", 1.0);
                     }
 
                     String rawPhoneOnly = target.replaceAll("[^0-9+]", "");
                     if (rawPhoneOnly.length() >= 7) {
-                        return new ChatResult(SystemController.sendWhatsApp(rawPhoneOnly, cleanMsg), "jarvis_whatsapp", 1.0);
+                        return new ChatResult(actions.sendWhatsApp(rawPhoneOnly, cleanMsg), "jarvis_whatsapp", 1.0);
                     }
 
                     List<ContactBook.ContactEntry> matches = ContactBook.searchContacts(target, 5);
                     if (matches.size() == 1) {
                         ContactBook.ContactEntry single = matches.get(0);
-                        SystemController.sendWhatsApp(single.phone, cleanMsg);
+                        actions.sendWhatsApp(single.phone, cleanMsg);
                         return new ChatResult("Sending WhatsApp message to " + single.name + " (" + single.phone + "): \"" + cleanMsg + "\", Sir!", "jarvis_whatsapp", 1.0);
                     }
 
-                    return new ChatResult(SystemController.sendWhatsApp(target, cleanMsg), "jarvis_whatsapp", 1.0);
+                    return new ChatResult(actions.sendWhatsApp(target, cleanMsg), "jarvis_whatsapp", 1.0);
                 }
             }
         }
@@ -640,7 +656,7 @@ public class ChatEngine {
                 || rawTrimLower.contains("enna pannitu irukken")
                 || rawTrimLower.contains("enna pannren");
         if (isWhatAmIDoing) {
-            String summary = SystemController.getCurrentContextSummary();
+            String summary = actions.getCurrentContextSummary();
             return new ChatResult("Here is your current activity context, Sir:\n\n" + summary, "jarvis_context_summary", 1.0);
         }
 
@@ -649,7 +665,7 @@ public class ChatEngine {
                 || rawTrimLower.contains("what window is this")
                 || rawTrimLower.contains("current window");
         if (isActiveWindow) {
-            String win = SystemController.getActiveWindowTitle();
+            String win = actions.getActiveWindowTitle();
             return new ChatResult("Your currently active window is: **" + win + "**, Sir.", "jarvis_active_window", 1.0);
         }
 
@@ -666,7 +682,7 @@ public class ChatEngine {
                 || rawTrimLower.contains("running applications")
                 || rawTrimLower.contains("active applications");
         if (isOpenApps) {
-            String apps = SystemController.getOpenAppsSummary();
+            String apps = actions.getOpenAppsSummary();
             return new ChatResult("Here are the applications currently active on your system, Boss:\n\n" + apps, "jarvis_open_apps", 1.0);
         }
 
@@ -678,7 +694,7 @@ public class ChatEngine {
                 || rawTrimLower.contains("check clipboard")
                 || rawTrimLower.contains("clipboard summary");
         if (isAnalyzeClipboard) {
-            String analysis = SystemController.analyzeClipboard();
+            String analysis = actions.analyzeClipboard();
             return new ChatResult(analysis, "jarvis_clipboard_analysis", 1.0);
         }
 
@@ -688,7 +704,7 @@ public class ChatEngine {
                 || rawTrimLower.contains("read clipboard")
                 || rawTrimLower.contains("clipboard text");
         if (isClipboard) {
-            String clip = SystemController.getClipboardText();
+            String clip = actions.getClipboardText();
             return new ChatResult("Current clipboard contents, Sir:\n\n" + clip, "jarvis_clipboard", 1.0);
         }
 
@@ -697,8 +713,8 @@ public class ChatEngine {
                 || rawTrimLower.equals("close current window")
                 || rawTrimLower.equals("close active window");
         if (isCloseThis) {
-            String win = SystemController.getActiveWindowTitle();
-            SystemController.simulateHotkey("alt+f4");
+            String win = actions.getActiveWindowTitle();
+            actions.simulateHotkey("alt+f4");
             return new ChatResult("Closed the active window (" + win + "), Sir.", "jarvis_close_this", 1.0);
         }
 
@@ -784,7 +800,7 @@ public class ChatEngine {
             String phone = EmergencyManager.findPhoneFor(targetedPerson);
             String targetDestination = (phone != null && !phone.isBlank()) ? phone : targetedPerson;
             String liveLoc = EmergencyManager.resolveLiveLocationUrl();
-            String timestamp = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("hh:mm a, dd MMM yyyy"));
+            String timestamp = java.time.LocalDateTime.now(clock).format(java.time.format.DateTimeFormatter.ofPattern("hh:mm a, dd MMM yyyy"));
 
             String alertMsg = "[ALERT] URGENT EMERGENCY SOS ALERT:\n"
                     + "I need immediate help and assistance! Please call or reach out to me right now.\n"
@@ -795,7 +811,7 @@ public class ChatEngine {
                     + "[STATUS] Status: PRIORITY HIGH\n"
                     + "Sent via JARVIS Autonomous Personal Emergency Protocol.";
 
-            SystemController.sendWhatsApp(targetDestination, alertMsg);
+            actions.sendWhatsApp(targetDestination, alertMsg);
             String confirmReply = "Sending Live Location Emergency SOS alert to " + targetedPerson.toUpperCase()
                     + (phone != null ? " (" + phone + ")" : "") + " on WhatsApp now, Sir!";
             return new ChatResult(confirmReply, "jarvis_whatsapp", 1.0);
@@ -1074,20 +1090,20 @@ public class ChatEngine {
 
             // 1. Direct Emergency / Family Member match (Deepa, Dinesh, Vinith, Aravind, Manni, Dad, Mom, etc.)
             if (mappedPhone != null && !mappedPhone.isBlank()) {
-                return new ChatResult(SystemController.sendWhatsApp(mappedPhone, msgContent), "jarvis_whatsapp", 1.0);
+                return new ChatResult(actions.sendWhatsApp(mappedPhone, msgContent), "jarvis_whatsapp", 1.0);
             }
 
             // 2. Direct Phone Number check
             String rawPhoneOnly = target.replaceAll("[^0-9+]", "");
             if (rawPhoneOnly.length() >= 7) {
-                return new ChatResult(SystemController.sendWhatsApp(rawPhoneOnly, msgContent), "jarvis_whatsapp", 1.0);
+                return new ChatResult(actions.sendWhatsApp(rawPhoneOnly, msgContent), "jarvis_whatsapp", 1.0);
             }
 
             // 3. Search Contacts in Phonebook
             List<ContactBook.ContactEntry> matches = ContactBook.searchContacts(target, 5);
             if (matches.size() == 1) {
                 ContactBook.ContactEntry single = matches.get(0);
-                SystemController.sendWhatsApp(single.phone, msgContent);
+                actions.sendWhatsApp(single.phone, msgContent);
                 return new ChatResult("Sending WhatsApp message to " + single.name + " (" + single.phone + "): \"" + msgContent + "\", Sir!", "jarvis_whatsapp", 1.0);
             } else if (matches.size() > 1) {
                 // Multiple contacts found! Ask user to choose which one
@@ -1103,7 +1119,7 @@ public class ChatEngine {
                 return new ChatResult(sb.toString(), "jarvis_whatsapp_choose", 1.0);
             }
 
-            return new ChatResult(SystemController.sendWhatsApp(target, msgContent), "jarvis_whatsapp", 1.0);
+            return new ChatResult(actions.sendWhatsApp(target, msgContent), "jarvis_whatsapp", 1.0);
         }
 
         // PRIORITY ACTION 1.9: Pause / Stop Media & Songs (English & Tamil)
@@ -1133,7 +1149,7 @@ public class ChatEngine {
                         || rawTrimLower.contains("video") || rawTrimLower.contains("audio")));
 
         if (isStopMedia) {
-            return new ChatResult(SystemController.pauseMedia(), "jarvis_media_stop", 1.0);
+            return new ChatResult(actions.pauseMedia(), "jarvis_media_stop", 1.0);
         }
 
         // PRIORITY ACTION: Screen Recording (Start & Stop)
@@ -1141,14 +1157,14 @@ public class ChatEngine {
                 || rawTrimLower.contains("stop screen recording") || rawTrimLower.contains("stop record")
                 || rawTrimLower.contains("recording stop") || rawTrimLower.contains("end screen recording");
         if (isStopRecord) {
-            return new ChatResult(SystemController.stopScreenRecording(), "screen_record_stop", 1.0);
+            return new ChatResult(actions.stopScreenRecording(), "screen_record_stop", 1.0);
         }
 
         boolean isStartRecord = (rawTrimLower.contains("screen record") || rawTrimLower.contains("screenrecord")
                 || rawTrimLower.contains("record screen") || rawTrimLower.contains("screen recording")
                 || rawTrimLower.contains("record my screen")) && !rawTrimLower.contains("stop");
         if (isStartRecord) {
-            return new ChatResult(SystemController.startScreenRecording(), "screen_record_start", 1.0);
+            return new ChatResult(actions.startScreenRecording(), "screen_record_start", 1.0);
         }
 
         // PRIORITY ACTION: Unlock Workstation / Open System (English & Tamil)
@@ -1163,13 +1179,13 @@ public class ChatEngine {
                 || rawTrimLower.contains("unlock pannu") || rawTrimLower.contains("screen unlock")
                 || rawTrimLower.contains("laptop open pannu") || rawTrimLower.contains("system unlock");
         if (isUnlockCommand) {
-            return new ChatResult(SystemController.handleUnlockRequest(null), "jarvis_unlock", 1.0);
+            return new ChatResult(actions.handleUnlockRequest(null), "jarvis_unlock", 1.0);
         }
 
         // PRIORITY ACTION: PIN Entry (e.g. "0509", "pin 0509")
         if (rawTrimLower.matches("^\\d{4,8}$") || rawTrimLower.matches("^(?:pin|password|passcode)\\s*[:=]?\\s*\\d{4,8}$")) {
             String pinOnly = rawTrimLower.replaceAll("\\D+", "");
-            return new ChatResult(SystemController.handleUnlockRequest(pinOnly), "jarvis_unlock_pin", 1.0);
+            return new ChatResult(actions.handleUnlockRequest(pinOnly), "jarvis_unlock_pin", 1.0);
         }
 
         // PRIORITY ACTION: Lock Workstation (English & Tamil)
@@ -1182,7 +1198,7 @@ public class ChatEngine {
                 || rawTrimLower.contains("system ah lock") || rawTrimLower.contains("laptop ah lock")
                 || rawTrimLower.contains("pc ah lock") || rawTrimLower.contains("lock pannu"));
         if (isLockCommand) {
-            return new ChatResult(SystemController.lockWorkstation(), "jarvis_lock", 1.0);
+            return new ChatResult(actions.lockWorkstation(), "jarvis_lock", 1.0);
         }
 
         // PRIORITY ACTION: Wake / Turn ON Screen
@@ -1193,7 +1209,7 @@ public class ChatEngine {
                 || rawTrimLower.contains("display on") || rawTrimLower.contains("wake up screen")
                 || rawTrimLower.equals("screen wake");
         if (isWakeScreen) {
-            return new ChatResult(SystemController.wakeScreen(), "screen_wake", 1.0);
+            return new ChatResult(actions.wakeScreen(), "screen_wake", 1.0);
         }
 
         // PRIORITY ACTION: Sleep / Turn OFF Screen (Family-ready background mode)
@@ -1201,7 +1217,7 @@ public class ChatEngine {
                 || rawTrimLower.equals("screen off") || rawTrimLower.contains("screen ah off")
                 || rawTrimLower.contains("screen off pannu") || rawTrimLower.contains("display off");
         if (isSleepScreen) {
-            return new ChatResult(SystemController.turnOffScreen(), "jarvis_screen_off", 1.0);
+            return new ChatResult(actions.turnOffScreen(), "jarvis_screen_off", 1.0);
         }
 
         // PRIORITY ACTION: System Sleep / Standby Mode (Tamil & English)
@@ -1218,7 +1234,7 @@ public class ChatEngine {
                 || rawTrimLower.contains("put pc to sleep") || rawTrimLower.contains("sleep computer")
                 || rawTrimLower.contains("standby");
         if (isSleepMode) {
-            return new ChatResult(SystemController.sleepSystem(), "system_sleep", 1.0);
+            return new ChatResult(actions.sleepSystem(), "system_sleep", 1.0);
         }
 
         // PRIORITY ACTION: Cancel / Abort Shutdown
@@ -1227,7 +1243,7 @@ public class ChatEngine {
                 || rawTrimLower.contains("shutdown abort") || rawTrimLower.contains("shutdown pannatha")
                 || rawTrimLower.contains("shutdown vendam");
         if (isCancelShutdown) {
-            return new ChatResult(SystemController.abortShutdown(), "jarvis_cancel_shutdown", 1.0);
+            return new ChatResult(actions.abortShutdown(), "jarvis_cancel_shutdown", 1.0);
         }
 
         // PRIORITY ACTION: Shutdown Machine (English & Tamil)
@@ -1240,7 +1256,7 @@ public class ChatEngine {
                 || rawTrimLower.contains("pc ah shutdown") || rawTrimLower.contains("laptop off pannu"))
                 && !isCancelShutdown;
         if (isShutdownCommand) {
-            return new ChatResult(SystemController.shutdown(5), "jarvis_shutdown", 1.0);
+            return new ChatResult(actions.shutdown(5), "jarvis_shutdown", 1.0);
         }
 
         // PRIORITY ACTION: Restart Machine (English & Tamil)
@@ -1251,7 +1267,7 @@ public class ChatEngine {
                     || rawTrimLower.contains("system ah restart") || rawTrimLower.contains("laptop ah restart")
                     || rawTrimLower.contains("restart the system") || rawTrimLower.contains("restart system"));
         if (isRestartCommand) {
-            return new ChatResult(SystemController.restart(3), "jarvis_restart", 1.0);
+            return new ChatResult(actions.restart(3), "jarvis_restart", 1.0);
         }
 
         // PRIORITY ACTION: Check if anyone is using the laptop (Tamil & English)
@@ -1274,7 +1290,7 @@ public class ChatEngine {
                 || rawTrimLower.equals("check")
                 || rawTrimLower.equals("/check");
         if (isCheckUsage) {
-            return new ChatResult(SystemController.checkSystemUsageStatus(), "jarvis_check_usage", 1.0);
+            return new ChatResult(actions.checkSystemUsageStatus(), "jarvis_check_usage", 1.0);
         }
 
         // PRIORITY ACTION: Authorize / Trust user access (silences surveillance)
@@ -1292,7 +1308,7 @@ public class ChatEngine {
                 || rawTrimLower.equals("/allow")
                 || rawTrimLower.equals("/trust");
         if (isAuthorizeAccess) {
-            return new ChatResult(SystemController.authorizeAccess(), "jarvis_authorize_access", 1.0);
+            return new ChatResult(actions.authorizeAccess(), "jarvis_authorize_access", 1.0);
         }
 
         // PRIORITY ACTION: Resume surveillance
@@ -1303,7 +1319,7 @@ public class ChatEngine {
                 || rawTrimLower.contains("surveillance start")
                 || rawTrimLower.equals("/resume");
         if (isResumeSurveillance) {
-            return new ChatResult(SystemController.resumeSurveillance(), "jarvis_resume_surveillance", 1.0);
+            return new ChatResult(actions.resumeSurveillance(), "jarvis_resume_surveillance", 1.0);
         }
 
         // PRIORITY ACTION: Personal Health & Routine Guardian (Wishes, Meals, Water, Sleep)
@@ -1388,7 +1404,7 @@ public class ChatEngine {
                         break;
                     }
                 }
-                return new ChatResult(SystemController.launchApp(app), hasSpecificIntent ? specificIntent : "jarvis_app", 1.0);
+                return new ChatResult(actions.launchApp(app), hasSpecificIntent ? specificIntent : "jarvis_app", 1.0);
             }
         }
 
@@ -1409,7 +1425,7 @@ public class ChatEngine {
             if (songQuery.isEmpty() || songQuery.equalsIgnoreCase("songs") || songQuery.equalsIgnoreCase("music") || songQuery.equalsIgnoreCase("song")) {
                 songQuery = "top hits";
             }
-            return new ChatResult(SystemController.playSpotify(songQuery), "jarvis_spotify", 1.0);
+            return new ChatResult(actions.playSpotify(songQuery), "jarvis_spotify", 1.0);
         } else if (isSongRequest) {
             String songQuery = message.trim()
                     .replaceAll("(?i)^(?:dei\\s+|jarvis\\s+|play|listen to|start|put|play a|ethachum|ethavathu|oru|nalla|konjam)\\s+", "")
@@ -1421,7 +1437,7 @@ public class ChatEngine {
             if (songQuery.isEmpty() || songQuery.equalsIgnoreCase("songs") || songQuery.equalsIgnoreCase("music") || songQuery.equalsIgnoreCase("song")) {
                 songQuery = "tamil top hits songs";
             }
-            return new ChatResult(SystemController.playYouTube(songQuery), "jarvis_play", 1.0);
+            return new ChatResult(actions.playYouTube(songQuery), "jarvis_play", 1.0);
         }
 
         // PRIORITY ACTION 4: Close Apps Directly (English & Tamil)
@@ -1444,7 +1460,7 @@ public class ChatEngine {
                 || rawTrimLower.equals("kill all")
                 || rawTrimLower.equals("terminate all");
         if (isCloseAll) {
-            return new ChatResult(SystemController.closeAllApps(), "jarvis_close_all", 1.0);
+            return new ChatResult(actions.closeAllApps(), "jarvis_close_all", 1.0);
         }
 
         boolean isCloseCommand = rawTrimLower.startsWith("close ") || rawTrimLower.startsWith("terminate ") || rawTrimLower.startsWith("kill ") || rawTrimLower.startsWith("exit ")
@@ -1473,13 +1489,13 @@ public class ChatEngine {
                         break;
                     }
                 }
-                return new ChatResult(SystemController.closeApp(app), hasSpecificIntent ? specificCloseIntent : "jarvis_close", 1.0);
+                return new ChatResult(actions.closeApp(app), hasSpecificIntent ? specificCloseIntent : "jarvis_close", 1.0);
             }
         }
 
         // PRIORITY ACTION 5: Hardware, Battery & Telemetry
         if (rawTrimLower.contains("battery") || rawTrimLower.contains("hardware status") || rawTrimLower.contains("system status") || rawTrimLower.contains("system telemetry")) {
-            return new ChatResult("Sir, " + SystemController.getBatteryStatus(), "jarvis_battery", 1.0);
+            return new ChatResult("Sir, " + actions.getBatteryStatus(), "jarvis_battery", 1.0);
         }
 
         // PRIORITY ACTION 6: Image Generation
@@ -1491,7 +1507,7 @@ public class ChatEngine {
                 || (rawTrimLower.contains("picture") && (rawTrimLower.contains("create") || rawTrimLower.contains("draw") || rawTrimLower.contains("generate") || rawTrimLower.contains("make")))
                 || (rawTrimLower.contains("image") && (rawTrimLower.contains("create") || rawTrimLower.contains("draw") || rawTrimLower.contains("generate") || rawTrimLower.contains("make")));
         if (isImageGen) {
-            return new ChatResult(SystemController.generateImage(message), "jarvis_generate_image", 1.0);
+            return new ChatResult(actions.generateImage(message), "jarvis_generate_image", 1.0);
         }
 
         // PRIORITY ACTION 7: 3D Water Simulation
@@ -1506,7 +1522,7 @@ public class ChatEngine {
                 || rawTrimLower.contains("trim video") || rawTrimLower.contains("ffmpeg edit") || rawTrimLower.contains("render reel"))
                 && !rawTrimLower.contains("play") && !rawTrimLower.contains("song");
         if (isVideoEdit) {
-            return new ChatResult(SystemController.executeVideoEdit(message), "jarvis_video_edit", 1.0);
+            return new ChatResult(actions.executeVideoEdit(message), "jarvis_video_edit", 1.0);
         }
 
         String normalized = message.toLowerCase().replaceAll("[^a-z0-9\\s]", "").trim();
@@ -1543,166 +1559,170 @@ public class ChatEngine {
 
     /** Replaces dynamic tokens like {time}, {battery}, {disk}, or system actions with live values and execution. */
     public static String formatDynamicResponse(String response) {
-        return formatDynamicResponse(response, null);
+        try {
+            return new ChatEngine("data/intents.csv").formatDynamicResponse(response, null);
+        } catch (Exception e) {
+            return response;
+        }
     }
 
-    public static String formatDynamicResponse(String response, String userMessage) {
+    public String formatDynamicResponse(String response, String userMessage) {
         if (response == null) return null;
         if (response.contains("{time}")) {
-            ZonedDateTime now = ZonedDateTime.now();
+            ZonedDateTime now = ZonedDateTime.now(clock);
             DateTimeFormatter formatter = DateTimeFormatter.ofPattern("hh:mm a (EEEE, MMMM d, yyyy)");
             response = response.replace("{time}", now.format(formatter));
         }
         if (response.contains("{battery}")) {
-            response = response.replace("{battery}", SystemController.getBatteryStatus());
+            response = response.replace("{battery}", actions.getBatteryStatus());
         }
         if (response.contains("{disk}")) {
-            response = response.replace("{disk}", SystemController.getDiskStatus());
+            response = response.replace("{disk}", actions.getDiskStatus());
         }
         if (response.contains("{sysinfo}")) {
-            response = response.replace("{sysinfo}", SystemController.getSystemInfo());
+            response = response.replace("{sysinfo}", actions.getSystemInfo());
         }
         if (response.contains("{screenshot}")) {
             String target = extractScreenshotTarget(userMessage);
-            response = response.replace("{screenshot}", SystemController.captureScreenshot(target));
+            response = response.replace("{screenshot}", actions.captureScreenshot(target));
         }
         if (response.contains("{screen_record_start}")) {
-            response = response.replace("{screen_record_start}", SystemController.startScreenRecording());
+            response = response.replace("{screen_record_start}", actions.startScreenRecording());
         }
         if (response.contains("{screen_record_stop}")) {
-            response = response.replace("{screen_record_stop}", SystemController.stopScreenRecording());
+            response = response.replace("{screen_record_stop}", actions.stopScreenRecording());
         }
         if (response.contains("{vol_up}")) {
-            response = response.replace("{vol_up}", SystemController.changeVolume("up"));
+            response = response.replace("{vol_up}", actions.changeVolume("up"));
         }
         if (response.contains("{vol_down}")) {
-            response = response.replace("{vol_down}", SystemController.changeVolume("down"));
+            response = response.replace("{vol_down}", actions.changeVolume("down"));
         }
         if (response.contains("{vol_mute}")) {
-            response = response.replace("{vol_mute}", SystemController.changeVolume("mute"));
+            response = response.replace("{vol_mute}", actions.changeVolume("mute"));
         }
         if (response.contains("{notepad}")) {
-            response = response.replace("{notepad}", SystemController.launchApp("notepad"));
+            response = response.replace("{notepad}", actions.launchApp("notepad"));
         }
         if (response.contains("{calc}")) {
-            response = response.replace("{calc}", SystemController.launchApp("calc"));
+            response = response.replace("{calc}", actions.launchApp("calc"));
         }
         if (response.contains("{paint}")) {
-            response = response.replace("{paint}", SystemController.launchApp("paint"));
+            response = response.replace("{paint}", actions.launchApp("paint"));
         }
         if (response.contains("{taskmgr}")) {
-            response = response.replace("{taskmgr}", SystemController.launchApp("taskmgr"));
+            response = response.replace("{taskmgr}", actions.launchApp("taskmgr"));
         }
         if (response.contains("{cmd}")) {
-            response = response.replace("{cmd}", SystemController.launchApp("cmd"));
+            response = response.replace("{cmd}", actions.launchApp("cmd"));
         }
         if (response.contains("{settings}")) {
-            response = response.replace("{settings}", SystemController.launchApp("settings"));
+            response = response.replace("{settings}", actions.launchApp("settings"));
         }
         if (response.contains("{downloads}")) {
-            response = response.replace("{downloads}", SystemController.openFolder("downloads"));
+            response = response.replace("{downloads}", actions.openFolder("downloads"));
         }
         if (response.contains("{desktop}")) {
-            response = response.replace("{desktop}", SystemController.openFolder("desktop"));
+            response = response.replace("{desktop}", actions.openFolder("desktop"));
         }
         if (response.contains("{lock}")) {
-            response = response.replace("{lock}", SystemController.lockWorkstation());
+            response = response.replace("{lock}", actions.lockWorkstation());
         }
         if (response.contains("{shutdown}")) {
-            response = response.replace("{shutdown}", SystemController.shutdown(30));
+            response = response.replace("{shutdown}", actions.shutdown(30));
         }
         if (response.contains("{cancel_shutdown}")) {
-            response = response.replace("{cancel_shutdown}", SystemController.abortShutdown());
+            response = response.replace("{cancel_shutdown}", actions.abortShutdown());
         }
         if (response.contains("{restart}")) {
-            response = response.replace("{restart}", SystemController.restart(30));
+            response = response.replace("{restart}", actions.restart(30));
         }
         if (response.contains("{youtube}")) {
-            response = response.replace("{youtube}", SystemController.searchYouTube(null));
+            response = response.replace("{youtube}", actions.searchYouTube(null));
         }
         if (response.contains("{wifi_on}")) {
-            response = response.replace("{wifi_on}", SystemController.toggleRadio("wifi", "on"));
+            response = response.replace("{wifi_on}", actions.toggleRadio("wifi", "on"));
         }
         if (response.contains("{wifi_off}")) {
-            response = response.replace("{wifi_off}", SystemController.toggleRadio("wifi", "off"));
+            response = response.replace("{wifi_off}", actions.toggleRadio("wifi", "off"));
         }
         if (response.contains("{bt_on}")) {
-            response = response.replace("{bt_on}", SystemController.toggleRadio("bluetooth", "on"));
+            response = response.replace("{bt_on}", actions.toggleRadio("bluetooth", "on"));
         }
         if (response.contains("{bt_off}")) {
-            response = response.replace("{bt_off}", SystemController.toggleRadio("bluetooth", "off"));
+            response = response.replace("{bt_off}", actions.toggleRadio("bluetooth", "off"));
         }
         if (response.contains("{darkmode_on}")) {
-            response = response.replace("{darkmode_on}", SystemController.toggleDarkMode("on"));
+            response = response.replace("{darkmode_on}", actions.toggleDarkMode("on"));
         }
         if (response.contains("{darkmode_off}")) {
-            response = response.replace("{darkmode_off}", SystemController.toggleDarkMode("off"));
+            response = response.replace("{darkmode_off}", actions.toggleDarkMode("off"));
         }
         if (response.contains("{screen_off}")) {
-            response = response.replace("{screen_off}", SystemController.turnOffScreen());
+            response = response.replace("{screen_off}", actions.turnOffScreen());
         }
         if (response.contains("{close_notepad}")) {
-            response = response.replace("{close_notepad}", SystemController.closeApp("notepad"));
+            response = response.replace("{close_notepad}", actions.closeApp("notepad"));
         }
         if (response.contains("{close_calc}")) {
-            response = response.replace("{close_calc}", SystemController.closeApp("calc"));
+            response = response.replace("{close_calc}", actions.closeApp("calc"));
         }
         if (response.contains("{close_chrome}")) {
-            response = response.replace("{close_chrome}", SystemController.closeApp("chrome"));
+            response = response.replace("{close_chrome}", actions.closeApp("chrome"));
         }
         if (response.contains("{antigravity}")) {
-            response = response.replace("{antigravity}", SystemController.launchApp("antigravity"));
+            response = response.replace("{antigravity}", actions.launchApp("antigravity"));
         }
         if (response.contains("{close_antigravity}")) {
-            response = response.replace("{close_antigravity}", SystemController.closeApp("antigravity"));
+            response = response.replace("{close_antigravity}", actions.closeApp("antigravity"));
         }
         if (response.contains("{alarm}")) {
-            response = response.replace("{alarm}", SystemController.setAlarm(null, "Alarm"));
+            response = response.replace("{alarm}", actions.setAlarm(null, "Alarm"));
         }
         if (response.contains("{timer}")) {
-            response = response.replace("{timer}", SystemController.setTimer(60, "Timer Alert"));
+            response = response.replace("{timer}", actions.setTimer(60, "Timer Alert"));
         }
         if (response.contains("{pause_media}") || response.contains("{stop_media}")) {
-            response = response.replace("{pause_media}", SystemController.pauseMedia()).replace("{stop_media}", SystemController.pauseMedia());
+            response = response.replace("{pause_media}", actions.pauseMedia()).replace("{stop_media}", actions.pauseMedia());
         }
         if (response.contains("{whatsapp}")) {
-            response = response.replace("{whatsapp}", SystemController.launchApp("whatsapp"));
+            response = response.replace("{whatsapp}", actions.launchApp("whatsapp"));
         }
         if (response.contains("{telegram}")) {
-            response = response.replace("{telegram}", SystemController.launchApp("telegram"));
+            response = response.replace("{telegram}", actions.launchApp("telegram"));
         }
         if (response.contains("{instagram}")) {
-            response = response.replace("{instagram}", SystemController.launchApp("instagram"));
+            response = response.replace("{instagram}", actions.launchApp("instagram"));
         }
         if (response.contains("{chatgpt}")) {
-            response = response.replace("{chatgpt}", SystemController.launchApp("chatgpt"));
+            response = response.replace("{chatgpt}", actions.launchApp("chatgpt"));
         }
         if (response.contains("{vlc}")) {
-            response = response.replace("{vlc}", SystemController.launchApp("vlc"));
+            response = response.replace("{vlc}", actions.launchApp("vlc"));
         }
         if (response.contains("{word}")) {
-            response = response.replace("{word}", SystemController.launchApp("word"));
+            response = response.replace("{word}", actions.launchApp("word"));
         }
         if (response.contains("{excel}")) {
-            response = response.replace("{excel}", SystemController.launchApp("excel"));
+            response = response.replace("{excel}", actions.launchApp("excel"));
         }
         if (response.contains("{filmora}")) {
-            response = response.replace("{filmora}", SystemController.launchApp("filmora"));
+            response = response.replace("{filmora}", actions.launchApp("filmora"));
         }
         if (response.contains("{canva}")) {
-            response = response.replace("{canva}", SystemController.launchApp("canva"));
+            response = response.replace("{canva}", actions.launchApp("canva"));
         }
         if (response.contains("{anydesk}")) {
-            response = response.replace("{anydesk}", SystemController.launchApp("anydesk"));
+            response = response.replace("{anydesk}", actions.launchApp("anydesk"));
         }
         if (response.contains("{angrybirds}")) {
-            response = response.replace("{angrybirds}", SystemController.launchApp("angry birds"));
+            response = response.replace("{angrybirds}", actions.launchApp("angry birds"));
         }
         if (response.contains("{beachbuggy}")) {
-            response = response.replace("{beachbuggy}", SystemController.launchApp("beach buggy"));
+            response = response.replace("{beachbuggy}", actions.launchApp("beach buggy"));
         }
         if (response.contains("{solitaire}")) {
-            response = response.replace("{solitaire}", SystemController.launchApp("solitaire"));
+            response = response.replace("{solitaire}", actions.launchApp("solitaire"));
         }
         return response;
     }
