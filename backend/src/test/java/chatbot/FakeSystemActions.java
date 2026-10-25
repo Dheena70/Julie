@@ -9,6 +9,7 @@ public class FakeSystemActions implements SystemActions {
 
     public final List<String> calls = Collections.synchronizedList(new ArrayList<>());
     public volatile String activeWindowTitle = "Code - Visual Studio Code";
+    public volatile boolean recording = false;
 
     private void record(String call) {
         calls.add(call);
@@ -159,14 +160,21 @@ public class FakeSystemActions implements SystemActions {
     }
 
     @Override
+    public boolean isScreenRecording() {
+        return recording;
+    }
+
+    @Override
     public String startScreenRecording() {
         record("startScreenRecording");
+        recording = true;
         return "Screen recording started, Boss.";
     }
 
     @Override
     public String stopScreenRecording() {
         record("stopScreenRecording");
+        recording = false;
         return "Screen recording stopped, Boss.";
     }
 
@@ -183,9 +191,27 @@ public class FakeSystemActions implements SystemActions {
     }
 
     @Override
+    public String cancelTimer() {
+        record("cancelTimer");
+        return "Timer cancelled, Boss.";
+    }
+
+    @Override
     public String setAlarm(String timeStr, String label) {
         record("setAlarm:" + timeStr + ":" + label);
         return "Alarm set for " + timeStr + " (" + label + "), Sir.";
+    }
+
+    @Override
+    public String cancelAlarm() {
+        record("cancelAlarm");
+        return "Alarm cancelled, Boss.";
+    }
+
+    @Override
+    public String cancelReminder() {
+        record("cancelReminder");
+        return "Reminder cancelled, Boss.";
     }
 
     @Override

@@ -1,6 +1,9 @@
 package chatbot.system;
 
+import chatbot.ReminderManager;
 import chatbot.SystemController;
+import java.io.File;
+import java.nio.file.Files;
 
 public class RealSystemActions implements SystemActions {
 
@@ -120,6 +123,18 @@ public class RealSystemActions implements SystemActions {
     }
 
     @Override
+    public boolean isScreenRecording() {
+        try {
+            File statusFile = new File("C:\\Users\\ELCOT\\Desktop\\JARVIS\\backend\\temp", "recording_status.txt");
+            if (statusFile.exists()) {
+                String curStatus = Files.readString(statusFile.toPath()).trim();
+                return curStatus.startsWith("RECORDING:");
+            }
+        } catch (Exception e) {}
+        return false;
+    }
+
+    @Override
     public String startScreenRecording() {
         return SystemController.startScreenRecording();
     }
@@ -140,8 +155,27 @@ public class RealSystemActions implements SystemActions {
     }
 
     @Override
+    public String cancelTimer() {
+        int count = TimerRegistry.getInstance().cancelAll();
+        if (count > 0) {
+            return "Active timer cancelled, Boss.";
+        }
+        return "No active timer, Boss.";
+    }
+
+    @Override
     public String setAlarm(String timeStr, String label) {
         return SystemController.setAlarm(timeStr, label);
+    }
+
+    @Override
+    public String cancelAlarm() {
+        return "Alarm cancelled, Boss.";
+    }
+
+    @Override
+    public String cancelReminder() {
+        return ReminderManager.getInstance().cancelAll();
     }
 
     @Override

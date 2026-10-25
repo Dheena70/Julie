@@ -106,6 +106,17 @@ public class ReminderManager {
             return scheduleReminder(delaySeconds, task);
         }
 
+        // ========== PATTERN 4: Tanglish "10 nimisham la ... remind pannu" ==========
+        Pattern tanglish = Pattern.compile("(\\d+)\\s*(?:nimisham|nimisam|minutes?|mins?)\\s*(?:la)?\\s*(.+?)\\s*remind\\s*(?:pannu|sei)?", Pattern.CASE_INSENSITIVE);
+        Matcher m4 = tanglish.matcher(message);
+        if (m4.find()) {
+            int amount = Integer.parseInt(m4.group(1));
+            String task = m4.group(2).trim();
+            long delaySeconds = amount * 60L;
+            if (delaySeconds <= 0) delaySeconds = 60;
+            return scheduleReminder(delaySeconds, task.isEmpty() ? "Reminder" : task);
+        }
+
         // ========== PATTERN 3: Simple "remind me to ..." (default 5 min) ==========
         if (lower.startsWith("remind me to ") || lower.startsWith("remind me ")) {
             String task = message.replaceAll("(?i)^remind me (?:to\\s+)?", "").trim();

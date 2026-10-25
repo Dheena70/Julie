@@ -12,6 +12,8 @@ jarvis_3d_water
 jarvis_active_window
 jarvis_agent_mindmap
 jarvis_alarm
+jarvis_alarm_cancel
+jarvis_alarm_invalid
 jarvis_angry_birds
 jarvis_antigravity
 jarvis_anydesk
@@ -55,6 +57,7 @@ jarvis_emergency
 jarvis_excel
 jarvis_filmora
 jarvis_generate_image
+jarvis_generate_image_refused
 jarvis_gesture_start
 jarvis_gesture_stop
 jarvis_health_care
@@ -73,6 +76,8 @@ jarvis_notepad
 jarvis_open_apps
 jarvis_paint
 jarvis_play
+jarvis_reminder_cancel
+jarvis_reminder_invalid
 jarvis_reminder_list
 jarvis_reminder_set
 jarvis_restart
@@ -81,6 +86,7 @@ jarvis_screen_off
 jarvis_screen_record_start
 jarvis_screen_record_stop
 jarvis_screenshot
+jarvis_screenshot_refused
 jarvis_security
 jarvis_security_approved
 jarvis_security_audit
@@ -96,11 +102,15 @@ jarvis_system_health
 jarvis_taskmgr
 jarvis_telegram
 jarvis_timer
+jarvis_timer_ask
+jarvis_timer_cancel
+jarvis_timer_invalid
 jarvis_ultron_close
 jarvis_ultron_open
 jarvis_unlock
 jarvis_unlock_pin
 jarvis_video_edit
+jarvis_video_edit_refused
 jarvis_vlc
 jarvis_voice_female
 jarvis_voice_male
