@@ -3,13 +3,30 @@ out/
 bin/
 *.class
 
-# Sensitive files / API Keys (NEVER commit your real API keys)
+# Secrets
+telegram_token.txt
 gemini_key.txt
+picovoice_key.txt
+jarvis_vault.enc
+*.enc.bak
 .env
 
-# Runtime logs
+# Personal runtime data
+temp/
+data/private/*
+!data/private/*.example
 data/chat_log.csv
-*.log
+data/all_contacts.json
+data/emergency_contacts.json
+logs/
+security_audit.log
+launch_debug.txt
+telegram_last_offset.txt
+
+# Python
+__pycache__/
+*.pyc
+voice/__pycache__/
 
 # IDE & OS files
 .idea/
@@ -17,3 +34,5 @@ data/chat_log.csv
 .vscode/
 .DS_Store
 Thumbs.db
+*.log
+

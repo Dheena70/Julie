@@ -1,0 +1,516 @@
+package chatbot;
+
+import java.time.LocalTime;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * ProactiveManager - Autonomous Iron Man proactive engine for Jarvis.
+ * Speaks first when useful: startup greeting, time-based check-ins, late-night care,
+ * charger connect/disconnect, and low battery guardian alerts.
+ */
+public class ProactiveManager {
+
+    private static final ProactiveManager INSTANCE = new ProactiveManager();
+    public static ProactiveManager getInstance() { return INSTANCE; }
+
+    private final ScheduledExecutorService scheduler =
+            Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "Jarvis-Proactive-Manager");
+                t.setDaemon(true);
+                return t;
+            });
+
+    private final AtomicBoolean running = new AtomicBoolean(false);
+    private volatile boolean enabled = true;
+
+    // Cooldown trackers (milliseconds)
+    private final AtomicLong lastMorningGreeting = new AtomicLong(0);
+    private final AtomicLong lastMorningBriefing = new AtomicLong(0);
+    private final AtomicLong lastLateNightRemark = new AtomicLong(0);
+    private final AtomicLong lastBatteryWarning = new AtomicLong(0);
+
+    // Continuous work session tracking
+    private final AtomicLong sessionStartTime = new AtomicLong(System.currentTimeMillis());
+    private final AtomicLong lastBreakAlertTime = new AtomicLong(0);
+    private static final long BREAK_REMINDER_COOLDOWN = 60 * 60 * 1000L; // 60 minutes
+
+    private static final long MORNING_COOLDOWN    = 20 * 60 * 60 * 1000L; // 20 hours
+    private static final long BRIEFING_COOLDOWN   = 20 * 60 * 60 * 1000L; // 20 hours
+    private static final long LATE_NIGHT_COOLDOWN = 3 * 60 * 60 * 1000L;  // 3 hours
+    private static final long BATTERY_COOLDOWN   = 25 * 60 * 1000L;       // 25 minutes
+
+    // Charger status tracking
+    private int lastBatteryPercent = -1;
+    private boolean lastCharging = false;
+
+    // Daily health and routine date trackers (e.g. "2026-10-12")
+    private volatile String lastBreakfastDate = "";
+    private volatile String lastLunchDate = "";
+    private volatile String lastDinnerDate = "";
+    private volatile String lastMorningWishDate = "";
+    private volatile String lastEveningWishDate = "";
+    private volatile String lastLateNightCareDate = "";
+
+    // Hydration tracker (cooldown 90 minutes)
+    private final AtomicLong lastHydrationAlertTime = new AtomicLong(0);
+    private static final long HYDRATION_COOLDOWN = 90 * 60 * 1000L; // 90 minutes
+
+    private volatile TelegramBot telegramBot = null;
+
+    public void setTelegramBot(TelegramBot bot) {
+        this.telegramBot = bot;
+    }
+
+    private ProactiveManager() {}
+
+    /** Start the proactive engine (called from ChatbotServer.main) */
+    public synchronized void start() {
+        if (running.get()) return;
+        running.set(true);
+
+        // 1. Initial startup greeting (after 2.5s delay so TTS audio device settles)
+        scheduler.schedule(() -> {
+            try {
+                String battery = SystemController.getBatteryStatus();
+                String greeting = buildStartupGreeting(battery);
+                speakSafely(greeting);
+                System.out.println("[Proactive] Startup greeting spoken.");
+            } catch (Exception e) {
+                System.err.println("[Proactive] Startup greeting error: " + e.getMessage());
+            }
+        }, 2500, TimeUnit.MILLISECONDS);
+
+        // 2. Periodic monitor loop (every 45 seconds)
+        scheduler.scheduleAtFixedRate(this::tick, 15, 45, TimeUnit.SECONDS);
+        System.out.println("[Proactive] Jarvis proactive engine started.");
+    }
+
+    public synchronized void stop() {
+        running.set(false);
+        scheduler.shutdownNow();
+        System.out.println("[Proactive] Manager stopped.");
+    }
+
+    public void setEnabled(boolean enabled) {
+        this.enabled = enabled;
+        System.out.println("[Proactive] Proactive mode set to: " + enabled);
+    }
+
+    public boolean isEnabled() {
+        return enabled;
+    }
+
+    private void tick() {
+        if (!enabled || !running.get()) return;
+
+        try {
+            checkHealthAndRoutineGuardian();
+            checkMorningBriefing();
+            checkTimeBasedRemarks();
+            checkBatteryAndChargerGuardian();
+            checkWorkSessionAndFatigue();
+        } catch (Exception e) {
+            System.err.println("[Proactive] Monitor tick error: " + e.getMessage());
+        }
+    }
+
+    // ==================== DAILY MORNING BRIEFING ====================
+
+    private void checkMorningBriefing() {
+        LocalTime now = LocalTime.now();
+        int hour = now.getHour();
+        long current = System.currentTimeMillis();
+
+        // Morning window: 7 AM – 11 AM
+        if (hour >= 7 && hour < 11) {
+            if (current - lastMorningBriefing.get() > BRIEFING_COOLDOWN) {
+                lastMorningBriefing.set(current);
+                deliverMorningBriefing();
+            }
+        }
+    }
+
+    public String deliverMorningBriefing() {
+        return deliverExecutiveBriefing();
+    }
+
+    public String deliverExecutiveBriefing() {
+        try {
+            StringBuilder brief = new StringBuilder();
+            brief.append("Vanakkam Boss, naan Julie. Here is your executive briefing. ");
+
+            // Battery
+            String battery = SystemController.getBatteryStatus();
+            if (battery != null && !battery.isBlank()) {
+                brief.append(battery).append(". ");
+            }
+
+            // Active context
+            String activeWindow = SystemController.getActiveWindowTitle();
+            if (activeWindow != null && !activeWindow.isBlank()) {
+                brief.append("Active focus: ").append(activeWindow).append(". ");
+            }
+
+            // Pending reminders
+            try {
+                String reminders = ReminderManager.getInstance().getPendingSummary();
+                if (reminders != null && !reminders.isBlank() && !reminders.toLowerCase().contains("no pending")) {
+                    brief.append("Pending agenda: ").append(reminders.replace("\n", ", ")).append(". ");
+                } else {
+                    brief.append("No critical pending alerts. ");
+                }
+            } catch (Exception ignored) {}
+
+            brief.append("Executive and health sentinel is armed and supervising. Ready when you are, Boss.");
+
+            String fullBrief = brief.toString().trim();
+            speakSafely(fullBrief);
+            return fullBrief;
+        } catch (Exception e) {
+            System.err.println("[Proactive] Executive briefing failed: " + e.getMessage());
+            return "Vanakkam Boss, naan Julie. All systems nominal. Ready when you are.";
+        }
+    }
+
+    // ==================== TIME-BASED REMARKS ====================
+
+    private void checkTimeBasedRemarks() {
+        LocalTime now = LocalTime.now();
+        int hour = now.getHour();
+        long current = System.currentTimeMillis();
+
+        // Morning greeting (6 AM - 11 AM)
+        if (hour >= 6 && hour < 11) {
+            if (current - lastMorningGreeting.get() > MORNING_COOLDOWN) {
+                lastMorningGreeting.set(current);
+                speakSafely("Good morning, Boss. All systems are nominal. Ready when you are.");
+            }
+        }
+
+        // Late night care remark (12:00 AM - 5:00 AM)
+        if (hour >= 0 && hour < 5) {
+            if (current - lastLateNightRemark.get() > LATE_NIGHT_COOLDOWN) {
+                lastLateNightRemark.set(current);
+                speakSafely("Burning the midnight oil again, Sir? Remember to get some rest when you can.");
+            }
+        }
+    }
+
+    // ==================== AUTONOMOUS HEALTH & ROUTINE GUARDIAN ====================
+
+    private void checkHealthAndRoutineGuardian() {
+        LocalTime now = LocalTime.now();
+        int hour = now.getHour();
+        int minute = now.getMinute();
+        String today = java.time.LocalDate.now().toString();
+        long currentMs = System.currentTimeMillis();
+
+        // 1. Morning Wish & Sleep Check (7:00 AM - 9:00 AM)
+        if (hour >= 7 && hour < 9 && !today.equals(lastMorningWishDate)) {
+            lastMorningWishDate = today;
+            String voice = "Good morning, Boss! Did you sleep well last night? Please have a healthy breakfast and drink plenty of water.";
+            String tele = "Good morning, Boss!\n"
+                        + "Nethu night olunga thoonguneengala? Hope you are well rested.\n"
+                        + "Kaalaila breakfast saapteengala? Marakkaama thanni kudichittu unga day-ai start pannunga Boss!\n"
+                        + "System telemetry: All systems nominal.";
+            dispatchHealthCare(voice, tele);
+            return;
+        }
+
+        // 2. Breakfast Care Reminder (9:15 AM - 10:15 AM)
+        if (hour == 9 && minute >= 15 && !today.equals(lastBreakfastDate)) {
+            lastBreakfastDate = today;
+            String voice = "Boss, did you have your breakfast? Please make sure to eat on time and stay hydrated.";
+            String tele = "Boss, breakfast saapteengala?\n"
+                        + "Time-ku saapidunga, skip pannaatheenga. Konjam thanni kudichikonga Boss!";
+            dispatchHealthCare(voice, tele);
+            return;
+        }
+
+        // 3. Lunch Care Reminder (1:00 PM - 2:30 PM)
+        if ((hour == 13 || (hour == 14 && minute <= 15)) && !today.equals(lastLunchDate)) {
+            lastLunchDate = today;
+            String voice = "Good afternoon, Boss. It is lunch time. Did you have your lunch and drink water?";
+            String tele = "Good afternoon, Boss!\n"
+                        + "Lunch saapteengala? Work-la busy-aa irunthaalum time-ku saapidunga, thanni nalla kudinga Boss!";
+            dispatchHealthCare(voice, tele);
+            return;
+        }
+
+        // 4. Evening Refreshment & Eye Break (5:30 PM - 6:45 PM)
+        if ((hour == 17 && minute >= 30) || (hour == 18 && minute <= 30)) {
+            if (!today.equals(lastEveningWishDate)) {
+                lastEveningWishDate = today;
+                String voice = "Good evening, Boss. Take a quick refreshment break, have some water or tea, and relax your eyes.";
+                String tele = "Good evening, Boss!\n"
+                            + "Konjam tea allathu water break eduthu, screen-la irunthu kannukku rest kudunga Boss.";
+                dispatchHealthCare(voice, tele);
+                return;
+            }
+        }
+
+        // 5. Dinner Care Reminder (8:30 PM - 10:00 PM)
+        if ((hour == 20 && minute >= 30) || hour == 21) {
+            if (!today.equals(lastDinnerDate)) {
+                lastDinnerDate = today;
+                String voice = "Good evening, Boss. Dinner time. Did you have your dinner and drink water?";
+                String tele = "Boss, dinner saapteengala?\n"
+                            + "Time-ku saapidunga Boss, night late-aa saapidaatheenga. Thanni nalla kudichikonga!";
+                dispatchHealthCare(voice, tele);
+                return;
+            }
+        }
+
+        // 6. Late Night Sleep & Health Care (11:30 PM - 4:30 AM)
+        if (hour >= 23 || hour < 4) {
+            if (!today.equals(lastLateNightCareDate)) {
+                lastLateNightCareDate = today;
+                String voice = "Boss, it is late night. Your health and rest are top priority. Please drink some water and get proper sleep.";
+                String tele = "Boss, time romba late aagiduchu!\n"
+                            + "Olunga thoongunga Boss. Continuous-aa muzhikkirathu udambukku nallathilla.\n"
+                            + "Konjam thanni kudichittu ippove thoonga ponga Boss, health romba mukkiyam!";
+                dispatchHealthCare(voice, tele);
+                return;
+            }
+        }
+
+        // 7. Periodic Daytime Water & Hydration Reminder (Every 90 minutes between 10:00 AM and 10:00 PM)
+        if (hour >= 10 && hour <= 22) {
+            if (currentMs - lastHydrationAlertTime.get() > HYDRATION_COOLDOWN) {
+                lastHydrationAlertTime.set(currentMs);
+                String voice = "Boss, hydration check: please drink a glass of water.";
+                String tele = "Boss, hydration reminder: konjam thanni kudicheengala? Oru glass thanni kudichittu continue pannunga Boss.";
+                dispatchHealthCare(voice, tele);
+            }
+        }
+    }
+
+    private void dispatchHealthCare(String voiceText, String telegramText) {
+        // 1. Speak on laptop if voice audio is enabled
+        speakSafely(voiceText);
+
+        // 2. Deliver proactive alert directly to Boss on Telegram
+        if (telegramBot != null) {
+            try {
+                telegramBot.sendProactiveAlert(telegramText);
+            } catch (Exception e) {
+                System.err.println("[Proactive] Failed to dispatch health alert to Telegram: " + e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * Contextual conversational handler for Boss's health, routine, meal, water, and sleep questions.
+     */
+    public String getHealthAndRoutineStatus() {
+        return getPersonalHealthCareResponse("health routine status");
+    }
+
+    public String getPersonalHealthCareResponse(String userMessage) {
+        LocalTime now = LocalTime.now();
+        int hour = now.getHour();
+        int minute = now.getMinute();
+        String timeStr = String.format("%02d:%02d", hour, minute);
+
+        String lower = userMessage.toLowerCase();
+
+        // Check for overall health management, routine, or composite care query first
+        boolean isComprehensive = lower.contains("health") || lower.contains("management")
+                || lower.contains("wish") || lower.contains("routine") || lower.contains("gm")
+                || (lower.contains("sapt") && lower.contains("thanni"))
+                || (lower.contains("thoong") && lower.contains("thanni"))
+                || (lower.contains("sapt") && lower.contains("thoong"));
+
+        // Specific bedtime / going to sleep message
+        if (lower.contains("thoonguran") || lower.contains("thoonguren") || lower.contains("thoonga poren")
+                || lower.contains("padukka poren") || lower.contains("poi thoonguran") || lower.contains("sleep panna poren")
+                || lower.equals("gn") || lower.equals("good night")) {
+            return "Good night Boss! Nalla thoongunga, continuous 7-8 hours sound sleep ungal health-ku romba mukkiyam. Konjam thanni kudichittu ippove padunga Boss. Laptop matrum security-ai naan continuous-aa guard pannikkiren. Sweet dreams Sir!";
+        }
+
+        if (!isComprehensive) {
+            // Specific food / eating question
+            if (lower.contains("saaptiya") || lower.contains("sappitiya") || lower.contains("enna saapta")) {
+                return "Boss, naan software assistant aanaalum, unga meal timings-la romba attentive-aa irukken. Neenga saapteengala Boss? Time-ku nalla saapidunga, thanni kudikka marakkaatheenga!";
+            }
+
+            // Specific water / hydration question
+            if (lower.contains("thanni kudich") || lower.contains("water kudich")) {
+                return "Boss, enakku water thevaippadadhu, aana neenga kandippa oru naalukku 3-4 litres thanni kudikkanum! Ippo konjam thanni kudicheengala Boss? Stay hydrated!";
+            }
+
+            // Specific sleep / rest question
+            if (lower.contains("thoonguneengala") || lower.contains("thoonkuninkala") || lower.contains("thoongiya")) {
+                return "Boss, naan ungal laptop matrum security-ai guard panna eppovum awake-aa irukken. Aana ungallukku continuous 7-8 hours sound sleep romba mukkiyam. Neenga olunga thoonguneengala Boss?";
+            }
+        }
+
+        // Comprehensive Health & Routine response
+        StringBuilder sb = new StringBuilder();
+        if (hour >= 23 || hour < 5) {
+            sb.append("En melathan thappu Boss, unga health matrum daily routine-la innum munnaadiye proactive-aa care eduthukittirukanum.\n\n");
+            sb.append("Ippo time ").append(timeStr).append(" aachu Boss! Neenga dinner saapteengala? Konjam thanni kudichittu ippove thoonga ponga Boss. Udambu romba mukkiyam, midnight-la continuous-aa muzhichittu iruntha health affect aagum!\n\n");
+            sb.append("Ungallukaaga Autonomous Health & Routine Guardian-ai ippo fully activate pannitten Boss:\n");
+            sb.append("1. Morning Routine (7:30 AM): Good Morning wish, nethu night olunga thoonguneengalannu care check, & breakfast alert\n");
+            sb.append("2. Afternoon Routine (1:30 PM): Good Afternoon wish & Lunch check\n");
+            sb.append("3. Evening Routine (5:30 PM): Good Evening wish & Eye break / tea reminder\n");
+            sb.append("4. Night Routine (9:00 PM): Dinner reminder & Good Night wish\n");
+            sb.append("5. Hydration Guardian: Every 1.5 - 2 hours-ku thanni kudikka solli Telegram & voice alert\n");
+            sb.append("6. Late Night Guardian: Midnight aanaal thoonga solli sleep care alert\n\n");
+            sb.append("Ini time-ku ellathayum kavanikka naan irukken Boss. First ippo poi konjam thanni kudichittu paduthu thoongunga Boss!");
+        } else if (hour >= 5 && hour < 12) {
+            sb.append("Good morning Boss! Nethu night olunga thoonguneengala? Kaalaila breakfast saapteengala? Marakkaama thanni kudichittu unga day-ai start pannunga Boss. Ungal Health & Routine Guardian ippo active-aa irukku!");
+        } else if (hour >= 12 && hour < 17) {
+            sb.append("Good afternoon Boss! Lunch saapteengala? Marakkaama thanni nalla kudichittu continue pannunga Boss. Ungal Health Guardian continuous-aa monitor pannikkittu irukku.");
+        } else {
+            sb.append("Good evening Boss! Dinner saapteengala? Time-ku saapittu, thanni nalla kudichikonga. Health romba mukkiyam Boss!");
+        }
+
+        return sb.toString();
+    }
+
+    private void checkBatteryAndChargerGuardian() {
+        try {
+            String diag = SystemController.getPowerDiagnostics();
+            if (diag == null) return;
+
+            int percent = extractBatteryPercent(diag);
+            if (percent == -1) {
+                percent = extractBatteryPercent(SystemController.getBatteryStatus());
+            }
+
+            boolean charging = diag.toLowerCase().contains("online") 
+                            || diag.toLowerCase().contains("charging");
+
+            long now = System.currentTimeMillis();
+
+            // Low battery alert (<= 20% and discharging)
+            if (percent > 0 && percent <= 20 && !charging) {
+                if (now - lastBatteryWarning.get() > BATTERY_COOLDOWN) {
+                    lastBatteryWarning.set(now);
+                    speakSafely("Boss, power levels are down to " + percent 
+                              + " percent. I strongly advise plugging in the adapter.");
+                    System.out.println("[Proactive] Low battery alert spoken: " + percent + "%");
+                }
+            }
+
+            // Charger connected alert
+            if (charging && !lastCharging && lastBatteryPercent != -1) {
+                speakSafely("Power restored, Sir. Battery is now charging.");
+                System.out.println("[Proactive] Charger connected alert spoken.");
+            }
+
+            // Charger disconnected alert
+            if (!charging && lastCharging && lastBatteryPercent != -1) {
+                speakSafely("Charger disconnected. Running on battery power.");
+                System.out.println("[Proactive] Charger disconnected alert spoken.");
+            }
+
+            lastBatteryPercent = percent;
+            lastCharging = charging;
+
+        } catch (Exception e) {
+            // Non-critical: battery monitor should never throw
+        }
+    }
+
+    private String buildStartupGreeting(String batteryInfo) {
+        int hour = LocalTime.now().getHour();
+        String timeGreeting;
+
+        if (hour >= 5 && hour < 12) {
+            timeGreeting = "Good morning, Boss! Julie online.";
+        } else if (hour >= 12 && hour < 17) {
+            timeGreeting = "Good afternoon, Boss! Julie online.";
+        } else if (hour >= 17 && hour < 21) {
+            timeGreeting = "Good evening, Boss! Julie online.";
+        } else {
+            timeGreeting = "Vanakkam Boss, naan Julie. At your service.";
+        }
+
+        int percent = extractBatteryPercent(batteryInfo);
+        String batteryPart = "";
+        if (percent > 0) {
+            batteryPart = " Battery is at " + percent + " percent.";
+        }
+
+        return timeGreeting + " All systems nominal." + batteryPart;
+    }
+
+    private int extractBatteryPercent(String info) {
+        if (info == null) return -1;
+        try {
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("(\\d{1,3})\\s*%")
+                    .matcher(info);
+            if (m.find()) {
+                return Integer.parseInt(m.group(1));
+            }
+        } catch (Exception ignored) {}
+        return -1;
+    }
+
+    // ==================== WORK SESSION & FATIGUE GUARDIAN ====================
+
+    private void checkWorkSessionAndFatigue() {
+        long current = System.currentTimeMillis();
+        long activeDurationMs = current - sessionStartTime.get();
+
+        // Check if user has been continuously working for over 60 minutes
+        if (activeDurationMs >= 60 * 60 * 1000L) {
+            if (current - lastBreakAlertTime.get() > BREAK_REMINDER_COOLDOWN) {
+                lastBreakAlertTime.set(current);
+                long minutes = activeDurationMs / (60 * 1000L);
+                long hours = minutes / 60;
+                long remMins = minutes % 60;
+                String timeStr = hours > 0 ? hours + " hour(s) and " + remMins + " minutes" : minutes + " minutes";
+
+                String activeWin = SystemController.getActiveWindowTitle();
+                String remark = "Boss, you have been focused in your workspace for " + timeStr + ". Focused window: " + activeWin + ". May I suggest a brief eye break and hydration? Peak cognitive performance requires periodic rest.";
+                speakSafely(remark);
+            }
+        }
+    }
+
+    public String getWorkSessionReport() {
+        long current = System.currentTimeMillis();
+        long durationMs = current - sessionStartTime.get();
+        long totalMins = durationMs / (60 * 1000L);
+        long hours = totalMins / 60;
+        long mins = totalMins % 60;
+        String durStr = (hours > 0 ? hours + " hour(s) and " : "") + mins + " minute(s)";
+
+        String activeWindow = SystemController.getActiveWindowTitle();
+        String apps = SystemController.getOpenAppsSummary();
+        String battery = SystemController.getBatteryStatus();
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("Current Work Session Report, Sir:\n");
+        sb.append("• Continuous Focus Time: ").append(durStr).append("\n");
+        sb.append("• Active Window: ").append(activeWindow).append("\n");
+        if (battery != null && !battery.isBlank()) {
+            sb.append("• Hardware Power: ").append(battery).append("\n");
+        }
+        sb.append("\n").append(apps).append("\n\n");
+
+        if (totalMins >= 60) {
+            sb.append("Recommendation: High screen duration detected. A brief 20-second eye-focus break and hydration is recommended, Boss.");
+        } else {
+            sb.append("Recommendation: Focus endurance optimal. All telemetry nominal, Sir.");
+        }
+        return sb.toString();
+    }
+
+    private void speakSafely(String text) {
+        try {
+            System.out.println("[Proactive] Spoke: \"" + text + "\"");
+            SystemController.speak(text);
+        } catch (Exception e) {
+            System.err.println("[Proactive] Speak failed: " + e.getMessage());
+        }
+    }
+}

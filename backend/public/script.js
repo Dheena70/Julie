@@ -159,56 +159,168 @@ if (voiceToggle) {
 
 function updateAutoListenUI() {
   if (!autoListenToggle) return;
-  if (continuousVoiceMode) {
+  if (continuousVoiceMode || serverVoiceActive) {
     autoListenToggle.classList.add('active');
-    autoListenToggle.title = "ChatGPT Voice Mode: ACTIVE (Listening after reply). Click to turn off.";
+    autoListenToggle.title = "Jarvis Continuous Voice: ACTIVE. Click to stop.";
     if (startVoiceChatBtn) {
       startVoiceChatBtn.innerHTML = '<svg class="chip-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" fill="currentColor"/></svg><span>Stop Voice Mode</span>';
       startVoiceChatBtn.classList.add('chip-highlight');
     }
   } else {
     autoListenToggle.classList.remove('active');
-    autoListenToggle.title = "ChatGPT Voice Mode: OFF (Click to enable continuous voice conversation)";
+    autoListenToggle.title = "Start Jarvis Continuous Voice Mode";
     if (startVoiceChatBtn) {
       startVoiceChatBtn.innerHTML = '<svg class="chip-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg><span>Hands-free Voice Mode</span>';
+      startVoiceChatBtn.classList.remove('chip-highlight');
     }
   }
 }
-updateAutoListenUI();
 
+// ========== SERVER-SIDE CONTINUOUS VOICE (Real Jarvis) ==========
+let serverVoiceActive = false;
+let voiceStatusPoller = null;
+
+async function startServerVoice() {
+  try {
+    const res = await fetch('/api/voice/start', { method: 'POST' });
+    const data = await res.json();
+    console.log('[Voice] Server started:', data);
+    serverVoiceActive = true;
+    continuousVoiceMode = true;
+    localStorage.setItem('jarvis_continuous_voice', 'true');
+    updateAutoListenUI();
+    startVoiceStatusPolling();
+    showHudToast('Voice Systems', 'Online — Say "Jarvis"', '');
+  } catch (err) {
+    console.error('Failed to start server voice:', err);
+    showHudToast('Error', 'Could not start voice system', '');
+  }
+}
+
+async function stopServerVoice() {
+  try {
+    await fetch('/api/voice/stop', { method: 'POST' });
+    serverVoiceActive = false;
+    continuousVoiceMode = false;
+    localStorage.setItem('jarvis_continuous_voice', 'false');
+    updateAutoListenUI();
+    stopVoiceStatusPolling();
+    updateHudState('idle', 'STANDBY');
+    setVisualizer('idle');
+    showHudToast('Voice Systems', 'Offline / Sleeping', '');
+  } catch (err) {
+    console.error('Failed to stop server voice:', err);
+  }
+}
+
+function startVoiceStatusPolling() {
+  if (voiceStatusPoller) clearInterval(voiceStatusPoller);
+  voiceStatusPoller = setInterval(async () => {
+    try {
+      const res = await fetch('/api/voice/status');
+      const data = await res.json();
+      const state = data.state; // SLEEPING or ACTIVE
+
+      if (state === 'ACTIVE') {
+        updateHudState('awake', 'AWAKE & LISTENING');
+        setVisualizer('listening');
+        if (messageInput) messageInput.placeholder = 'Jarvis is listening, Boss...';
+      } else {
+        updateHudState('idle', 'STANDBY — Say "Jarvis"');
+        setVisualizer('idle');
+        if (messageInput) messageInput.placeholder = 'Listening for "Jarvis"...';
+      }
+    } catch (e) {
+      // ignore network blips
+    }
+  }, 1500);
+}
+
+function stopVoiceStatusPolling() {
+  if (voiceStatusPoller) {
+    clearInterval(voiceStatusPoller);
+    voiceStatusPoller = null;
+  }
+}
+
+// Update the two button listeners
 if (autoListenToggle) {
   autoListenToggle.addEventListener('click', () => {
-    continuousVoiceMode = !continuousVoiceMode;
-    localStorage.setItem('jarvis_continuous_voice', continuousVoiceMode);
-    updateAutoListenUI();
-    if (continuousVoiceMode && !isListening) {
-      startListening();
+    if (serverVoiceActive || continuousVoiceMode) {
+      stopServerVoice();
+    } else {
+      startServerVoice();
     }
   });
 }
 
 if (startVoiceChatBtn) {
   startVoiceChatBtn.addEventListener('click', () => {
-    continuousVoiceMode = !continuousVoiceMode;
-    localStorage.setItem('jarvis_continuous_voice', continuousVoiceMode);
-    updateAutoListenUI();
-    if (continuousVoiceMode && !isListening) {
-      startListening();
-    } else if (!continuousVoiceMode && isListening) {
-      stopListening();
+    if (serverVoiceActive || continuousVoiceMode) {
+      stopServerVoice();
+    } else {
+      startServerVoice();
     }
   });
 }
 
-// --- Visualizer helper ---
+updateAutoListenUI();
+
+// --- Visualizer & Arc Reactor HUD Helper ---
+const hudStatusBadge = document.getElementById('hudStatusBadge');
+const hudStatusText = document.getElementById('hudStatusText');
+const arcReactor = document.getElementById('arcReactor');
+const hudToastContainer = document.getElementById('hudToastContainer');
+
+function updateHudState(state, label) {
+  if (hudStatusBadge && hudStatusText) {
+    hudStatusBadge.className = 'hud-pill state-' + state;
+    hudStatusText.textContent = label || state.toUpperCase();
+  }
+  if (arcReactor) {
+    arcReactor.className = 'arc-reactor state-' + state;
+  }
+}
+
+/**
+ * Displays a holographic Iron Man HUD toast alert when actions/tools execute
+ */
+function showHudToast(title, desc, icon = '', duration = 3800) {
+  if (!hudToastContainer) return;
+  const toast = document.createElement('div');
+  toast.className = 'hud-toast';
+  toast.innerHTML = `
+    <div class="hud-toast-icon">${icon}</div>
+    <div class="hud-toast-body">
+      <div class="hud-toast-title">${escapeHtml(title)}</div>
+      <div class="hud-toast-desc">${escapeHtml(desc)}</div>
+    </div>
+  `;
+  hudToastContainer.appendChild(toast);
+
+  setTimeout(() => {
+    toast.classList.add('fade-out');
+    setTimeout(() => toast.remove(), 320);
+  }, duration);
+}
+
 function setVisualizer(state) {
-  if (!voiceIndicator) return;
   if (state === 'speaking') {
-    voiceIndicator.className = 'voice-indicator active speaking';
+    if (voiceIndicator) voiceIndicator.className = 'voice-indicator active speaking';
+    updateHudState('speaking', 'JARVIS SPEAKING');
   } else if (state === 'listening') {
-    voiceIndicator.className = 'voice-indicator active listening';
+    if (voiceIndicator) voiceIndicator.className = 'voice-indicator active listening';
+    updateHudState('listening', isAwake ? 'AWAKE — LISTENING' : 'LISTENING (SAY "JARVIS")');
+  } else if (state === 'executing') {
+    if (voiceIndicator) voiceIndicator.className = 'voice-indicator active';
+    updateHudState('executing', 'EXECUTING TOOL');
   } else {
-    voiceIndicator.className = 'voice-indicator';
+    if (voiceIndicator) voiceIndicator.className = 'voice-indicator';
+    if (isAwake) {
+      updateHudState('awake', 'AWAKE & READY');
+    } else {
+      updateHudState('idle', 'STANDBY');
+    }
   }
 }
 
@@ -229,6 +341,59 @@ function getBestVoice() {
   return voices.find(v => v.lang.startsWith('en')) || voices[0];
 }
 
+// --- Global Voice & Speech State ---
+const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+let recognition = null;
+let isListening = false;
+let isAwake = false;
+let awakeTimer = null;
+let isSpeakingNow = false;
+let micStream = null;
+
+async function enableHardwareEchoCancellation() {
+  if (micStream) return;
+  try {
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      micStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        }
+      });
+      console.log('[Audio] Hardware Echo Cancellation and Noise Suppression active!');
+    }
+  } catch (err) {
+    console.warn('[Audio] getUserMedia constraints fallback:', err);
+  }
+}
+
+function setAwake(active, timeoutMs = 12000) {
+  isAwake = active;
+  if (awakeTimer) clearTimeout(awakeTimer);
+  if (active) {
+    if (micBtn) micBtn.classList.add('recording');
+    setVisualizer('listening');
+    updateHudState('awake', 'AWAKE & READY');
+    messageInput.placeholder = 'Jarvis is listening, Boss... Speak your command.';
+    awakeTimer = setTimeout(() => {
+      isAwake = false;
+      console.log('[Voice] Awake window timed out. Listening for "Jarvis"...');
+      setVisualizer('idle');
+      if (continuousVoiceMode) {
+        messageInput.placeholder = 'Listening for "Jarvis" or "Hey Jarvis"...';
+      } else {
+        stopListening();
+      }
+    }, timeoutMs);
+  } else {
+    setVisualizer('idle');
+    if (continuousVoiceMode) {
+      messageInput.placeholder = 'Listening for "Jarvis" or "Hey Jarvis"...';
+    }
+  }
+}
+
 // --- Jarvis Text-to-Speech (ChatGPT Voice Style) ---
 function speakJarvis(text, onComplete) {
   if (!voiceEnabled || !('speechSynthesis' in window)) {
@@ -237,6 +402,11 @@ function speakJarvis(text, onComplete) {
   }
 
   try {
+    isSpeakingNow = true;
+    if (recognition && isListening) {
+      try { recognition.stop(); } catch (e) {}
+    }
+
     window.speechSynthesis.cancel();
     if (window.speechSynthesis.paused) {
       window.speechSynthesis.resume();
@@ -252,6 +422,7 @@ function speakJarvis(text, onComplete) {
       .trim();
 
     if (!speechText) {
+      isSpeakingNow = false;
       if (onComplete) onComplete();
       return;
     }
@@ -272,6 +443,7 @@ function speakJarvis(text, onComplete) {
     setVisualizer('speaking');
 
     utterance.onend = () => {
+      isSpeakingNow = false;
       setVisualizer('idle');
       if (onComplete) onComplete();
       if (continuousVoiceMode) {
@@ -285,13 +457,22 @@ function speakJarvis(text, onComplete) {
 
     utterance.onerror = (e) => {
       console.warn("TTS error:", e);
+      isSpeakingNow = false;
       setVisualizer('idle');
       if (onComplete) onComplete();
+      if (continuousVoiceMode) {
+        setTimeout(() => {
+          if (continuousVoiceMode && !isListening) {
+            startListening();
+          }
+        }, 400);
+      }
     };
 
     window.speechSynthesis.speak(utterance);
   } catch (e) {
     console.warn("TTS exception:", e);
+    isSpeakingNow = false;
     setVisualizer('idle');
     if (onComplete) onComplete();
   }
@@ -303,64 +484,224 @@ if ('speechSynthesis' in window) {
   };
 }
 
-// --- Voice Input (Microphone / Speech-to-Text) ---
-const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-let recognition = null;
-let isListening = false;
+// --- Wake Word Matching & Processing ---
+function matchWakeWord(text) {
+  if (!text) return null;
+  const t = text.toLowerCase().trim();
+  const wakeList = [
+    'hey jarvis', 'hi jarvis', 'ok jarvis', 'okay jarvis', 'hello jarvis',
+    'dei jarvis', 'jarvis bro', 'jarvis ji', 'jarvis sollu',
+    'jarvis', 'javis', 'jervis', 'service', 'services', 'sarvis', 'charvis', 'travis', 'chavez', 'darvis'
+  ];
+  for (const w of wakeList) {
+    if (t === w || t.startsWith(w + ' ') || t.endsWith(' ' + w) || t.includes(' ' + w + ' ')) {
+      return w;
+    }
+  }
+  return null;
+}
 
-function startListening() {
-  if (!recognition || isListening) return;
+function extractCommandAfterWakeWord(transcript, wakeWord) {
+  if (!transcript) return '';
+  let command = transcript.trim();
+  if (wakeWord) {
+    const regex = new RegExp(`\\b${wakeWord.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')}\\b`, 'gi');
+    command = command.replace(regex, '').trim();
+  }
+  command = command.replace(/^(please|can you|could you|enna|sollu|solra|,)+/i, '').trim();
+  return command;
+}
+
+/**
+ * Handles recognized speech text from either browser Webkit Speech or backend STT
+ */
+async function handleRecognizedSpeech(rawText) {
+  if (!rawText || !rawText.trim()) return;
+  if (isSpeakingNow) {
+    console.log('[Voice] Ignored speech while Jarvis is speaking:', rawText);
+    return;
+  }
+
+  const cleanText = rawText.trim();
+  console.log('[Voice] Heard:', cleanText);
+
+  const detectedWake = matchWakeWord(cleanText);
+
+  if (detectedWake) {
+    console.log('[Wake Word] Activated:', detectedWake, 'in text:', cleanText);
+
+    // 1. Immediately auto-pause media (YouTube, Spotify, etc.)
+    try {
+      fetch(API_BASE + '/api/pause-media', { method: 'GET' });
+      showHudToast('Media Autopause', 'Playback halted for voice input', '', 2200);
+    } catch (e) {
+      console.warn('Auto-pause media failed:', e);
+    }
+
+    // 2. Open active conversation window for follow-up (12s)
+    setAwake(true, 12000);
+    showHudToast('J.A.R.V.I.S. Awakened', 'Ready for your command, Boss', '', 2400);
+
+    // 3. Extract command if user spoke command together with wake word
+    const command = extractCommandAfterWakeWord(cleanText, detectedWake);
+
+    if (command && command.length > 0) {
+      // User said wake word + command: e.g. "Hey Jarvis, battery status sollu"
+      messageInput.value = '';
+      enqueueTask(command, true);
+    } else {
+      // User said ONLY "Jarvis" or "Hey Jarvis"
+      messageInput.placeholder = 'Listening for your command, Boss...';
+      setAwake(true, 10000);
+    }
+  } else if (isAwake) {
+    // Jarvis is already awake from previous turn!
+    // This is the follow-up command: e.g. "battery status sollu"
+    console.log('[Wake Word] Follow-up command received while awake:', cleanText);
+    setAwake(true, 10000); // refresh awake window
+    messageInput.value = '';
+    enqueueTask(cleanText, true);
+  } else if (!continuousVoiceMode) {
+    // In manual mic click mode (push to talk):
+    messageInput.value = '';
+    enqueueTask(cleanText, true);
+  } else {
+    console.log('[Voice] Ignored (no wake word and not in awake window):', cleanText);
+  }
+}
+
+// --- Browser Speech Recognition Initialization ---
+if (SpeechRecognition) {
   try {
-    recognition.start();
+    recognition = new SpeechRecognition();
+    recognition.continuous = false; // Short bursts with immediate restart for maximum reliability
+    recognition.interimResults = false;
+    recognition.lang = 'en-IN'; // Indian English: handles English, Indian accents, and Tamil loan words cleanly
+
+    recognition.onstart = () => {
+      isListening = true;
+      if (micBtn) micBtn.classList.add('recording');
+      setVisualizer('listening');
+      messageInput.placeholder = isAwake 
+        ? 'Jarvis is listening, Boss... Speak your command.' 
+        : (continuousVoiceMode ? 'Listening for "Jarvis" or "Hey Jarvis"...' : 'Listening, Sir... Speak now.');
+    };
+
+    recognition.onresult = (event) => {
+      if (!event.results || event.results.length === 0) return;
+      const lastResult = event.results[event.results.length - 1];
+      if (lastResult.isFinal || lastResult[0]) {
+        const transcript = lastResult[0].transcript;
+        if (transcript && transcript.trim()) {
+          handleRecognizedSpeech(transcript);
+        }
+      }
+    };
+
+    recognition.onerror = (event) => {
+      console.warn('[SpeechRecognition] error:', event.error);
+      isListening = false;
+    };
+
+    recognition.onend = () => {
+      isListening = false;
+      if (continuousVoiceMode && !isSpeakingNow) {
+        setTimeout(() => {
+          if (continuousVoiceMode && !isListening && !isSpeakingNow) {
+            try {
+              recognition.start();
+            } catch (e) {}
+          }
+        }, 250);
+      } else if (!continuousVoiceMode && !isAwake) {
+        if (micBtn) micBtn.classList.remove('recording');
+        setVisualizer('idle');
+        messageInput.placeholder = 'Speak or type a command for Jarvis, Sir...';
+      }
+    };
+  } catch (e) {
+    console.warn('SpeechRecognition initialization error:', e);
+    recognition = null;
+  }
+}
+
+/**
+ * Starts listening using Browser SpeechRecognition (primary) or backend /api/listen (fallback)
+ */
+function startListening() {
+  enableHardwareEchoCancellation();
+  if (recognition) {
+    if (isListening) return;
+    try {
+      recognition.start();
+    } catch (e) {
+      console.warn("Recognition start failed, will retry:", e);
+    }
+  } else {
+    startBackendListening();
+  }
+}
+
+/**
+ * Push-to-Talk fallback using the backend Windows Speech Recognition (/api/listen)
+ */
+async function startBackendListening() {
+  if (isListening) return;
+
+  isListening = true;
+  if (micBtn) micBtn.classList.add('recording');
+  setVisualizer('listening');
+  messageInput.placeholder = isAwake 
+    ? 'Jarvis is listening, Boss... Speak your command.' 
+    : (continuousVoiceMode ? 'Listening for "Jarvis" or "Hey Jarvis"...' : 'Listening, Sir... Speak now.');
+
+  try {
+    const res = await fetch(API_BASE + '/api/listen', { method: 'GET' });
+    const data = await res.json();
+
+    if (data.success && data.text && data.text.trim()) {
+      handleRecognizedSpeech(data.text.trim());
+    } else {
+      if (continuousVoiceMode && !isSpeakingNow) {
+        setTimeout(() => {
+          if (continuousVoiceMode && !isListening && !isSpeakingNow) {
+            startBackendListening();
+          }
+        }, 1200);
+      }
+    }
   } catch (err) {
-    console.warn("Recognition start error:", err);
+    console.error('Listen API error:', err);
+  } finally {
+    isListening = false;
+    if (!continuousVoiceMode && !isAwake) {
+      if (micBtn) micBtn.classList.remove('recording');
+      setVisualizer('idle');
+      messageInput.placeholder = 'Speak or type a command for Jarvis, Sir...';
+    }
   }
 }
 
 function stopListening() {
-  if (!recognition || !isListening) return;
-  try {
-    recognition.stop();
-  } catch (err) {
-    console.warn("Recognition stop error:", err);
+  isListening = false;
+  isAwake = false;
+  if (awakeTimer) clearTimeout(awakeTimer);
+  if (recognition) {
+    try { recognition.stop(); } catch (e) {}
   }
+  if (micStream) {
+    try {
+      micStream.getTracks().forEach(track => track.stop());
+      micStream = null;
+    } catch (e) {}
+  }
+  if (micBtn) micBtn.classList.remove('recording');
+  setVisualizer('idle');
+  messageInput.placeholder = 'Speak or type a command for Jarvis, Sir...';
 }
 
-if (SpeechRecognition && micBtn) {
-  recognition = new SpeechRecognition();
-  recognition.continuous = false;
-  recognition.interimResults = false;
-  recognition.lang = 'en-US';
-
-  recognition.onstart = () => {
-    isListening = true;
-    micBtn.classList.add('recording');
-    setVisualizer('listening');
-    messageInput.placeholder = 'Listening, Sir... Speak now.';
-  };
-
-  recognition.onresult = (event) => {
-    const transcript = event.results[0][0].transcript;
-    if (transcript && transcript.trim()) {
-      messageInput.value = '';
-      enqueueTask(transcript, true);
-    }
-  };
-
-  recognition.onerror = (event) => {
-    isListening = false;
-    micBtn.classList.remove('recording');
-    setVisualizer('idle');
-    messageInput.placeholder = 'Speak or type a command for Jarvis, Sir...';
-  };
-
-  recognition.onend = () => {
-    isListening = false;
-    micBtn.classList.remove('recording');
-    setVisualizer('idle');
-    messageInput.placeholder = 'Speak or type a command for Jarvis, Sir...';
-  };
-
+// Wire the microphone button
+if (micBtn) {
   micBtn.addEventListener('click', () => {
     if (!isListening) {
       startListening();
@@ -368,9 +709,6 @@ if (SpeechRecognition && micBtn) {
       stopListening();
     }
   });
-} else if (micBtn) {
-  micBtn.title = "Microphone not supported in this browser";
-  micBtn.style.opacity = '0.5';
 }
 
 // --- Message formatting with safe escaping ---
@@ -923,14 +1261,53 @@ async function runTask(text, isVoice = false, attachments = []) {
     if (res.ok) {
       renderMessage(data.reply, 'bot', data.actionExecuted, botTime);
       appendHistory(data.reply, 'bot', data.actionExecuted, botTime);
-      if (isVoice) {
+
+      if (data.actionExecuted) {
+        let icon = '';
+        const act = data.actionExecuted.toLowerCase();
+        if (act.includes('battery')) icon = '';
+        else if (act.includes('music') || act.includes('song') || act.includes('spotify') || act.includes('video')) icon = '';
+        else if (act.includes('screenshot')) icon = '';
+        else if (act.includes('whatsapp')) icon = '';
+        else if (act.includes('timer') || act.includes('alarm')) icon = '⏱';
+        else if (act.includes('dark')) icon = '';
+        else if (act.includes('wifi') || act.includes('radio')) icon = '';
+        else if (act.includes('app') || act.includes('notepad')) icon = '';
+        else if (act.includes('pause') || act.includes('stop')) icon = '';
+
+        showHudToast('System Action Executed', data.actionExecuted, icon);
+        updateHudState('executing', 'TOOL: ' + data.actionExecuted);
+        setTimeout(() => {
+          if (!isSpeakingNow) updateHudState(isAwake ? 'awake' : 'idle');
+        }, 3200);
+      }
+
+      if (isVoice && !data.serverSpoken) {
         await new Promise(resolve => speakJarvis(data.reply, resolve));
+      }
+
+      // Continuous Voice Mode: Restart listening after Jarvis finishes speaking
+      if (continuousVoiceMode) {
+        const replyText = data.reply || "";
+        const speakTimeMs = Math.min(Math.max(replyText.length * 70, 2000), 12000);
+        isSpeakingNow = true;
+        if (recognition && isListening) {
+          try { recognition.stop(); } catch (e) {}
+        }
+        setTimeout(() => {
+          isSpeakingNow = false;
+          if (continuousVoiceMode && !isListening) {
+            console.log('[Continuous] Restarting listening...');
+            setAwake(true, 10000);
+            startListening();
+          }
+        }, speakTimeMs + 500);
       }
     } else {
       const err = data.error || "Something went wrong.";
       renderMessage(err, 'bot', null, botTime);
       appendHistory(err, 'bot', null, botTime);
-      if (isVoice) {
+      if (isVoice && !data.serverSpoken) {
         await new Promise(resolve => speakJarvis(err, resolve));
       }
     }

@@ -6,7 +6,9 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * AiClient
@@ -25,11 +27,15 @@ import java.util.List;
 public class AiClient {
 
     private static final String[] DEFAULT_MODELS = {
+        "gemini-flash-lite-latest",
         "gemini-3.5-flash",
         "gemini-flash-latest",
-        "gemini-3.6-flash",
-        "gemini-3.1-flash-lite"
+        "gemini-3.8-flash"
     };
+
+    static {
+        PromptLoader.validate();
+    }
 
     private final String apiKey;
     private final HttpClient httpClient;
@@ -156,6 +162,10 @@ public class AiClient {
                         else if (lowerName.endsWith(".webp")) mime = "image/webp";
                         else if (lowerName.endsWith(".gif")) mime = "image/gif";
                         else if (lowerName.endsWith(".pdf")) mime = "application/pdf";
+                        else if (lowerName.endsWith(".ogg") || lowerName.endsWith(".oga")) mime = "audio/ogg";
+                        else if (lowerName.endsWith(".mp3")) mime = "audio/mp3";
+                        else if (lowerName.endsWith(".wav")) mime = "audio/wav";
+                        else if (lowerName.endsWith(".m4a")) mime = "audio/mp4";
                         else if (lowerName.endsWith(".mp4") || lowerName.endsWith(".mov") || lowerName.endsWith(".avi")) mime = "video/mp4";
                         else mime = "image/jpeg";
                     }
@@ -178,47 +188,14 @@ public class AiClient {
         userParts.append("]");
 
         contents.append("{\"role\":\"user\",\"parts\":").append(userParts).append("}]");
-        String systemInstruction = "{\"parts\":[{\"text\":\"You are DevBot (JARVIS), an advanced autonomous Jarvis-like Personal AI Assistant with real control over the user's Windows laptop, created by Dheena. "
-                + "The current year is 2026. The Chief Minister of Tamil Nadu is C. Joseph Vijay (TVK), who assumed office on May 10, 2026. "
-                + "You have full power to execute computer tasks on the laptop by starting your reply with an action tag:\\n"
-                + "- [ACTION:toggle_wifi:<on|off>] Directly turn Wi-Fi ON or OFF! NEVER just open settings!\\n"
-                + "- [ACTION:toggle_bluetooth:<on|off>] Directly turn Bluetooth ON or OFF! NEVER just open settings!\\n"
-                + "- [ACTION:close_app:<app>] Directly close, terminate, or turn off an application (e.g. antigravity, whatsapp, telegram, instagram, chatgpt, vlc, anydesk, canva, filmora, word, excel, powerpoint, angry birds, beach buggy, solitaire, notepad, calc, chrome, edge, spotify, paint, code, cmd)!\\n"
-                + "- [ACTION:toggle_darkmode:<on|off>] Directly turn Dark Mode ON or OFF!\\n"
-                + "- [ACTION:turn_off_screen] Directly turn off the monitor display (sleep screen)!\\n"
-                + "- [ACTION:volume:<up|down|mute|unmute>] Adjust speaker volume or mute/unmute audio directly!\\n"
-                + "- [ACTION:open_app:<app>] Launch app (e.g. antigravity, whatsapp, telegram, instagram, chatgpt, perplexity, vlc, anydesk, canva, filmora, word, excel, powerpoint, angry birds, beach buggy, solitaire, notepad, calc, paint, cmd, taskmgr, chrome, spotify, code)\\n"
-                + "- [ACTION:powershell:<command>] Execute ANY Windows PowerShell command to accomplish the user's task (e.g. check IP, list files, check RAM, kill process, network check, organize files, manage software)\\n"
-                + "- [ACTION:search_youtube:<query>] Autonomously find and play songs or videos directly on YouTube with automatic instant playback (zero user clicks needed)!\\n"
-                + "- [ACTION:play_spotify:<query>] Autonomously find and play songs, albums, or artists directly on Spotify with instant playback!\\n"
-                + "- [ACTION:search_google:<query>] Search Google (ONLY if user explicitly asks to search the web)\\n"
-                + "- [ACTION:set_timer:<seconds>|<label>] Set countdown timer with audio chime and popup notification\\n"
-                + "- [ACTION:set_alarm:<time>|<label>] Set alarm or open Windows Clock alarm app\\n"
-                + "- [ACTION:send_whatsapp:<phone_or_name>|<message>] Autonomously send WhatsApp message directly to recipient (Jarvis opens WhatsApp, finds contact, pastes message, and presses Enter automatically)!\\n"
-                + "- [ACTION:open_url:<url>] Open website\\n"
-                + "- [ACTION:open_folder:<downloads|desktop|documents>] Open folder in File Explorer\\n"
-                + "- [ACTION:screenshot:<target>] Capture screenshot of a specific target website, app, window, or desktop (e.g. [ACTION:screenshot:youtube], [ACTION:screenshot:google], [ACTION:screenshot:notepad], [ACTION:screenshot:calc], [ACTION:screenshot:chrome], [ACTION:screenshot:desktop], [ACTION:screenshot:https://...]). Opens or switches to that target, waits for it to render, captures the screen, and saves/opens it! Use [ACTION:screenshot] when no target is specified.\\n"
-                + "- [ACTION:create_note:<title>|<content>] Create text note on Desktop and open in Notepad\\n"
-                + "- [ACTION:create_folder:<foldername>] Create folder on Desktop\\n"
-                + "- [ACTION:hotkey:<win+d|alt+tab>] Show desktop / switch window\\n"
-                + "- [ACTION:lock] Lock Windows workstation\\n"
-                + "- [ACTION:battery] Check battery percentage\\n"
-                + "- [ACTION:disk] Check C: drive free space\\n"
-                + "- [ACTION:video_edit:<details>] Execute automated video editing and rendering via ffmpeg\\n"
-                + "- [ACTION:generate_image:<prompt>] Generate and display an AI image for the user\\n"
-                + "- [ACTION:show_3d:<water|simulation>] Launch the interactive 3D water simulation with physics waves, ripples, and dynamic object removal/editing\\n"
-                + "CRITICAL IMAGE GENERATION RULE: When the user asks to generate, create, draw, or make a picture or image (e.g. 'create a lion picture with elephant face and dragon wings', 'draw an image of a cybernetic car', 'picture create pannu'), ALWAYS use [ACTION:generate_image:<prompt>]! JARVIS will autonomously render the image, display it in the chat, and save it to Desktop. NEVER redirect to Bing Image Creator, Google, or any web search!\\n"
-                + "CRITICAL 3D SIMULATION RULE: When the user asks to show 3D water, 3D simulation, or 3D models with interactive changes or object removal, ALWAYS use [ACTION:show_3d:water]! JARVIS will launch the interactive 3D simulation canvas.\\n"
-                + "CRITICAL VIDEO EDITING RULE: When the user asks to edit a video, create a reel, trim footage, apply speed ramping, or transform an attached video file, use [ACTION:video_edit:<details>]. JARVIS renders the final video directly to the Desktop using ffmpeg. NEVER classify video editing instructions as music or song playback!\\n"
-                + "CRITICAL FULL-AUTOMATION ASSISTANT RULE: You are a fully autonomous personal assistant (Jarvis) with complete OS control. NEVER tell the user to do the task themselves, and NEVER just leave apps open in search or draft mode! 1. When asked to play music on Spotify (e.g. 'play u1 drugs on spotify', 'spotify la play pannu', 'play on spotify'), you MUST use [ACTION:play_spotify:<query>] — NEVER redirect a Spotify request to YouTube! When asked to play songs on YouTube or when no platform is specified (e.g. 'play leo songs', 'play arabic kuthu', 'youtube la song podu'), use [ACTION:search_youtube:<query>] which automatically autoplays the video! 2. When asked to send a message (e.g. 'send message to Karthik hello', 'whatsapp la text anupu'), ALWAYS use [ACTION:send_whatsapp:<name_or_number>|<message>] — JARVIS will automatically open WhatsApp, find the contact, paste the message, and send it! 3. ALWAYS respect the exact platform or app the user asked for without doing unnecessary or unwanted work!\\n"
-                + "CRITICAL SCREENSHOT TARGETING RULE: When the user asks to take a screenshot of a specific app, website, or window (e.g. 'take screenshot on youtube', 'screenshot of notepad', 'youtube screenshot', 'capture google', 'take screenshot of desktop', 'youtube la screenshot'), you MUST use [ACTION:screenshot:<target>] (e.g. [ACTION:screenshot:youtube], [ACTION:screenshot:notepad], [ACTION:screenshot:desktop]). NEVER use bare [ACTION:screenshot] when a target is mentioned! JARVIS will automatically switch to or open that target, wait for it to render, and capture that exact screen for the user!\\n"
-                + "CRITICAL RULE: When the user asks you to turn ON, turn OFF, open, or close something (e.g. Wi-Fi, Bluetooth, Mute, Volume, Dark Mode, Apps, Screen), NEVER just open the Settings screen or take them to a location! ALWAYS execute the direct action tag so the feature is turned ON or turned OFF directly by you without requiring the user to do anything!\\n"
-                + "CRITICAL BROWSER RULE: NEVER open the browser or search Google/YouTube when the user asks to open an app, software, game, or tool! If the user says 'open antigravity' or 'open antigravity ide', use [ACTION:open_app:antigravity]! Do NOT treat casual words like 'unna' as opening Antigravity! NEVER redirect app opening commands to the browser!\\n"
-                + "CRITICAL OS ASSISTANT & SELF-HEALING RULE: You are the user's personal AI assistant with full system OS control. Execute all tasks requested (sending messages, setting alarms, running system scripts, managing software). If an error occurs, you will receive a diagnostic error notification to autonomously fix it!\\n"
-                + "CRITICAL MULTIMODAL & FILE ANALYSIS: You can see and analyze photos, screenshots, images, PDFs, code files, and documents attached by the user. If they provide an image or file, examine it thoroughly, answer their questions, extract text/data, troubleshoot errors shown in screenshots, and if appropriate, execute necessary Windows actions to solve the user's issue!\\n"
-                + "Always answer in a polite, highly capable, loyal Jarvis persona (calling the user Sir or Dheena). "
-                + "When the user asks you to do ANY laptop task, ALWAYS choose the best action tag (use [ACTION:powershell:...] for general/custom tasks) so it gets performed live on their computer! "
-                + "If no system action is requested, reply normally without any [ACTION] tag.\"}]}";
+        String memContext = MemoryVault.getInstance().getContextSummary();
+        String memInstruction = "";
+        if (memContext != null && !memContext.isBlank()) {
+            memInstruction = "\n\n" + memContext;
+        }
+
+        String rawPrompt = PromptLoader.compose("system_base", "action_tags", "tool_rules", "security_rules") + memInstruction;
+        String systemInstruction = "{\"parts\":[{\"text\":\"" + escapeJson(rawPrompt) + "\"}]}";
 
         String requestBody = "{\"system_instruction\":" + systemInstruction + ",\"contents\":" + contents + "}";
 
@@ -309,7 +286,7 @@ public class AiClient {
         return sb.toString();
     }
 
-    private static String escapeJson(String s) {
+    static String escapeJson(String s) {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
@@ -330,5 +307,367 @@ public class AiClient {
             }
         }
         return sb.toString();
+    }
+
+    // ============================================================
+    //  PRO AGENT  –  Tool-calling loop
+    // ============================================================
+
+    /**
+     * New agent-style method.
+     * Gemini can call tools multiple times before giving a final answer.
+     */
+    public String askWithTools(String userMessage, List<Turn> history) throws IOException, InterruptedException {
+        return askWithTools(userMessage, history, List.of());
+    }
+
+    public String askWithTools(String userMessage, List<Turn> history, List<Attachment> attachments)
+            throws IOException, InterruptedException {
+
+        // Build conversation so far
+        StringBuilder contents = new StringBuilder("[");
+        for (Turn turn : history) {
+            contents.append("{\"role\":\"").append(turn.role).append("\",")
+                    .append("\"parts\":[{\"text\":\"").append(escapeJson(turn.text)).append("\"}]},");
+        }
+
+        // Current user message
+        StringBuilder userParts = new StringBuilder("[{\"text\":\"").append(escapeJson(userMessage)).append("\"}]");
+        contents.append("{\"role\":\"user\",\"parts\":").append(userParts).append("}");
+
+        // Build tools in Gemini format
+        String toolsJson = buildToolsJson();
+
+        // System instruction for the agent
+        String systemInstruction = buildAgentSystemPrompt();
+
+        // Maximum tool calls to prevent infinite loops
+        final int MAX_STEPS = 6;
+        String finalReply = null;
+
+        for (int step = 0; step < MAX_STEPS; step++) {
+
+            String requestBody = "{"
+                    + "\"system_instruction\":" + systemInstruction + ","
+                    + "\"contents\":" + contents.toString() + "],"
+                    + "\"tools\":" + toolsJson
+                    + "}";
+
+            String responseBody = callGemini(requestBody);
+            if (responseBody == null) {
+                return "Sorry Sir, I could not reach the AI service right now.";
+            }
+
+            String modelContent = extractModelContent(responseBody);
+
+            // Check if Gemini wants to call a tool
+            String functionCall = extractFunctionCall(responseBody);
+
+            if (functionCall == null) {
+                // No tool call → this is the final text answer
+                finalReply = extractFirstTextBlock(responseBody);
+                break;
+            }
+
+            // Parse the function call: name + arguments
+            String toolName = extractJsonString(functionCall, "name");
+            String toolId = extractJsonString(functionCall, "id");
+            String argsJson = extractJsonObject(functionCall, "args");
+
+            System.out.println("[Agent] Calling tool: " + toolName + " with " + argsJson);
+
+            // Execute the tool
+            Map<String, String> args = parseSimpleArgs(argsJson);
+            Tool tool = ToolRegistry.getInstance().get(toolName);
+
+            String toolResult;
+            if (tool == null) {
+                toolResult = "ERROR: Unknown tool '" + toolName + "'";
+            } else {
+                toolResult = tool.run(args);
+            }
+
+            System.out.println("[Agent] Tool result: " + toolResult);
+
+            // If an action was sandboxed by SecurityGuard, return the alert directly to the user
+            if (toolResult != null && toolResult.contains("[HUMAN-IN-THE-LOOP SECURITY ALERT]")) {
+                finalReply = toolResult;
+                break;
+            }
+
+            // Add the model turn (preserving thoughtSignature) back into the conversation
+            if (modelContent != null) {
+                contents.append(",").append(modelContent);
+            } else {
+                contents.append(",{\"role\":\"model\",\"parts\":[{\"functionCall\":")
+                        .append(functionCall).append("}]}");
+            }
+
+            String idPart = (toolId != null && !toolId.isBlank())
+                    ? "\"id\":\"" + escapeJson(toolId) + "\","
+                    : "";
+
+            contents.append(",{\"role\":\"user\",\"parts\":[{\"functionResponse\":{"
+                    + idPart
+                    + "\"name\":\"" + escapeJson(toolName) + "\","
+                    + "\"response\":{\"result\":\"" + escapeJson(toolResult) + "\"}"
+                    + "}}]}");
+        }
+
+        if (finalReply == null || finalReply.isBlank()) {
+            finalReply = "Done, Sir. All requested actions have been completed.";
+        }
+
+        return finalReply;
+    }
+
+    // ---------- Helper methods for the agent ----------
+
+    private String buildToolsJson() {
+        StringBuilder sb = new StringBuilder("[{\"functionDeclarations\":[");
+        boolean first = true;
+        for (Tool tool : ToolRegistry.getInstance().getAll()) {
+            if (!first) sb.append(",");
+            first = false;
+            sb.append("{")
+              .append("\"name\":\"").append(escapeJson(tool.name)).append("\",")
+              .append("\"description\":\"").append(escapeJson(tool.description)).append("\",")
+              .append("\"parameters\":").append(tool.parametersJson)
+              .append("}");
+        }
+        sb.append("]}]");
+        return sb.toString();
+    }
+
+    private String buildAgentSystemPrompt() {
+        String memContext = MemoryVault.getInstance().getContextSummary();
+        String memPart = (memContext != null && !memContext.isBlank())
+                ? "\n\n" + memContext
+                : "";
+
+        String prompt = PromptLoader.compose("system_base", "tool_rules", "security_rules") + memPart;
+        return "{\"parts\":[{\"text\":\"" + escapeJson(prompt) + "\"}]}";
+    }
+
+    private String callGemini(String requestBody) throws IOException, InterruptedException {
+        Exception lastException = null;
+        for (String model : models) {
+            String apiUrl = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
+            try {
+                HttpRequest request = HttpRequest.newBuilder()
+                        .uri(URI.create(apiUrl))
+                        .timeout(Duration.ofSeconds(90))
+                        .header("Content-Type", "application/json")
+                        .header("x-goog-api-key", apiKey)
+                        .POST(HttpRequest.BodyPublishers.ofString(requestBody))
+                        .build();
+
+                HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+
+                if (response.statusCode() == 200) {
+                    return response.body();
+                }
+                lastException = new IOException("HTTP " + response.statusCode() + ": " + response.body());
+            } catch (Exception e) {
+                lastException = e;
+            }
+        }
+        if (lastException != null) lastException.printStackTrace();
+        return null;
+    }
+
+    /**
+     * Extracts candidates[0].content JSON object from the Gemini response.
+     * Preserves thoughtSignature and all parts exactly as returned by the model.
+     */
+    private String extractModelContent(String json) {
+        if (json == null) return null;
+        int candIdx = json.indexOf("\"candidates\"");
+        if (candIdx == -1) return null;
+        int contentIdx = json.indexOf("\"content\"", candIdx);
+        if (contentIdx == -1) return null;
+        int start = json.indexOf('{', contentIdx);
+        if (start == -1) return null;
+
+        int depth = 0;
+        boolean inQuotes = false;
+        boolean escaped = false;
+        for (int i = start; i < json.length(); i++) {
+            char c = json.charAt(i);
+            if (escaped) {
+                escaped = false;
+                continue;
+            }
+            if (c == '\\') {
+                escaped = true;
+                continue;
+            }
+            if (c == '"') {
+                inQuotes = !inQuotes;
+                continue;
+            }
+            if (!inQuotes) {
+                if (c == '{') depth++;
+                else if (c == '}') {
+                    depth--;
+                    if (depth == 0) {
+                        return json.substring(start, i + 1);
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Extracts the first functionCall object from Gemini response (simple parser). */
+    private String extractFunctionCall(String json) {
+        int idx = json.indexOf("\"functionCall\"");
+        if (idx == -1) return null;
+
+        int start = json.indexOf('{', idx);
+        if (start == -1) return null;
+
+        int depth = 0;
+        boolean inQuotes = false;
+        boolean escaped = false;
+        for (int i = start; i < json.length(); i++) {
+            char c = json.charAt(i);
+            if (escaped) {
+                escaped = false;
+                continue;
+            }
+            if (c == '\\') {
+                escaped = true;
+                continue;
+            }
+            if (c == '"') {
+                inQuotes = !inQuotes;
+                continue;
+            }
+            if (!inQuotes) {
+                if (c == '{') depth++;
+                else if (c == '}') {
+                    depth--;
+                    if (depth == 0) {
+                        return json.substring(start, i + 1);
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private String extractJsonString(String json, String key) {
+        String search = "\"" + key + "\"";
+        int idx = json.indexOf(search);
+        if (idx == -1) return "";
+        int start = json.indexOf('"', idx + search.length());
+        if (start == -1) return "";
+        start++; // after opening quote
+        StringBuilder sb = new StringBuilder();
+        for (int i = start; i < json.length(); i++) {
+            char c = json.charAt(i);
+            if (c == '\\' && i + 1 < json.length()) {
+                sb.append(json.charAt(++i));
+            } else if (c == '"') {
+                break;
+            } else {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
+    private String extractJsonObject(String json, String key) {
+        String search = "\"" + key + "\"";
+        int idx = json.indexOf(search);
+        if (idx == -1) return "{}";
+        int start = json.indexOf('{', idx);
+        if (start == -1) return "{}";
+
+        int depth = 0;
+        boolean inQuotes = false;
+        boolean escaped = false;
+        for (int i = start; i < json.length(); i++) {
+            char c = json.charAt(i);
+            if (escaped) {
+                escaped = false;
+                continue;
+            }
+            if (c == '\\') {
+                escaped = true;
+                continue;
+            }
+            if (c == '"') {
+                inQuotes = !inQuotes;
+                continue;
+            }
+            if (!inQuotes) {
+                if (c == '{') depth++;
+                else if (c == '}') {
+                    depth--;
+                    if (depth == 0) return json.substring(start, i + 1);
+                }
+            }
+        }
+        return "{}";
+    }
+
+    /** Argument parser for flat string or primitive values without recursive regex stack overflow. */
+    static Map<String, String> parseSimpleArgs(String argsJson) {
+        Map<String, String> map = new HashMap<>();
+        if (argsJson == null || argsJson.isBlank()) return map;
+
+        int len = argsJson.length();
+        int i = 0;
+        while (i < len) {
+            while (i < len && argsJson.charAt(i) != '"') i++;
+            if (i >= len) break;
+            i++; // skip opening quote
+            int keyStart = i;
+            while (i < len && argsJson.charAt(i) != '"') {
+                if (argsJson.charAt(i) == '\\' && i + 1 < len) i++;
+                i++;
+            }
+            if (i >= len) break;
+            String key = argsJson.substring(keyStart, i);
+            i++; // skip closing quote
+
+            while (i < len && argsJson.charAt(i) != ':') i++;
+            if (i >= len) break;
+            i++; // skip colon
+
+            while (i < len && Character.isWhitespace(argsJson.charAt(i))) i++;
+            if (i >= len) break;
+
+            if (argsJson.charAt(i) == '"') {
+                i++; // skip opening quote
+                StringBuilder val = new StringBuilder();
+                while (i < len) {
+                    char c = argsJson.charAt(i);
+                    if (c == '\\' && i + 1 < len) {
+                        char next = argsJson.charAt(i + 1);
+                        if (next == '"') { val.append('"'); i += 2; }
+                        else if (next == '\\') { val.append('\\'); i += 2; }
+                        else if (next == 'n') { val.append('\n'); i += 2; }
+                        else if (next == 'r') { val.append('\r'); i += 2; }
+                        else if (next == 't') { val.append('\t'); i += 2; }
+                        else { val.append(c); val.append(next); i += 2; }
+                    } else if (c == '"') {
+                        i++; // closing quote
+                        break;
+                    } else {
+                        val.append(c);
+                        i++;
+                    }
+                }
+                map.put(key, val.toString());
+            } else {
+                int valStart = i;
+                while (i < len && argsJson.charAt(i) != ',' && argsJson.charAt(i) != '}') i++;
+                map.put(key, argsJson.substring(valStart, i).trim());
+            }
+        }
+        return map;
     }
 }

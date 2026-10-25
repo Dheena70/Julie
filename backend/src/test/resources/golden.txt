@@ -1,0 +1,16 @@
+hi => greeting | 1.00
+vanakkam => greeting | 1.00
+good morning => jarvis_health_care | 1.00
+good night => jarvis_health_care | 1.00
+see you later => goodbye | 0.67
+who are you? => identity | 1.00
+what time is it => time | 1.00
+what is the date today => time | 0.40
+who is cm of tamil nadu => cm_tamilnadu | 1.00
+thanks => thanks | 1.00
+thank you da => thanks | 0.67
+how are you => mood | 1.00
+what can you do => capabilities | 1.00
+tell me a joke => joke | 1.00
+asdkjhasdkjh gibberish => fallback | 0.00
+hi, I was wondering if you could possibly help me understand something unrelated => greeting | 0.08

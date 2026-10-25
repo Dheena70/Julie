@@ -10,12 +10,22 @@
 <body>
   <div class="chat-shell">
     <header class="chat-header">
-      <div class="bot-avatar" title="J.A.R.V.I.S. Core">JV</div>
-      <div>
-        <div class="bot-name">JARVIS</div>
-        <div class="bot-status" id="botStatus"><span class="dot"></span>Online — Laptop Control Active</div>
+      <div class="arc-reactor" id="arcReactor" title="J.A.R.V.I.S. Arc Reactor Core">
+        <div class="arc-ring-outer"></div>
+        <div class="arc-ring-inner"></div>
+        <div class="arc-core-pulse"></div>
+        <div class="arc-label">JV</div>
       </div>
-      <div class="voice-indicator" id="voiceIndicator" title="Audio Visualizer">
+      <div class="header-identity">
+        <div class="bot-name-row">
+          <span class="bot-name">J.A.R.V.I.S.</span>
+          <span class="hud-pill state-idle" id="hudStatusBadge"><span class="hud-dot"></span><span id="hudStatusText">STANDBY</span></span>
+        </div>
+        <div class="bot-status" id="botStatus"><span class="dot"></span>MARK-VII Neural Interface Active</div>
+      </div>
+      <div class="voice-indicator" id="voiceIndicator" title="Holographic Frequency Visualizer">
+        <span class="bar"></span>
+        <span class="bar"></span>
         <span class="bar"></span>
         <span class="bar"></span>
         <span class="bar"></span>
@@ -38,11 +48,15 @@
         <button type="button" class="header-btn" id="clearBtn" aria-label="Clear chat" title="Clear chat history">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
         </button>
+        <a href="http://localhost:3000" target="_blank" class="header-btn" title="Launch Holographic 3D Orb HUD (ULTRON)" style="color: #38bdf8; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; font-size: 15px;"></a>
         <button type="button" class="header-btn" id="themeToggle" aria-label="Toggle dark/light mode" title="Toggle theme">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
         </button>
       </div>
     </header>
+
+    <!-- Floating Holographic HUD Toast Alerts -->
+    <div class="hud-toast-container" id="hudToastContainer"></div>
 
     <main class="chat-window" id="chatWindow">
       <div class="msg bot">
@@ -54,6 +68,12 @@
     </main>
 
     <div class="quick-chips" id="quickChips">
+      <a href="http://localhost:3000" target="_blank" class="chip chip-highlight" style="text-decoration: none; border-color: #38bdf8; color: #38bdf8;">
+        <span> 3D Holographic Orb (Ultron HUD)</span>
+      </a>
+      <a href="/water3d.html" target="_blank" class="chip" style="text-decoration: none; color: #22d3ee;">
+        <span> 3D Water Simulation</span>
+      </a>
       <button type="button" class="chip chip-highlight" id="startVoiceChatBtn">
         <svg class="chip-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
         <span>Hands-free Voice Mode</span>
