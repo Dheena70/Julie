@@ -66,11 +66,15 @@ public class ChatEngine {
         public final String message;
         public final long timestamp;
 
-        public PendingContactChoice(String originalQuery, List<ContactBook.ContactEntry> choices, String message) {
+        public PendingContactChoice(String originalQuery, List<ContactBook.ContactEntry> choices, String message, long timestamp) {
             this.originalQuery = originalQuery;
             this.choices = choices;
             this.message = message;
-            this.timestamp = System.currentTimeMillis();
+            this.timestamp = timestamp;
+        }
+
+        public PendingContactChoice(String originalQuery, List<ContactBook.ContactEntry> choices, String message) {
+            this(originalQuery, choices, message, System.currentTimeMillis());
         }
     }
 
@@ -93,10 +97,14 @@ public class ChatEngine {
         public final String displayName;
         public final long timestamp;
 
-        public PendingMessage(String target, String displayName) {
+        public PendingMessage(String target, String displayName, long timestamp) {
             this.target = target;
             this.displayName = displayName;
-            this.timestamp = System.currentTimeMillis();
+            this.timestamp = timestamp;
+        }
+
+        public PendingMessage(String target, String displayName) {
+            this(target, displayName, System.currentTimeMillis());
         }
     }
 
@@ -358,7 +366,7 @@ public class ChatEngine {
 
         // PRIORITY ACTION 0-A: Contact Disambiguation Choice Resolution
         if (pendingContactChoice != null) {
-            long elapsed = System.currentTimeMillis() - pendingContactChoice.timestamp;
+            long elapsed = clock.millis() - pendingContactChoice.timestamp;
             if (elapsed > 120000) {
                 pendingContactChoice = null; // Expired after 2 mins
             } else {
@@ -419,7 +427,7 @@ public class ChatEngine {
 
         // PRIORITY ACTION 0-B: Pending WhatsApp Message Content Resolution
         if (pendingMessage != null) {
-            long elapsed = System.currentTimeMillis() - pendingMessage.timestamp;
+            long elapsed = clock.millis() - pendingMessage.timestamp;
             if (elapsed > 120000) {
                 pendingMessage = null; // Expired after 2 mins
             } else {
@@ -1056,7 +1064,7 @@ public class ChatEngine {
             // 0. FAMILY BROADCAST HANDLER
             if (isFamilyBroadcastTarget(target)) {
                 if (isIntentOnlyMessage(rawMsg)) {
-                    pendingMessage = new PendingMessage("family", "Family Members (அனைத்து குடும்பத்தினருக்கும்)");
+                    pendingMessage = new PendingMessage("family", "Family Members (அனைத்து குடும்பத்தினருக்கும்)", clock.millis());
                     String promptUser = "கண்டிப்பா பாஸ்! Family members எல்லாருக்கும் என்ன மெசேஜ் அனுப்பணும்? சொல்லுங்க, உடனே அனுப்பிடுறேன்!\n(Sure Sir! What message should I send to all family members?)";
                     return new ChatResult(promptUser, "jarvis_whatsapp_awaiting_content", 1.0);
                 }
@@ -1077,7 +1085,7 @@ public class ChatEngine {
             // Check if user ONLY expressed an intent without providing the message content
             // e.g. "avaluku oru msg send pannanum" or "deepa ku message anupanum"
             if (isIntentOnlyMessage(rawMsg)) {
-                pendingMessage = new PendingMessage(target, displayName);
+                pendingMessage = new PendingMessage(target, displayName, clock.millis());
                 String promptUser = "கண்டிப்பா பாஸ்! " + displayName + "-க்கு என்ன மெசேஜ் அனுப்பணும்? சொல்லுங்க, உடனே அனுப்பிடுறேன்!\n(Sure Sir! What message should I send to " + displayName + "?)";
                 return new ChatResult(promptUser, "jarvis_whatsapp_awaiting_content", 1.0);
             }
@@ -1107,7 +1115,7 @@ public class ChatEngine {
                 return new ChatResult("Sending WhatsApp message to " + single.name + " (" + single.phone + "): \"" + msgContent + "\", Sir!", "jarvis_whatsapp", 1.0);
             } else if (matches.size() > 1) {
                 // Multiple contacts found! Ask user to choose which one
-                pendingContactChoice = new PendingContactChoice(target, matches, msgContent);
+                pendingContactChoice = new PendingContactChoice(target, matches, msgContent, clock.millis());
                 StringBuilder sb = new StringBuilder();
                 sb.append("Found ").append(matches.size()).append(" contacts matching '").append(target).append("', Sir!\n");
                 sb.append("Which one would you like to send this message to?\n\n");

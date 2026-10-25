@@ -1,0 +1,31 @@
+id	session	phrase	expectedIntent	expectedCalls	notes
+greet_1	s1	hello	greeting		
+greet_2	s1	vanakkam	greeting		
+bye_1	s1	bye	goodbye		
+bye_2	s1	poitu varen	goodbye		
+ident_1	s1	who are you	identity		
+ident_2	s1	nee yaaru	fallback		BUG-OR-GAP: intents.csv has 'nee yaru', misses 'nee yaaru'
+cap_1	s1	what can you do	capabilities		
+cap_2	s1	unaku enna theriyum	fallback		GAP: phrase not in capabilities patterns
+thx_1	s1	thank you	thanks		
+thx_2	s1	nandri	thanks		
+mood_1	s1	how are you	mood		
+mood_2	s1	epdi irukka	fallback		BUG-OR-GAP: mood has 'epdi iruka', greeting has 'eppadi irukka', misses 'epdi irukka'
+time_1	s1	what time is it	time		
+time_2	s1	ippo time enna	time		
+cm_1	s1	who is the chief minister of tamil nadu	cm_tamilnadu		STALE-RISK: replace with web search
+joke_1	s1	tell me a joke	joke		
+joke_2	s1	oru joke sollu	joke		
+creator_1	s1	who built you	creator		
+creator_2	s1	unnai yaar create pannadhu	fallback		GAP: intents.csv has 'unna yaru create pannanga', misses 'unnai yaar create pannadhu'
+weather_1	s1	weather today	weather		
+weather_2	s1	inniku weather epdi	weather		
+fb_1	s1	asdfgh qwerty	fallback		
+bat_1	s1	battery level	jarvis_battery	getBatteryStatus	
+bat_2	s1	battery evlo irukku	jarvis_battery	getBatteryStatus	
+disk_1	s1	disk space	jarvis_disk	getDiskStatus	
+disk_2	s1	c drive free space	fallback		GAP: intents.csv has 'c drive space' and 'free disk space', misses 'c drive free space'
+sys_1	s1	system info	jarvis_sysinfo	getSystemInfo	
+sys_2	s1	system information kaattu	fallback		GAP: intents.csv has 'system info', misses 'system information'
+use_1	s1	cpu usage	fallback		SURPRISE: jarvis_check_usage is intruder surveillance; intents.csv has 'cpu info' not 'cpu usage'
+use_2	s1	ram usage evlo	fallback		SURPRISE: intents.csv has 'ram info' not 'ram usage'

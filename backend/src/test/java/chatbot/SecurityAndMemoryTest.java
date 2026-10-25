@@ -122,11 +122,29 @@ public class SecurityAndMemoryTest {
         // 5. Audit Log verification
         var logs = guard.getRecentAuditLogs(10);
         check("Audit log records security events", true, !logs.isEmpty());
+
+        // 6. Token Expiry via Clock Injection
+        java.time.Instant start = java.time.Instant.parse("2026-10-25T10:00:00Z");
+        guard.setClock(java.time.Clock.fixed(start, java.time.ZoneId.of("Asia/Kolkata")));
+        SecurityGuard.SecurityAssessment expAssess = guard.assessAction("powershell", "Stop-Process -Name svchost");
+        check("Pending action for expiry created", true, expAssess.approvalToken != null);
+
+        // Advance clock by 4 minutes (not expired)
+        guard.setClock(java.time.Clock.fixed(start.plusSeconds(240), java.time.ZoneId.of("Asia/Kolkata")));
+        check("Token not expired at 4 min", false, guard.getPendingActions().stream().noneMatch(a -> a.token.equals(expAssess.approvalToken)));
+
+        // Advance clock by 5 minutes + 1 sec (expired)
+        guard.setClock(java.time.Clock.fixed(start.plusSeconds(301), java.time.ZoneId.of("Asia/Kolkata")));
+        check("Token expired and cleaned up after 5 min", true, guard.getPendingActions().stream().noneMatch(a -> a.token.equals(expAssess.approvalToken)));
+        check("Approve returns null on expired token", null, guard.approveAction(expAssess.approvalToken));
+
+        guard.setClock(null);
     }
 
     private static void testChatEngineIntegration() {
         try {
-            ChatEngine engine = new ChatEngine("data/intents.csv");
+            FakeSystemActions fake = new FakeSystemActions();
+            ChatEngine engine = new ChatEngine("data/intents.csv", fake);
 
             // Test Natural Language Memory in ChatEngine
             ChatEngine.ChatResult res1 = engine.getResponse("remember my favorite car is Tesla Model S");

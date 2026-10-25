@@ -1,0 +1,109 @@
+package chatbot;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.util.*;
+
+public class GoldenExtraTest {
+
+    public record Row(String id, String session, String phrase, String intent, String calls, String notes) {}
+
+    static class Ctx {
+        final FakeSystemActions fake;
+        final ChatEngine engine;
+
+        Ctx(FakeSystemActions fake, ChatEngine engine) {
+            this.fake = fake;
+            this.engine = engine;
+        }
+    }
+
+    static final boolean RECORD = Boolean.getBoolean("golden.record");
+    static final Clock CLOCK = Clock.fixed(Instant.parse("2026-10-25T10:00:00Z"), ZoneId.of("Asia/Kolkata"));
+
+    public static void main(String[] args) throws Exception {
+        Path inputPath = Paths.get("src", "test", "resources", "golden_extra.tsv");
+        if (!Files.exists(inputPath)) {
+            System.err.println("File not found: " + inputPath);
+            System.exit(1);
+        }
+
+        List<Row> rows = load(inputPath);
+        Map<String, Ctx> sessions = new HashMap<>();
+        int pass = 0;
+        int fail = 0;
+        List<String> recorded = new ArrayList<>();
+        recorded.add("id\tsession\tphrase\texpectedIntent\texpectedCalls\tnotes");
+
+        for (Row r : rows) {
+            Ctx c = sessions.computeIfAbsent(r.session(), s -> {
+                try {
+                    FakeSystemActions f = new FakeSystemActions();
+                    return new Ctx(f, new ChatEngine("data/intents.csv", f, CLOCK));
+                } catch (IOException e) {
+                    throw new RuntimeException(e);
+                }
+            });
+
+            c.fake.calls.clear();
+            ChatEngine.ChatResult res = c.engine.getResponse(r.phrase());
+            String actualCalls = String.join(";", c.fake.calls);
+
+            if (RECORD) {
+                recorded.add(String.join("\t", r.id(), r.session(), r.phrase(), res.intent, actualCalls, r.notes()));
+                continue;
+            }
+
+            boolean ok = r.intent().equals(res.intent) && r.calls().equals(actualCalls);
+            if (ok) {
+                pass++;
+            } else {
+                fail++;
+                System.out.printf("FAIL %s: '%s' expected [%s | %s] got [%s | %s]%n",
+                        r.id(), r.phrase(), r.intent(), r.calls(), res.intent, actualCalls);
+            }
+        }
+
+        if (RECORD) {
+            Path outPath = Paths.get("golden_extra.recorded.tsv");
+            Files.write(outPath, recorded, StandardCharsets.UTF_8);
+            System.out.printf("Recorded %d rows to %s%n", rows.size(), outPath.getFileName());
+            return;
+        }
+
+        System.out.printf("[%s] GoldenExtraTest: %d passed, %d failed%n",
+                fail == 0 ? "PASS" : "FAIL", pass, fail);
+        if (fail > 0) {
+            System.exit(1);
+        }
+    }
+
+    private static List<Row> load(Path path) throws IOException {
+        List<String> lines = Files.readAllLines(path, StandardCharsets.UTF_8);
+        List<Row> rows = new ArrayList<>();
+        boolean header = true;
+        for (String raw : lines) {
+            String line = raw.replace("\uFEFF", "").trim();
+            if (line.isEmpty()) continue;
+            if (header) {
+                header = false;
+                continue;
+            }
+            String[] parts = raw.replace("\uFEFF", "").split("\t", -1);
+            String id = parts.length > 0 ? parts[0].trim() : "";
+            String session = parts.length > 1 ? parts[1].trim() : "";
+            String phrase = parts.length > 2 ? parts[2].trim() : "";
+            String intent = parts.length > 3 ? parts[3].trim() : "";
+            String calls = parts.length > 4 ? parts[4].trim() : "";
+            String notes = parts.length > 5 ? parts[5].trim() : "";
+            rows.add(new Row(id, session, phrase, intent, calls, notes));
+        }
+        return rows;
+    }
+}

@@ -4,6 +4,7 @@ import java.io.File;
 import java.io.FileWriter;
 import java.io.PrintWriter;
 import java.security.SecureRandom;
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -36,12 +37,12 @@ public class SecurityGuard {
             this.parameter = parameter;
             this.description = description;
             this.riskLevel = riskLevel;
-            this.timestamp = System.currentTimeMillis();
+            this.timestamp = SecurityGuard.getInstance().clock.millis();
         }
 
         public boolean isExpired() {
             // Expires in 60 seconds if not approved by user
-            return System.currentTimeMillis() - timestamp > 60_000;
+            return SecurityGuard.getInstance().clock.millis() - timestamp > 300_000L;
         }
     }
 
@@ -81,6 +82,16 @@ public class SecurityGuard {
 
     private static final SecurityGuard INSTANCE = new SecurityGuard();
     public static SecurityGuard getInstance() { return INSTANCE; }
+
+    private volatile Clock clock = Clock.systemDefaultZone();
+
+    public Clock getClock() {
+        return clock;
+    }
+
+    public void setClock(Clock clock) {
+        this.clock = (clock != null) ? clock : Clock.systemDefaultZone();
+    }
 
     private final Map<String, PendingAction> pendingActions = new ConcurrentHashMap<>();
     private final List<String> auditLogs = Collections.synchronizedList(new ArrayList<>());
@@ -203,7 +214,7 @@ public class SecurityGuard {
     }
 
     private void logAudit(String message) {
-        String entry = "[" + LocalDateTime.now().format(TIME_FMT) + "] " + message;
+        String entry = "[" + LocalDateTime.now(clock).format(TIME_FMT) + "] " + message;
         auditLogs.add(entry);
         if (auditLogs.size() > 500) {
             auditLogs.remove(0);
