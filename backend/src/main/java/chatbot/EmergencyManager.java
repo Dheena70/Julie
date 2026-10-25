@@ -443,7 +443,7 @@ public class EmergencyManager {
             log.append("\nAlert failed for ").append(String.join(", ", failedContacts)).append(", Boss, call manually!\n");
         }
         log.append("[GPS] Live GPS Map Link: ").append(mapsLink).append("\n");
-        log.append("Emergency siren sounding and telemetry logged, Sir!");
+        log.append(String.format("Alert attempted for %d contacts. I cannot confirm delivery via desktop automation, please call to verify, Boss!", targets.size()));
 
         return log.toString();
     }

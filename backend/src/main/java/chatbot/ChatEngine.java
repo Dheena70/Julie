@@ -71,8 +71,16 @@ public class ChatEngine {
     private static final ScheduledExecutorService EMERGENCY_SCHEDULER = Executors.newScheduledThreadPool(1, r -> {
         Thread t = new Thread(r, "jarvis-emergency-scheduler");
         t.setDaemon(true);
+        t.setUncaughtExceptionHandler((th, ex) -> {
+            System.err.println("[EMERGENCY_SCHEDULER] Uncaught exception in thread " + th.getName() + ": " + ex.getMessage());
+            chatbot.SecurityGuard.getInstance().logAudit("EMERGENCY SCHEDULER UNCAUGHT: " + ex.getMessage());
+        });
         return t;
     });
+
+    public static void shutdownEmergencyScheduler() {
+        EMERGENCY_SCHEDULER.shutdownNow();
+    }
 
     public static class PendingEmergency {
         public final long timestamp;
@@ -443,17 +451,22 @@ public class ChatEngine {
 
         if (isExplicitSos) {
             ScheduledFuture<?> future = EMERGENCY_SCHEDULER.schedule(() -> {
-                PendingEmergency pe = pendingEmergency;
-                if (pe != null && !pe.awaitingConfirmation) {
-                    if (pe.resolved.compareAndSet(false, true)) {
-                        pendingEmergency = null;
-                        EmergencyManager.broadcastEmergency(null);
+                try {
+                    PendingEmergency pe = pendingEmergency;
+                    if (pe != null && !pe.awaitingConfirmation) {
+                        if (pe.resolved.compareAndSet(false, true)) {
+                            pendingEmergency = null;
+                            EmergencyManager.broadcastEmergency(null);
+                        }
                     }
+                } catch (Throwable t) {
+                    System.err.println("[EMERGENCY_SCHEDULER] Error during auto-fire emergency: " + t.getMessage());
+                    chatbot.SecurityGuard.getInstance().logAudit("EMERGENCY AUTO-FIRE ERROR: " + t.getMessage());
                 }
             }, 10, TimeUnit.SECONDS);
 
             pendingEmergency = new PendingEmergency(clock.millis(), false, future);
-            return new ChatResult("Sending emergency alert to your family in 10 seconds. If this is a medical emergency call 112 (or 108 ambulance) now, Boss. Say cancel to stop.", "jarvis_emergency_pending", 1.0);
+            return new ChatResult("Attempting to alert your family in 10 seconds. This only works if your laptop is unlocked and WhatsApp is open, so call 112 now if this is serious, Boss. Say cancel to stop.", "jarvis_emergency_pending", 1.0);
         }
 
         // 1. Process Natural Language Memory (Learn / Recall from Encrypted MemoryVault)

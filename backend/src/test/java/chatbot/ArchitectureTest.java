@@ -229,6 +229,14 @@ public class ArchitectureTest {
         }
         assertTrue("Zero hardcoded phone numbers in src/main/java: " + srcMainLeaked, srcMainLeaked.isEmpty());
 
+        // 14. Emergency SOS Priority Rule: Emergency handling must precede MemoryVault in ChatEngine.java
+        Path cePath = Paths.get("src", "main", "java", "chatbot", "ChatEngine.java");
+        String ceSrc = Files.readString(cePath);
+        int emgIdx = ceSrc.indexOf("Full Broadcast SOS to All Family Members");
+        int memIdx = ceSrc.indexOf("MemoryVault.getInstance().processNaturalLanguageMemory");
+        assertTrue("Emergency handling must precede MemoryVault in ChatEngine.java",
+                emgIdx != -1 && memIdx != -1 && emgIdx < memIdx);
+
         System.out.println("\nArchitecture Tests: " + passed + " passed, " + failed + " failed.");
         if (failed > 0) {
             System.exit(1);
