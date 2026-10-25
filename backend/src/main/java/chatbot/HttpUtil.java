@@ -1,5 +1,9 @@
 package chatbot;
 
+import com.google.gson.Gson;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpExchange;
 import java.io.*;
 import java.net.URI;
@@ -8,6 +12,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 public final class HttpUtil {
+    private static final Gson GSON = new Gson();
+
     private HttpUtil() {}
 
     public static String readBody(HttpExchange exchange) throws IOException {
@@ -68,120 +74,49 @@ public final class HttpUtil {
     }
 
     public static String extractJsonStringField(String json, String field) {
-        if (json == null) return null;
-        String key = "\"" + field + "\"";
-        int keyIndex = json.indexOf(key);
-        if (keyIndex == -1) return null;
-        int colon = json.indexOf(':', keyIndex + key.length());
-        if (colon == -1) return null;
-        int firstQuote = json.indexOf('"', colon + 1);
-        if (firstQuote == -1) return null;
-        StringBuilder sb = new StringBuilder();
-        int i = firstQuote + 1;
-        while (i < json.length() && json.charAt(i) != '"') {
-            char c = json.charAt(i);
-            if (c == '\\' && i + 1 < json.length()) {
-                i++;
-                char next = json.charAt(i);
-                switch (next) {
-                    case 'n': sb.append('\n'); break;
-                    case 't': sb.append('\t'); break;
-                    case 'r': sb.append('\r'); break;
-                    case 'b': sb.append('\b'); break;
-                    case 'f': sb.append('\f'); break;
-                    case '"': sb.append('"'); break;
-                    case '\\': sb.append('\\'); break;
-                    case '/': sb.append('/'); break;
-                    case 'u':
-                        if (i + 4 < json.length()) {
-                            String hex = json.substring(i + 1, i + 5);
-                            try {
-                                sb.append((char) Integer.parseInt(hex, 16));
-                                i += 4;
-                            } catch (NumberFormatException ex) {
-                                sb.append('u');
-                            }
-                        } else {
-                            sb.append('u');
-                        }
-                        break;
-                    default: sb.append(next);
+        if (json == null || field == null) return null;
+        try {
+            JsonElement elem = JsonParser.parseString(json);
+            if (elem.isJsonObject()) {
+                JsonElement val = elem.getAsJsonObject().get(field);
+                if (val != null && !val.isJsonNull()) {
+                    return val.isJsonPrimitive() ? val.getAsString() : val.toString();
                 }
-            } else {
-                sb.append(c);
             }
-            i++;
-        }
-        return sb.toString();
+        } catch (Exception ignored) {}
+        return null;
     }
 
     public static String escapeJson(String s) {
         if (s == null) return "";
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            switch (c) {
-                case '\\': sb.append("\\\\"); break;
-                case '"': sb.append("\\\""); break;
-                case '\n': sb.append("\\n"); break;
-                case '\r': sb.append("\\r"); break;
-                case '\t': sb.append("\\t"); break;
-                case '\b': sb.append("\\b"); break;
-                case '\f': sb.append("\\f"); break;
-                default:
-                    if (c < 0x20) {
-                        sb.append(String.format("\\u%04x", (int) c));
-                    } else {
-                        sb.append(c);
-                    }
-            }
+        String json = GSON.toJson(s);
+        if (json.startsWith("\"") && json.endsWith("\"") && json.length() >= 2) {
+            return json.substring(1, json.length() - 1);
         }
-        return sb.toString();
+        return json;
     }
 
     public static List<AiClient.Attachment> extractAttachments(String json) {
         List<AiClient.Attachment> list = new ArrayList<>();
         if (json == null) return list;
-        int attIdx = json.indexOf("\"attachments\"");
-        if (attIdx == -1) return list;
-        int arrStart = json.indexOf('[', attIdx);
-        if (arrStart == -1) return list;
-
-        int depth = 0;
-        int objStart = -1;
-        for (int i = arrStart; i < json.length(); i++) {
-            char c = json.charAt(i);
-            if (c == '"') {
-                i++;
-                while (i < json.length()) {
-                    if (json.charAt(i) == '\\') {
-                        i += 2;
-                    } else if (json.charAt(i) == '"') {
-                        break;
-                    } else {
-                        i++;
+        try {
+            JsonElement elem = JsonParser.parseString(json);
+            if (elem.isJsonObject()) {
+                JsonElement atts = elem.getAsJsonObject().get("attachments");
+                if (atts != null && atts.isJsonArray()) {
+                    for (JsonElement item : atts.getAsJsonArray()) {
+                        if (item.isJsonObject()) {
+                            JsonObject obj = item.getAsJsonObject();
+                            String name = obj.has("name") && !obj.get("name").isJsonNull() ? obj.get("name").getAsString() : null;
+                            String type = obj.has("type") && !obj.get("type").isJsonNull() ? obj.get("type").getAsString() : null;
+                            String base64 = obj.has("base64") && !obj.get("base64").isJsonNull() ? obj.get("base64").getAsString() : null;
+                            String text = obj.has("textContent") && !obj.get("textContent").isJsonNull() ? obj.get("textContent").getAsString() : null;
+                            list.add(new AiClient.Attachment(name, type, base64, text));
+                        }
                     }
                 }
-                continue;
             }
-            if (c == '{') {
-                if (depth == 0) objStart = i;
-                depth++;
-            } else if (c == '}') {
-                depth--;
-                if (depth == 0 && objStart != -1) {
-                    String objJson = json.substring(objStart, i + 1);
-                    String name = extractJsonStringField(objJson, "name");
-                    String type = extractJsonStringField(objJson, "type");
-                    String base64 = extractJsonStringField(objJson, "base64");
-                    String text = extractJsonStringField(objJson, "textContent");
-                    list.add(new AiClient.Attachment(name, type, base64, text));
-                    objStart = -1;
-                }
-            } else if (c == ']' && depth == 0) {
-                break;
-            }
-        }
+        } catch (Exception ignored) {}
         return list;
     }
 

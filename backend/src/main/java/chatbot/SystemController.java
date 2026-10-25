@@ -1,5 +1,11 @@
 package chatbot;
 
+import chatbot.system.ShellRunner;
+import chatbot.system.UriGuard;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.List;
+
 import java.awt.Desktop;
 import java.awt.Dimension;
 import java.awt.Rectangle;
@@ -207,14 +213,14 @@ public class SystemController {
                     openUrl(command);
                     return "Opening " + cleanName + " for you, Sir.";
                 } else if (command.startsWith("shell:")) {
-                    new ProcessBuilder("explorer.exe", command).start();
+                    ShellRunner.spawn(List.of("explorer.exe", command));
                 } else if (command.contains(":\\")) {
-                    new ProcessBuilder(command).start();
+                    ShellRunner.spawn(List.of(command));
                 } else {
-                    new ProcessBuilder("cmd.exe", "/c", "start", "", command).start();
+                    ShellRunner.spawn(List.of("rundll32.exe", "url.dll,FileProtocolHandler", command));
                 }
                 return "Launching " + appName + ", Sir.";
-            } catch (IOException e) {
+            } catch (Exception e) {
                 // fall through to dynamic PowerShell search
             }
         }
@@ -222,18 +228,16 @@ public class SystemController {
         // 2. Dynamic Start Menu discovery via PowerShell Get-StartApps
         try {
             String psScript = "$apps = Get-StartApps;\n"
-                    + "$match = $apps | Where-Object { $_.Name -like '*" + cleanName.replace("'", "''") + "*' } | Select-Object -First 1;\n"
+                    + "$match = $apps | Where-Object { $_.Name -like '*' + " + ShellRunner.psQuote(cleanName) + " + '*' } | Select-Object -First 1;\n"
                     + "if ($match) {\n"
                     + "    Start-Process 'explorer.exe' ('shell:AppsFolder\\' + $match.AppID);\n"
                     + "    Write-Output 'FOUND';\n"
                     + "} else {\n"
-                    + "    Start-Process '" + cleanName.replace("'", "''") + "' -ErrorAction SilentlyContinue;\n"
+                    + "    Start-Process -FilePath " + ShellRunner.psQuote(cleanName) + " -ErrorAction SilentlyContinue;\n"
                     + "    Write-Output 'ATTEMPTED';\n"
                     + "};\n";
 
-            String encoded = Base64.getEncoder().encodeToString(psScript.getBytes(StandardCharsets.UTF_16LE));
-            Process p = new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded).start();
-            p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS);
+            ShellRunner.powershellEncoded(psScript, Duration.ofSeconds(3));
             return "Launching " + appName + ", Sir.";
         } catch (Exception e) {
             return "Could not launch " + appName + ": " + e.getMessage();
@@ -265,9 +269,13 @@ public class SystemController {
         }
 
         try {
-            new ProcessBuilder("explorer.exe", path).start();
-            return "Opening " + clean + " folder for you.";
-        } catch (IOException e) {
+            File f = new File(path);
+            if (f.exists() && f.isDirectory()) {
+                ShellRunner.spawn(List.of("explorer.exe", f.getAbsolutePath()));
+                return "Opening " + clean + " folder for you.";
+            }
+            return "Could not open folder " + path + ": Folder does not exist.";
+        } catch (Exception e) {
             return "Could not open folder " + path + ": " + e.getMessage();
         }
     }
@@ -276,19 +284,24 @@ public class SystemController {
     public static String openUrl(String url) {
         if (url == null || url.isBlank()) return "URL cannot be empty.";
         wakeScreen();
-        if (!url.startsWith("http://") && !url.startsWith("https://")) {
-            url = "https://" + url;
+        String candidate = url.trim();
+        if (!candidate.contains("://") && !candidate.contains(":")) {
+            candidate = "https://" + candidate;
         }
+        if (!UriGuard.isAllowed(candidate)) {
+            return "Blocked invalid or unsafe URL.";
+        }
+        url = candidate;
         try {
             File chromeExe = new File("C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe");
             if (!chromeExe.exists()) {
                 chromeExe = new File("C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe");
             }
             if (chromeExe.exists()) {
-                new ProcessBuilder(chromeExe.getAbsolutePath(), url).start();
+                ShellRunner.spawn(List.of(chromeExe.getAbsolutePath(), url));
                 return "Opening link in your browser.";
             }
-            new ProcessBuilder("cmd.exe", "/c", "start", "", url).start();
+            ShellRunner.spawn(List.of("rundll32.exe", "url.dll,FileProtocolHandler", url));
             return "Opening link in your browser.";
         } catch (Exception e) {
             try {
@@ -408,6 +421,10 @@ public class SystemController {
     /** Launches any URL or Windows URI protocol scheme (spotify, whatsapp, ms-settings, ms-clock, http, https, etc.) */
     public static void launchProtocolUri(String uri) {
         if (uri == null || uri.isBlank()) return;
+        if (!UriGuard.isAllowed(uri)) {
+            System.err.println("[UriGuard] Blocked unauthorized protocol URI: " + uri);
+            return;
+        }
         // Only delegate to Desktop.browse() for web URLs (http / https).
         // Calling Desktop.browse() on custom protocol URIs (whatsapp, spotify, ms-*) forces
         // Windows to open Google Chrome or default web browser instead of the native desktop application!
@@ -421,12 +438,9 @@ public class SystemController {
         }
         try {
             // Using powershell Start-Process prevents & cmd delimiter splitting
-            new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-                    "Start-Process '" + uri.replace("'", "''") + "'").start();
+            ShellRunner.powershellEncoded("Start-Process " + ShellRunner.psQuote(uri), Duration.ofSeconds(3));
         } catch (Exception e) {
-            try {
-                new ProcessBuilder("cmd.exe", "/c", "start", "", uri.replace("&", "^&")).start();
-            } catch (Exception ignored) {}
+            ShellRunner.spawn(List.of("rundll32.exe", "url.dll,FileProtocolHandler", uri));
         }
     }
 
@@ -507,16 +521,12 @@ public class SystemController {
                 return "Unknown volume command. Use 'up', 'down', or 'mute'.";
         }
 
-        try {
-            StringBuilder script = new StringBuilder("$o = New-Object -ComObject WScript.Shell; ");
-            for (int i = 0; i < count; i++) {
-                script.append("$o.SendKeys([char]").append(keyCode).append("); ");
-            }
-            new ProcessBuilder("powershell.exe", "-NoProfile", "-Command", script.toString()).start();
-            return actionName;
-        } catch (IOException e) {
-            return "Failed to adjust volume: " + e.getMessage();
+        StringBuilder script = new StringBuilder("$o = New-Object -ComObject WScript.Shell; ");
+        for (int i = 0; i < count; i++) {
+            script.append("$o.SendKeys([char]").append(keyCode).append("); ");
         }
+        ShellRunner.powershell(script.toString(), Duration.ofSeconds(4));
+        return actionName;
     }
 
     /**
@@ -524,57 +534,33 @@ public class SystemController {
      * Simulates Windows VK_MEDIA_PLAY_PAUSE (0xB3) and VK_MEDIA_STOP (0xB2) via user32.dll keybd_event.
      */
     public static String pauseMedia() {
-        try {
-            String ps = "Add-Type -MemberDefinition '[DllImport(\"user32.dll\")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, IntPtr dwExtraInfo);' -Name Win32MediaUtil -Namespace Win32 -ErrorAction SilentlyContinue;\n"
-                    + "try {\n"
-                    + "  [Win32.Win32MediaUtil]::keybd_event(0xB3, 0, 1, [IntPtr]::Zero);\n"
-                    + "  [Win32.Win32MediaUtil]::keybd_event(0xB3, 0, 3, [IntPtr]::Zero);\n"
-                    + "  Start-Sleep -Milliseconds 60;\n"
-                    + "  [Win32.Win32MediaUtil]::keybd_event(0xB2, 0, 1, [IntPtr]::Zero);\n"
-                    + "  [Win32.Win32MediaUtil]::keybd_event(0xB2, 0, 3, [IntPtr]::Zero);\n"
-                    + "} catch {}\n";
-            String encoded = Base64.getEncoder().encodeToString(ps.getBytes(StandardCharsets.UTF_16LE));
-            Process p = new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded).start();
-            p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS);
-            return "Stopped music and media playback, Sir.";
-        } catch (Exception e) {
-            return "Failed to pause media: " + e.getMessage();
-        }
+        String ps = "Add-Type -MemberDefinition '[DllImport(\"user32.dll\")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, IntPtr dwExtraInfo);' -Name Win32MediaUtil -Namespace Win32 -ErrorAction SilentlyContinue;\n"
+                + "try {\n"
+                + "  [Win32.Win32MediaUtil]::keybd_event(0xB3, 0, 1, [IntPtr]::Zero);\n"
+                + "  [Win32.Win32MediaUtil]::keybd_event(0xB3, 0, 3, [IntPtr]::Zero);\n"
+                + "  Start-Sleep -Milliseconds 60;\n"
+                + "  [Win32.Win32MediaUtil]::keybd_event(0xB2, 0, 1, [IntPtr]::Zero);\n"
+                + "  [Win32.Win32MediaUtil]::keybd_event(0xB2, 0, 3, [IntPtr]::Zero);\n"
+                + "} catch {}\n";
+        ShellRunner.powershellEncoded(ps, Duration.ofSeconds(3));
+        return "Stopped music and media playback, Sir.";
     }
 
     /** Reads battery percentage on Windows. */
     public static String getBatteryStatus() {
-        try {
-            Process process = new ProcessBuilder(
-                    "powershell.exe", "-NoProfile", "-Command",
-                    "Write-Output ((Get-CimInstance Win32_Battery).EstimatedChargeRemaining.ToString() + '%')"
-            ).start();
-
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
-                String line = reader.readLine();
-                if (line != null && !line.isBlank()) {
-                    return "Battery is at " + line.trim() + ".";
-                }
-            }
-        } catch (Exception ignored) {}
+        ShellRunner.Result r = ShellRunner.powershell("Write-Output ((Get-CimInstance Win32_Battery).EstimatedChargeRemaining.ToString() + '%')", Duration.ofSeconds(4));
+        if (r.exitCode() == 0 && !r.output().isBlank()) {
+            return "Battery is at " + r.output().trim() + ".";
+        }
         return "Battery status currently unavailable.";
     }
 
     /** Returns power diagnostics including percentage and online/offline (charging) status. */
     public static String getPowerDiagnostics() {
-        try {
-            Process process = new ProcessBuilder(
-                    "powershell.exe", "-NoProfile", "-Command",
-                    "Add-Type -AssemblyName System.Windows.Forms; $p = [System.Windows.Forms.SystemInformation]::PowerStatus; Write-Output \"Percent: $([int]($p.BatteryLifePercent * 100))%, Status: $($p.PowerLineStatus)\""
-            ).start();
-
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
-                String line = reader.readLine();
-                if (line != null && !line.isBlank()) {
-                    return line.trim();
-                }
-            }
-        } catch (Exception ignored) {}
+        ShellRunner.Result r = ShellRunner.powershell("Add-Type -AssemblyName System.Windows.Forms; $p = [System.Windows.Forms.SystemInformation]::PowerStatus; Write-Output \"Percent: $([int]($p.BatteryLifePercent * 100))%, Status: $($p.PowerLineStatus)\"", Duration.ofSeconds(4));
+        if (r.exitCode() == 0 && !r.output().isBlank()) {
+            return r.output().trim();
+        }
         return "Percent: -1%, Status: Unknown";
     }
 
@@ -603,18 +589,14 @@ public class SystemController {
 
     /** Focuses the browser window if open (Chrome or Edge). */
     private static void activateBrowserWindow() {
-        try {
-            new ProcessBuilder("powershell.exe", "-NoProfile", "-Command",
-                    "$ws = New-Object -ComObject WScript.Shell; $ws.AppActivate('Chrome'); $ws.AppActivate('Edge')")
-                    .start();
-        } catch (Exception ignored) {}
+        ShellRunner.powershell("$ws = New-Object -ComObject WScript.Shell; $ws.AppActivate('Chrome'); $ws.AppActivate('Edge')", Duration.ofSeconds(2));
     }
 
     /** Focuses a specific application window by name or alias. */
     private static void activateAppWindow(String appName) {
         if (appName == null || appName.isBlank()) return;
         try {
-            String clean = appName.trim().replaceAll("['\"]", "");
+            String quotedNeedle = ShellRunner.psQuote(appName.trim());
             String ps = "Add-Type -TypeDefinition @\"\n"
                     + "using System;\n"
                     + "using System.Text;\n"
@@ -657,14 +639,12 @@ public class SystemController {
                     + "  }\n"
                     + "}\n"
                     + "\"@ -ErrorAction SilentlyContinue | Out-Null;\n"
-                    + "$ok = [WinFocusUtil]::FocusTitle('" + clean + "');\n"
+                    + "$ok = [WinFocusUtil]::FocusTitle(" + quotedNeedle + ");\n"
                     + "if (-not $ok) {\n"
                     + "  $ws = New-Object -ComObject WScript.Shell;\n"
-                    + "  $ws.AppActivate('" + clean + "') | Out-Null;\n"
+                    + "  $ws.AppActivate(" + quotedNeedle + ") | Out-Null;\n"
                     + "}\n";
-            String encoded = Base64.getEncoder().encodeToString(ps.getBytes(StandardCharsets.UTF_16LE));
-            Process p = new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded).start();
-            p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS);
+            ShellRunner.powershellEncoded(ps, Duration.ofSeconds(3));
         } catch (Exception ignored) {}
     }
 
@@ -806,8 +786,7 @@ public class SystemController {
             if (stopFlag.exists()) stopFlag.delete();
 
             // Run interactive screen recorder via Task Scheduler
-            Process process = new ProcessBuilder("schtasks", "/run", "/tn", "JarvisScreenRecord").start();
-            process.waitFor(2, java.util.concurrent.TimeUnit.SECONDS);
+            ShellRunner.exec(List.of("schtasks", "/run", "/tn", "JarvisScreenRecord"), Duration.ofSeconds(2));
 
             // Wait up to 2 seconds for recording to initiate
             for (int i = 0; i < 20; i++) {
@@ -910,10 +889,7 @@ public class SystemController {
             }
 
             // Run interactive screen capture via Windows Task Scheduler
-            try {
-                Process process = new ProcessBuilder("schtasks", "/run", "/tn", "JarvisScreenCapture").start();
-                process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS);
-            } catch (Exception ignored) {}
+            ShellRunner.exec(List.of("schtasks", "/run", "/tn", "JarvisScreenCapture"), Duration.ofSeconds(3));
 
             // Wait up to 2 seconds for the interactive screenshot to land
             for (int i = 0; i < 20; i++) {
@@ -991,7 +967,7 @@ public class SystemController {
             for (String camName : possibleCameras) {
                 // Try 1: with exact resolution & pixel format
                 try {
-                    ProcessBuilder pb = new ProcessBuilder(
+                    ShellRunner.exec(List.of(
                             "ffmpeg", "-y", "-f", "dshow",
                             "-video_size", "1280x720",
                             "-framerate", "30",
@@ -1000,10 +976,7 @@ public class SystemController {
                             "-vframes", "1",
                             "-q:v", "3",
                             tempFile
-                    );
-                    pb.redirectErrorStream(true);
-                    Process p = pb.start();
-                    p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+                    ), Duration.ofSeconds(5));
 
                     File f = new File(tempFile);
                     if (f.exists() && f.length() > 5000) {
@@ -1015,16 +988,13 @@ public class SystemController {
 
                 // Try 2: generic dshow
                 try {
-                    ProcessBuilder pb = new ProcessBuilder(
+                    ShellRunner.exec(List.of(
                             "ffmpeg", "-y", "-f", "dshow",
                             "-i", "video=" + camName,
                             "-vframes", "1",
                             "-q:v", "3",
                             tempFile
-                    );
-                    pb.redirectErrorStream(true);
-                    Process p = pb.start();
-                    p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+                    ), Duration.ofSeconds(5));
 
                     File f = new File(tempFile);
                     if (f.exists() && f.length() > 5000) {
@@ -1038,16 +1008,13 @@ public class SystemController {
             // Fallback: try device index 0
             if (!captured) {
                 try {
-                    ProcessBuilder pb = new ProcessBuilder(
+                    ShellRunner.exec(List.of(
                             "ffmpeg", "-y", "-f", "dshow",
                             "-i", "video=0",
                             "-vframes", "1",
                             "-q:v", "3",
                             tempFile
-                    );
-                    pb.redirectErrorStream(true);
-                    Process p = pb.start();
-                    p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+                    ), Duration.ofSeconds(5));
 
                     File f = new File(tempFile);
                     if (f.exists() && f.length() > 5000) {
@@ -1080,16 +1047,29 @@ public class SystemController {
     public static String createDesktopNote(String title, String content) {
         try {
             String timeStamp = new SimpleDateFormat("yyyyMMdd_HHmmss").format(new Date());
-            String desktopPath = System.getProperty("user.home") + "\\Desktop";
-            String filename = (title == null || title.isBlank() ? "Note_" + timeStamp : title.trim()) + ".txt";
-            File noteFile = new File(desktopPath, filename);
+            Path desktop = Paths.get(System.getProperty("user.home"), "Desktop").toAbsolutePath().normalize();
+            String rawTitle = (title == null || title.isBlank() ? "Note_" + timeStamp : title.trim());
+            StringBuilder safeTitle = new StringBuilder();
+            for (char c : rawTitle.toCharArray()) {
+                if (c >= 0x20 && c != '\\' && c != '/' && c != ':' && c != '*' && c != '?' && c != '"' && c != '<' && c != '>' && c != '|') {
+                    safeTitle.append(c);
+                }
+            }
+            String base = safeTitle.toString().trim();
+            if (base.isEmpty() || base.equals(".") || base.equals("..")) base = "Note_" + timeStamp;
+            String filename = base + ".txt";
+            Path notePath = desktop.resolve(filename).normalize();
+            if (!notePath.startsWith(desktop) || notePath.equals(desktop)) {
+                return "Invalid note title path.";
+            }
+            File noteFile = notePath.toFile();
 
             try (FileWriter writer = new FileWriter(noteFile)) {
                 writer.write("--- Note Created: " + new Date() + " ---\n\n");
                 if (content != null) writer.write(content);
             }
 
-            new ProcessBuilder("notepad.exe", noteFile.getAbsolutePath()).start();
+            ShellRunner.spawn(List.of("notepad.exe", noteFile.getAbsolutePath()));
             return "Created note '" + filename + "' on your Desktop and opened it in Notepad, Sir.";
         } catch (IOException e) {
             return "Failed to create note: " + e.getMessage();
@@ -1099,26 +1079,35 @@ public class SystemController {
     /** Creates a new folder on the Desktop. */
     public static String createDesktopFolder(String folderName) {
         if (folderName == null || folderName.isBlank()) return "Please specify a folder name.";
-        String desktopPath = System.getProperty("user.home") + "\\Desktop";
-        File dir = new File(desktopPath, folderName.trim());
+        String clean = folderName.trim();
+        for (char c : clean.toCharArray()) {
+            if (c < 0x20 || c == '\\' || c == '/' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
+                return "Invalid folder name: Contains illegal characters.";
+            }
+        }
+        if (clean.equals(".") || clean.equals("..")) {
+            return "Invalid folder name.";
+        }
+        Path desktop = Paths.get(System.getProperty("user.home"), "Desktop").toAbsolutePath().normalize();
+        Path target = desktop.resolve(clean).normalize();
+        if (!target.startsWith(desktop) || target.equals(desktop)) {
+            return "Invalid folder path.";
+        }
+        File dir = target.toFile();
         if (dir.exists()) {
-            return "Folder '" + folderName + "' already exists on your Desktop.";
+            return "Folder '" + clean + "' already exists on your Desktop.";
         }
         if (dir.mkdir()) {
-            return "Created folder '" + folderName + "' on your Desktop, Sir.";
+            return "Created folder '" + clean + "' on your Desktop, Sir.";
         } else {
-            return "Could not create folder '" + folderName + "'.";
+            return "Could not create folder '" + clean + "'.";
         }
     }
 
     /** Locks the Windows workstation. */
     public static String lockWorkstation() {
-        try {
-            new ProcessBuilder("rundll32.exe", "user32.dll,LockWorkStation").start();
-            return "Locking your workstation now, Sir.";
-        } catch (IOException e) {
-            return "Could not lock screen: " + e.getMessage();
-        }
+        boolean ok = ShellRunner.spawn(List.of("rundll32.exe", "user32.dll,LockWorkStation"));
+        return ok ? "Locking your workstation now, Sir." : "Could not lock screen.";
     }
 
     /** Unlocks or wakes the workstation screen and gives actionable instructions for remote usage. */
@@ -1140,51 +1129,34 @@ public class SystemController {
 
     /** Shuts down the Windows machine with an optional grace period in seconds. */
     public static String shutdown(int seconds) {
-        try {
-            int t = Math.max(0, seconds);
-            new ProcessBuilder("shutdown.exe", "/s", "/t", String.valueOf(t), "/c", "Jarvis remote shutdown initiated by Boss").start();
-            return "Initiating system shutdown in " + t + " seconds, Boss. Say 'cancel shutdown' if you wish to abort.";
-        } catch (Exception e) {
-            return "Could not initiate shutdown: " + e.getMessage();
-        }
+        int t = Math.max(0, seconds);
+        ShellRunner.spawn(List.of("shutdown.exe", "/s", "/t", String.valueOf(t), "/c", "Jarvis remote shutdown initiated by Boss"));
+        return "Initiating system shutdown in " + t + " seconds, Boss. Say 'cancel shutdown' if you wish to abort.";
     }
 
     /** Aborts an ongoing scheduled Windows shutdown. */
     public static String abortShutdown() {
-        try {
-            new ProcessBuilder("shutdown.exe", "/a").start();
-            return "System shutdown has been successfully cancelled, Boss.";
-        } catch (Exception e) {
-            return "Could not cancel shutdown: " + e.getMessage();
-        }
+        ShellRunner.spawn(List.of("shutdown.exe", "/a"));
+        return "System shutdown has been successfully cancelled, Boss.";
     }
 
     /** Restarts the Windows machine cleanly. */
     public static String restart(int seconds) {
-        try {
-            int t = Math.max(2, seconds);
-            new ProcessBuilder("shutdown.exe", "/r", "/t", String.valueOf(t), "/f", "/c", "Jarvis remote restart initiated by Boss").start();
-            return "Restarting system now, Boss. System will reboot in " + t + " seconds.";
-        } catch (Exception e) {
-            return "Could not initiate restart: " + e.getMessage();
-        }
+        int t = Math.max(2, seconds);
+        ShellRunner.spawn(List.of("shutdown.exe", "/r", "/t", String.valueOf(t), "/f", "/c", "Jarvis remote restart initiated by Boss"));
+        return "Restarting system now, Boss. System will reboot in " + t + " seconds.";
     }
 
     /** Puts the Windows machine into System Sleep / Standby mode. */
     public static String sleepSystem() {
-        try {
-            Thread.startVirtualThread(() -> {
-                try {
-                    Thread.sleep(1500);
-                    String ps = "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::SetSuspendState([System.Windows.Forms.PowerState]::Suspend, $false, $false)";
-                    String encoded = Base64.getEncoder().encodeToString(ps.getBytes(StandardCharsets.UTF_16LE));
-                    new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded).start();
-                } catch (Exception ignored) {}
-            });
-            return "Putting the system to sleep now, Boss. Rest well.";
-        } catch (Exception e) {
-            return "Could not put system to sleep: " + e.getMessage();
-        }
+        Thread.startVirtualThread(() -> {
+            try {
+                Thread.sleep(1500);
+                String ps = "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::SetSuspendState([System.Windows.Forms.PowerState]::Suspend, $false, $false)";
+                ShellRunner.powershellEncoded(ps, Duration.ofSeconds(3));
+            } catch (Exception ignored) {}
+        });
+        return "Putting the system to sleep now, Boss. Rest well.";
     }
 
     /**
@@ -1197,16 +1169,15 @@ public class SystemController {
                 resFile.delete();
             }
 
-            Process p = new ProcessBuilder(
+            ShellRunner.Result r = ShellRunner.exec(List.of(
                     "cmd.exe", "/c", "C:\\Users\\ELCOT\\Desktop\\JARVIS\\backend\\voice\\JarvisSecuritySentinel.exe --check"
-            ).start();
+            ), Duration.ofSeconds(8));
 
-            boolean finished = p.waitFor(8, java.util.concurrent.TimeUnit.SECONDS);
             if (resFile.exists()) {
                 String content = java.nio.file.Files.readString(resFile.toPath()).trim();
                 if (!content.isBlank()) return content;
             }
-            if (finished) {
+            if (!r.timedOut()) {
                 return "Usage check completed. Live photos sent to Telegram, Boss.";
             }
         } catch (Exception e) {
@@ -1248,6 +1219,30 @@ public class SystemController {
      * Executes arbitrary PowerShell commands safely on Windows for general Jarvis tasks.
      * Blocks catastrophic system commands (formatting, system32 destruction).
      */
+    /**
+     * Direct execution of PowerShell commands without secondary security check (for approved actions and internal use).
+     */
+    public static String executePowerShellDirect(String script) {
+        if (script == null || script.isBlank()) return "Empty command.";
+
+        // Security Guardrails: Protect critical OS paths and formats
+        String lower = script.toLowerCase();
+        if (lower.contains("format ") || lower.contains("system32") || lower.contains("del /f /s /q c:\\")
+                || lower.contains("remove-item -recurse -force c:\\windows")) {
+            return "[BLOCKED] Blocked for security: That command could damage your Windows operating system.";
+        }
+
+        ShellRunner.Result r = ShellRunner.powershell(script, Duration.ofSeconds(15));
+        if (r.timedOut()) {
+            return "Command timed out after 15 seconds.";
+        }
+        String result = r.output().trim();
+        return result.isEmpty() ? "Command executed successfully, Sir." : result;
+    }
+
+    /**
+     * Executes arbitrary PowerShell commands with mandatory SecurityGuard risk assessment gate.
+     */
     public static String executePowerShell(String script) {
         if (script == null || script.isBlank()) return "Empty command.";
 
@@ -1258,32 +1253,12 @@ public class SystemController {
             return "[BLOCKED] Blocked for security: That command could damage your Windows operating system.";
         }
 
-        try {
-            Process process = new ProcessBuilder(
-                    "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script
-            ).redirectErrorStream(true).start();
-
-            StringBuilder output = new StringBuilder();
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    if (output.length() < 2000) {
-                        output.append(line).append("\n");
-                    }
-                }
-            }
-
-            boolean finished = process.waitFor(15, java.util.concurrent.TimeUnit.SECONDS);
-            if (!finished) {
-                process.destroyForcibly();
-                return "Command timed out after 15 seconds.";
-            }
-
-            String result = output.toString().trim();
-            return result.isEmpty() ? "Command executed successfully, Sir." : result;
-        } catch (Exception e) {
-            return "Execution failed: " + e.getMessage();
+        SecurityGuard.SecurityAssessment assessment = SecurityGuard.getInstance().assessAction("powershell", script);
+        if (!assessment.allowedImmediately) {
+            return "[SECURITY BLOCKED] Action held for approval: " + assessment.reason + ". Approval token: " + assessment.approvalToken;
         }
+
+        return executePowerShellDirect(script);
     }
 
     /**
@@ -1292,36 +1267,12 @@ public class SystemController {
      */
     public static String executePowerShellEncoded(String script) {
         if (script == null || script.isBlank()) return "Empty command.";
-        try {
-            String fullScript = "$ProgressPreference = 'SilentlyContinue'; $WarningPreference = 'SilentlyContinue'; $InformationPreference = 'SilentlyContinue';\n" + script;
-            String encoded = Base64.getEncoder().encodeToString(fullScript.getBytes(StandardCharsets.UTF_16LE));
-            Process process = new ProcessBuilder(
-                    "powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded
-            ).redirectErrorStream(false).start();
-
-            StringBuilder output = new StringBuilder();
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    if (line.startsWith("#< CLIXML") || line.startsWith("<Objs") || line.contains("xmlns=\"http://schemas.microsoft.com/powershell") || line.contains("<Obj S=\"progress\"")) {
-                        continue;
-                    }
-                    if (output.length() < 3000) {
-                        output.append(line).append("\n");
-                    }
-                }
-            }
-
-            boolean finished = process.waitFor(15, java.util.concurrent.TimeUnit.SECONDS);
-            if (!finished) {
-                process.destroyForcibly();
-                return "Command timed out.";
-            }
-
-            return output.toString().trim();
-        } catch (Exception e) {
-            return "Execution failed: " + e.getMessage();
+        String fullScript = "$ProgressPreference = 'SilentlyContinue'; $WarningPreference = 'SilentlyContinue'; $InformationPreference = 'SilentlyContinue';\n" + script;
+        ShellRunner.Result r = ShellRunner.powershellEncoded(fullScript, Duration.ofSeconds(15));
+        if (r.timedOut()) {
+            return "Command timed out.";
         }
+        return r.output().trim();
     }
 
     /**
@@ -1351,13 +1302,12 @@ public class SystemController {
                 clean = clean.substring(0, 600) + "...";
             }
 
-            // Escape for PowerShell
-            String escaped = clean.replace("'", "''").replace("\"", "\\\"");
+            String quoted = ShellRunner.psQuote(clean);
 
             // Use Edge TTS with British Jarvis voice (en-GB-RyanNeural)
             String psScript =
                 "$tempFile = [System.IO.Path]::GetTempFileName() + '.mp3'; " +
-                "edge-tts --voice en-GB-RyanNeural --text '" + escaped + "' --write-media $tempFile 2>$null; " +
+                "edge-tts --voice en-GB-RyanNeural --text " + quoted + " --write-media $tempFile 2>$null; " +
                 "if (Test-Path $tempFile) { " +
                 "  Add-Type -AssemblyName presentationCore; " +
                 "  $player = New-Object System.Windows.Media.MediaPlayer; " +
@@ -1374,13 +1324,14 @@ public class SystemController {
                 "  Add-Type -AssemblyName System.Speech; " +
                 "  $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer; " +
                 "  $synth.Rate = 0; $synth.Volume = 100; " +
-                "  $synth.Speak('" + escaped + "'); " +
+                "  $synth.Speak(" + quoted + "); " +
                 "  Write-Output 'Spoken with fallback SAPI.'; " +
                 "}";
 
-            Process process = new ProcessBuilder(
-                    "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", psScript
-            ).redirectErrorStream(true).start();
+            String encoded = Base64.getEncoder().encodeToString(psScript.getBytes(StandardCharsets.UTF_16LE));
+            Process process = ShellRunner.start(List.of(
+                    "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded
+            ));
 
             synchronized (speechProcessLock) {
                 currentSpeechProcess = process;
@@ -1417,7 +1368,7 @@ public class SystemController {
     /**
      * Listen to the microphone for a short time and return the recognized text.
      * Uses Windows Speech Recognition Engine with single-caller hardware mutual exclusion.
-     * @param timeoutSeconds How many seconds to listen (recommended 5–8)
+     * @param timeoutSeconds How many seconds to listen (recommended 5â€“8)
      */
     public static String listenOnce(int timeoutSeconds) {
         if (!micLock.tryLock()) {
@@ -1447,7 +1398,8 @@ public class SystemController {
                 "  if ($recognizer -ne $null) { $recognizer.Dispose() } " +
                 "}";
 
-            String result = executePowerShell(psScript);
+            ShellRunner.Result r = ShellRunner.powershell(psScript, Duration.ofSeconds(timeoutSeconds + 5));
+            String result = r.timedOut() ? null : r.output();
             if (result == null) return "ERROR: Listening failed.";
             result = result.trim();
             if (result.isEmpty() || "Command executed successfully, Sir.".equals(result) || "NO_SPEECH_DETECTED".equals(result)) {
@@ -1519,28 +1471,11 @@ public class SystemController {
                 + "    Write-Output 'NOT_FOUND';\n"
                 + "};\n";
 
-        try {
-            String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
-            Process process = new ProcessBuilder(
-                    "powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded
-            ).redirectErrorStream(true).start();
-
-            StringBuilder output = new StringBuilder();
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    output.append(line);
-                }
-            }
-            process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS);
-
-            if (output.toString().contains("SUCCESS")) {
-                return (expectedKind.equals("WiFi") ? "Wi-Fi" : "Bluetooth") + " has been turned " + (turnOn ? "ON" : "OFF") + ", Sir.";
-            } else {
-                return "Could not change " + (expectedKind.equals("WiFi") ? "Wi-Fi" : "Bluetooth") + " state.";
-            }
-        } catch (Exception e) {
-            return "Failed to toggle " + radioKind + ": " + e.getMessage();
+        ShellRunner.Result r = ShellRunner.powershellEncoded(script, Duration.ofSeconds(10));
+        if (r.output().contains("SUCCESS")) {
+            return (expectedKind.equals("WiFi") ? "Wi-Fi" : "Bluetooth") + " has been turned " + (turnOn ? "ON" : "OFF") + ", Sir.";
+        } else {
+            return "Could not change " + (expectedKind.equals("WiFi") ? "Wi-Fi" : "Bluetooth") + " state.";
         }
     }
 
@@ -1587,7 +1522,7 @@ public class SystemController {
             + "}\n";
 
         try {
-            String out = executePowerShellEncoded(script);
+            String out = ShellRunner.powershellEncoded(script, Duration.ofSeconds(10)).output();
             if (out != null && out.contains("CLOSED:")) {
                 String names = out.replace("CLOSED:", "").trim();
                 return "Closed running applications (" + names + "), Boss. Verified all closed.";
@@ -1699,7 +1634,7 @@ public class SystemController {
                 + "    if ($stillRunning) { Write-Output 'STILL_RUNNING'; } else { Write-Output 'OK'; }\n"
                 + "}\n";
 
-            String out = executePowerShellEncoded(script);
+            String out = ShellRunner.powershellEncoded(script, Duration.ofSeconds(8)).output();
             if (out != null && out.contains("OK")) {
                 return "Closed " + appName + ", Boss. Verified successfully.";
             } else if (out != null && out.contains("STILL_RUNNING")) {
@@ -1716,70 +1651,55 @@ public class SystemController {
     public static String toggleDarkMode(String state) {
         boolean on = state == null || state.equalsIgnoreCase("on") || state.equalsIgnoreCase("enable") || state.equalsIgnoreCase("dark");
         int val = on ? 0 : 1; // 0 = Dark mode, 1 = Light mode
-        try {
-            String psCmd = "Set-ItemProperty -Path HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize -Name AppsUseLightTheme -Value " + val + "; "
-                    + "Set-ItemProperty -Path HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize -Name SystemUsesLightTheme -Value " + val;
-            new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", psCmd).start();
-            return "Dark mode has been turned " + (on ? "ON" : "OFF") + ", Sir.";
-        } catch (IOException e) {
-            return "Failed to toggle Dark Mode: " + e.getMessage();
-        }
+        String psCmd = "Set-ItemProperty -Path HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize -Name AppsUseLightTheme -Value " + val + "; "
+                + "Set-ItemProperty -Path HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize -Name SystemUsesLightTheme -Value " + val;
+        ShellRunner.powershell(psCmd, Duration.ofSeconds(4));
+        return "Dark mode has been turned " + (on ? "ON" : "OFF") + ", Sir.";
     }
 
     /** Directly turns off the monitor display (sleep screen). */
     public static String turnOffScreen() {
-        try {
-            String psCmd = "(Add-Type '[DllImport(\"user32.dll\")]public static extern int SendMessage(int hWnd, int hMsg, int wParam, int lParam);' -Name a -Passthru)::SendMessage(-1,0x0112,0xF170,2)";
-            new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", psCmd).start();
-            return "Display turned off, Sir.";
-        } catch (IOException e) {
-            return "Failed to turn off screen: " + e.getMessage();
-        }
+        String psCmd = "(Add-Type '[DllImport(\"user32.dll\")]public static extern int SendMessage(int hWnd, int hMsg, int wParam, int lParam);' -Name a -Passthru)::SendMessage(-1,0x0112,0xF170,2)";
+        ShellRunner.powershell(psCmd, Duration.ofSeconds(3));
+        return "Display turned off, Sir.";
     }
 
     /** Awakens and turns ON the monitor display from sleep or screen-off state. */
     public static String wakeScreen() {
         try {
-            try {
-                java.awt.Robot robot = new java.awt.Robot();
-                robot.keyPress(java.awt.event.KeyEvent.VK_SHIFT);
-                robot.keyRelease(java.awt.event.KeyEvent.VK_SHIFT);
-                java.awt.Point p = java.awt.MouseInfo.getPointerInfo().getLocation();
-                robot.mouseMove(p.x + 1, p.y + 1);
-                Thread.sleep(50);
-                robot.mouseMove(p.x, p.y);
-            } catch (Exception ignored) {}
+            java.awt.Robot robot = new java.awt.Robot();
+            robot.keyPress(java.awt.event.KeyEvent.VK_SHIFT);
+            robot.keyRelease(java.awt.event.KeyEvent.VK_SHIFT);
+            java.awt.Point p = java.awt.MouseInfo.getPointerInfo().getLocation();
+            robot.mouseMove(p.x + 1, p.y + 1);
+            Thread.sleep(50);
+            robot.mouseMove(p.x, p.y);
+        } catch (Exception ignored) {}
 
-            // Send hardware mouse move event to guarantee wake on all display adapters
-            new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-                "$sig = '[DllImport(\"user32.dll\")] public static extern void mouse_event(int dwFlags, int dx, int dy, int dwData, int dwExtraInfo);';" +
-                "Add-Type -MemberDefinition $sig -Name Win32Mouse -Namespace Win32;" +
-                "[Win32.Win32Mouse]::mouse_event(0x0001, 1, 1, 0, 0);" +
-                "Start-Sleep -Milliseconds 40;" +
-                "[Win32.Win32Mouse]::mouse_event(0x0001, -1, -1, 0, 0);"
-            ).start();
+        // Send hardware mouse move event to guarantee wake on all display adapters
+        String ps = "$sig = '[DllImport(\"user32.dll\")] public static extern void mouse_event(int dwFlags, int dx, int dy, int dwData, int dwExtraInfo);';" +
+            "Add-Type -MemberDefinition $sig -Name Win32Mouse -Namespace Win32;" +
+            "[Win32.Win32Mouse]::mouse_event(0x0001, 1, 1, 0, 0);" +
+            "Start-Sleep -Milliseconds 40;" +
+            "[Win32.Win32Mouse]::mouse_event(0x0001, -1, -1, 0, 0);";
+        ShellRunner.powershell(ps, Duration.ofSeconds(3));
 
-            return "Screen display has been awakened and turned ON, Boss.";
-        } catch (Exception e) {
-            return "Failed to wake display: " + e.getMessage();
-        }
+        return "Screen display has been awakened and turned ON, Boss.";
     }
 
     /** Sets a countdown timer with background chime and visual popup alert. */
     public static String setTimer(int seconds, String label) {
         if (seconds <= 0) seconds = 60;
         String cleanLabel = (label == null || label.isBlank()) ? "Timer Alert" : label.trim();
-        try {
-            String ps = "$sec = " + seconds + ";\n"
+        final int sec = seconds;
+        new Thread(() -> {
+            String ps = "$sec = " + sec + ";\n"
                     + "Start-Sleep -Seconds $sec;\n"
                     + "[System.Media.SystemSounds]::Exclamation.Play();\n"
-                    + "(New-Object -ComObject Wscript.Shell).Popup('" + cleanLabel.replace("'", "''") + "', 0, 'JARVIS Timer Alert', 64);\n";
-            String encoded = Base64.getEncoder().encodeToString(ps.getBytes(StandardCharsets.UTF_16LE));
-            new ProcessBuilder("powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", encoded).start();
-            return "Timer set for " + seconds + " seconds (" + cleanLabel + "), Sir.";
-        } catch (Exception e) {
-            return "Failed to set timer: " + e.getMessage();
-        }
+                    + "(New-Object -ComObject Wscript.Shell).Popup(" + ShellRunner.psQuote(cleanLabel) + ", 0, 'JARVIS Timer Alert', 64);\n";
+            ShellRunner.powershellEncoded(ps, Duration.ofSeconds(sec + 15));
+        }, "jarvis-timer").start();
+        return "Timer set for " + seconds + " seconds (" + cleanLabel + "), Sir.";
     }
 
     /** Opens Windows Clock / Alarm app for the user. */
@@ -1812,9 +1732,7 @@ public class SystemController {
                     + "Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue | Out-Null;\n"
                     + "[System.Windows.Forms.SendKeys]::SendWait('{ENTER}');\n"
                     + "[System.Windows.Forms.SendKeys]::SendWait('~');\n";
-            String encoded = Base64.getEncoder().encodeToString(ps.getBytes(StandardCharsets.UTF_16LE));
-            Process p = new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded).start();
-            p.waitFor(1500, java.util.concurrent.TimeUnit.MILLISECONDS);
+            ShellRunner.powershellEncoded(ps, Duration.ofMillis(1500));
 
             // 3. Second Robot press after activation
             if (robot != null) {
@@ -1863,7 +1781,9 @@ public class SystemController {
 
                     // 1. Launch protocol URI directly via Windows Shell
                     String protocolUri = "whatsapp://send?phone=" + cleanPhone + "&text=" + encodedMsg;
-                    new ProcessBuilder("cmd.exe", "/c", "start", "", protocolUri).start();
+                    if (UriGuard.isAllowed(protocolUri)) {
+                        ShellRunner.spawn(List.of("rundll32.exe", "url.dll,FileProtocolHandler", protocolUri));
+                    }
 
                     // 2. Allow WhatsApp to open, decrypt chat, and populate message box
                     Thread.sleep(3800);
@@ -1879,7 +1799,7 @@ public class SystemController {
                 } else {
                     // It is a contact name (e.g. Brother, Karthik, Mom, etc.):
                     // 1. Launch native Desktop WhatsApp
-                    new ProcessBuilder("explorer.exe", "shell:AppsFolder\\5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App").start();
+                    ShellRunner.spawn(List.of("explorer.exe", "shell:AppsFolder\\5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App"));
                     Thread.sleep(3500);
                     activateAppWindow("WhatsApp");
                     Thread.sleep(600);
@@ -2062,7 +1982,7 @@ public class SystemController {
             "  } " +
             "} catch { Write-Output 'Unknown window' }";
 
-        String result = executePowerShell(script);
+        String result = ShellRunner.powershell(script, Duration.ofSeconds(5)).output();
         if (result == null || result.isBlank()) return "Unknown window";
         return result.trim();
     }
@@ -2160,7 +2080,7 @@ public class SystemController {
             + "    Write-Output 'No active application windows detected, Boss.';\n"
             + "}\n";
 
-        String result = executePowerShellEncoded(script);
+        String result = ShellRunner.powershellEncoded(script, Duration.ofSeconds(6)).output();
         if (result == null || result.isBlank()) return "No active application windows detected, Boss.";
         return result.trim();
     }
@@ -2189,7 +2109,7 @@ public class SystemController {
             "$t = [System.Windows.Forms.Clipboard]::GetText(); " +
             "if ($t -and $t.Length -gt 500) { $t.Substring(0,500) + '...[truncated]' } elseif ($t) { $t } else { 'Clipboard is empty.' }";
 
-        String result = executePowerShell(script);
+        String result = ShellRunner.powershell(script, Duration.ofSeconds(5)).output();
         if (result == null || result.isBlank()) return "Clipboard is empty.";
         return result.trim();
     }

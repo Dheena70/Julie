@@ -12,13 +12,13 @@ public final class SecurityHandlers {
     public static String executePendingAction(SecurityGuard.PendingAction action) {
         if (action == null) return "No pending action provided.";
         if ("powershell".equals(action.actionType) || "shell".equals(action.actionType)) {
-            return SystemController.executePowerShell(action.parameter);
+            return SystemController.executePowerShellDirect(action.parameter);
         } else if ("delete_file".equals(action.actionType) || "delete_folder".equals(action.actionType)) {
-            return SystemController.executePowerShell("Remove-Item -Path '" + action.parameter + "' -Recurse -Force");
+            return SystemController.executePowerShellDirect("Remove-Item -Path '" + action.parameter + "' -Recurse -Force");
         } else if ("close_app".equals(action.actionType)) {
             return SystemController.closeApp(action.parameter);
         }
-        return SystemController.executePowerShell(action.parameter);
+        return SystemController.executePowerShellDirect(action.parameter);
     }
 
     public static class ApproveHandler implements HttpHandler {

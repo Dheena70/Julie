@@ -9,7 +9,7 @@ echo ========================================
 if not exist out mkdir out
 
 echo Compiling Java source files...
-javac -d out src\main\java\chatbot\*.java src\test\java\chatbot\*.java
+javac -cp "lib/*" -d out src\main\java\chatbot\*.java src\test\java\chatbot\*.java
 if %ERRORLEVEL% neq 0 (
     echo [ERROR] Compilation failed!
     pause
@@ -31,6 +31,6 @@ echo.
 :: Automatically open default browser after launching
 start "" http://localhost:5000
 
-java -cp out chatbot.ChatbotServer
+java -cp "out;src/main/resources;lib/*" chatbot.ChatbotServer
 
 pause
