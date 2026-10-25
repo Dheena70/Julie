@@ -15,13 +15,13 @@ import java.util.Map;
  *
  * Calls the Google Gemini API so the chatbot can answer questions that the
  * local rule-based ChatEngine doesn't recognize (or answers with low confidence).
- * Uses only the JDK's built-in java.net.http.HttpClient — no external HTTP or
+ * Uses only the JDK's built-in java.net.http.HttpClient â€” no external HTTP or
  * JSON libraries.
  *
  * Gemini has a genuine free tier (no credit card required): get a key at
  * https://aistudio.google.com/apikey and set it as the GEMINI_API_KEY
  * environment variable. Free-tier requests are rate-limited (a handful of
- * requests per minute) — fine for a demo/project, not for heavy production
+ * requests per minute) â€” fine for a demo/project, not for heavy production
  * traffic.
  */
 public class AiClient {
@@ -105,8 +105,8 @@ public class AiClient {
     }
 
     /**
-     * Sends the user's message and any attached photos or files to Gemini —
-     * including up to a few prior turns of this session for context — and returns the reply text.
+     * Sends the user's message and any attached photos or files to Gemini â€”
+     * including up to a few prior turns of this session for context â€” and returns the reply text.
      * Automatically tries candidate models if one is under temporary high demand (503) or deprecated (404).
      */
     public String ask(String userMessage, List<Turn> history, List<Attachment> attachments) throws IOException, InterruptedException {
@@ -239,78 +239,35 @@ public class AiClient {
      * (including \\uXXXX). Hand-rolled on purpose to avoid a JSON library dependency.
      */
     private String extractFirstTextBlock(String json) {
-        String key = "\"text\"";
-        int keyIndex = json.indexOf(key);
-        if (keyIndex == -1) return null;
-        int colon = json.indexOf(':', keyIndex + key.length());
-        if (colon == -1) return null;
-        int firstQuote = json.indexOf('"', colon + 1);
-        if (firstQuote == -1) return null;
-
-        StringBuilder sb = new StringBuilder();
-        int i = firstQuote + 1;
-        while (i < json.length() && json.charAt(i) != '"') {
-            char c = json.charAt(i);
-            if (c == '\\' && i + 1 < json.length()) {
-                i++;
-                char next = json.charAt(i);
-                switch (next) {
-                    case 'n': sb.append('\n'); break;
-                    case 't': sb.append('\t'); break;
-                    case 'r': sb.append('\r'); break;
-                    case 'b': sb.append('\b'); break;
-                    case 'f': sb.append('\f'); break;
-                    case '"': sb.append('"'); break;
-                    case '\\': sb.append('\\'); break;
-                    case '/': sb.append('/'); break;
-                    case 'u':
-                        if (i + 4 < json.length()) {
-                            String hex = json.substring(i + 1, i + 5);
-                            try {
-                                sb.append((char) Integer.parseInt(hex, 16));
-                                i += 4;
-                            } catch (NumberFormatException ex) {
-                                sb.append('u');
+        if (json == null) return null;
+        try {
+            com.google.gson.JsonObject root = com.google.gson.JsonParser.parseString(json).getAsJsonObject();
+            com.google.gson.JsonArray candidates = root.getAsJsonArray("candidates");
+            if (candidates != null && candidates.size() > 0) {
+                com.google.gson.JsonObject content = candidates.get(0).getAsJsonObject().getAsJsonObject("content");
+                if (content != null) {
+                    com.google.gson.JsonArray parts = content.getAsJsonArray("parts");
+                    if (parts != null && parts.size() > 0) {
+                        for (com.google.gson.JsonElement p : parts) {
+                            if (p.isJsonObject() && p.getAsJsonObject().has("text")) {
+                                return p.getAsJsonObject().get("text").getAsString();
                             }
-                        } else {
-                            sb.append('u');
                         }
-                        break;
-                    default: sb.append(next);
+                    }
                 }
-            } else {
-                sb.append(c);
             }
-            i++;
+        } catch (Exception e) {
+            return HttpUtil.extractJsonStringField(json, "text");
         }
-        return sb.toString();
+        return null;
     }
 
     static String escapeJson(String s) {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            switch (c) {
-                case '\\': sb.append("\\\\"); break;
-                case '"': sb.append("\\\""); break;
-                case '\n': sb.append("\\n"); break;
-                case '\r': sb.append("\\r"); break;
-                case '\t': sb.append("\\t"); break;
-                case '\b': sb.append("\\b"); break;
-                case '\f': sb.append("\\f"); break;
-                default:
-                    if (c < 0x20) {
-                        sb.append(String.format("\\u%04x", (int) c));
-                    } else {
-                        sb.append(c);
-                    }
-            }
-        }
-        return sb.toString();
+        return HttpUtil.escapeJson(s);
     }
 
     // ============================================================
-    //  PRO AGENT  –  Tool-calling loop
+    //  PRO AGENT  â€“  Tool-calling loop
     // ============================================================
 
     /**
@@ -364,7 +321,7 @@ public class AiClient {
             String functionCall = extractFunctionCall(responseBody);
 
             if (functionCall == null) {
-                // No tool call → this is the final text answer
+                // No tool call â†’ this is the final text answer
                 finalReply = extractFirstTextBlock(responseBody);
                 break;
             }
@@ -613,61 +570,21 @@ public class AiClient {
         return "{}";
     }
 
-    /** Argument parser for flat string or primitive values without recursive regex stack overflow. */
+    /** Argument parser using Gson for flat string or primitive values. */
     static Map<String, String> parseSimpleArgs(String argsJson) {
         Map<String, String> map = new HashMap<>();
         if (argsJson == null || argsJson.isBlank()) return map;
-
-        int len = argsJson.length();
-        int i = 0;
-        while (i < len) {
-            while (i < len && argsJson.charAt(i) != '"') i++;
-            if (i >= len) break;
-            i++; // skip opening quote
-            int keyStart = i;
-            while (i < len && argsJson.charAt(i) != '"') {
-                if (argsJson.charAt(i) == '\\' && i + 1 < len) i++;
-                i++;
-            }
-            if (i >= len) break;
-            String key = argsJson.substring(keyStart, i);
-            i++; // skip closing quote
-
-            while (i < len && argsJson.charAt(i) != ':') i++;
-            if (i >= len) break;
-            i++; // skip colon
-
-            while (i < len && Character.isWhitespace(argsJson.charAt(i))) i++;
-            if (i >= len) break;
-
-            if (argsJson.charAt(i) == '"') {
-                i++; // skip opening quote
-                StringBuilder val = new StringBuilder();
-                while (i < len) {
-                    char c = argsJson.charAt(i);
-                    if (c == '\\' && i + 1 < len) {
-                        char next = argsJson.charAt(i + 1);
-                        if (next == '"') { val.append('"'); i += 2; }
-                        else if (next == '\\') { val.append('\\'); i += 2; }
-                        else if (next == 'n') { val.append('\n'); i += 2; }
-                        else if (next == 'r') { val.append('\r'); i += 2; }
-                        else if (next == 't') { val.append('\t'); i += 2; }
-                        else { val.append(c); val.append(next); i += 2; }
-                    } else if (c == '"') {
-                        i++; // closing quote
-                        break;
-                    } else {
-                        val.append(c);
-                        i++;
+        try {
+            com.google.gson.JsonElement elem = com.google.gson.JsonParser.parseString(argsJson);
+            if (elem.isJsonObject()) {
+                for (Map.Entry<String, com.google.gson.JsonElement> entry : elem.getAsJsonObject().entrySet()) {
+                    com.google.gson.JsonElement val = entry.getValue();
+                    if (val != null && !val.isJsonNull()) {
+                        map.put(entry.getKey(), val.isJsonPrimitive() ? val.getAsString() : val.toString());
                     }
                 }
-                map.put(key, val.toString());
-            } else {
-                int valStart = i;
-                while (i < len && argsJson.charAt(i) != ',' && argsJson.charAt(i) != '}') i++;
-                map.put(key, argsJson.substring(valStart, i).trim());
             }
-        }
+        } catch (Exception ignored) {}
         return map;
     }
 }
