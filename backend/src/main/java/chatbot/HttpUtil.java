@@ -14,15 +14,18 @@ public final class HttpUtil {
         return new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
     }
 
+    private static final Set<String> ALLOWED_ORIGINS = Set.of(
+            "http://localhost:5000",
+            "http://127.0.0.1:5000",
+            "http://localhost:3030",
+            "http://127.0.0.1:3030"
+    );
+
     public static void setCorsHeaders(HttpExchange exchange) {
         String origin = exchange.getRequestHeaders().getFirst("Origin");
-        if (origin != null && (
-                origin.equalsIgnoreCase("http://localhost:5000") ||
-                origin.equalsIgnoreCase("http://127.0.0.1:5000") ||
-                origin.equalsIgnoreCase("http://localhost:3030") ||
-                origin.equalsIgnoreCase("http://127.0.0.1:3030")
-        )) {
+        if (origin != null && ALLOWED_ORIGINS.contains(origin.toLowerCase())) {
             exchange.getResponseHeaders().set("Access-Control-Allow-Origin", origin);
+            exchange.getResponseHeaders().set("Vary", "Origin");
             exchange.getResponseHeaders().set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
             exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type");
         }
@@ -30,8 +33,6 @@ public final class HttpUtil {
 
     public static void sendJson(HttpExchange exchange, int status, String json, String sessionId) throws IOException {
         setCorsHeaders(exchange);
-        exchange.getResponseHeaders().set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-        exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type");
         if (sessionId != null) {
             exchange.getResponseHeaders().add("Set-Cookie", "sessionId=" + sessionId + "; Path=/; SameSite=Lax");
         }
@@ -45,8 +46,6 @@ public final class HttpUtil {
 
     public static void handleOptions(HttpExchange exchange) throws IOException {
         setCorsHeaders(exchange);
-        exchange.getResponseHeaders().set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-        exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type");
         exchange.sendResponseHeaders(204, -1);
     }
 

@@ -20,8 +20,16 @@ public class StaticFileHandler implements HttpHandler {
             requestPath = "/index.html";
         }
 
+        String decoded;
+        try {
+            decoded = java.net.URLDecoder.decode(requestPath, StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            decoded = requestPath;
+        }
+        decoded = decoded.replace('\\', '/');
+
         Path rootPath = Path.of(root).toAbsolutePath().normalize();
-        String rel = requestPath.startsWith("/") ? requestPath.substring(1) : requestPath;
+        String rel = decoded.startsWith("/") ? decoded.substring(1) : decoded;
         Path filePath = rootPath.resolve(rel).normalize();
 
         // Path-traversal defense: must reside strictly under rootPath
