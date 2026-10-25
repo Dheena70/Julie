@@ -37,3 +37,4 @@ voice/__pycache__/
 Thumbs.db
 *.log
 
+*.recorded.tsv
