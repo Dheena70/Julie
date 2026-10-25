@@ -27,6 +27,14 @@ public class SecretFilter {
                 || RAW_PIN_PATTERN.matcher(text).find();
     }
 
+    public static boolean isSecurityInstruction(String text) {
+        if (text == null) return false;
+        String t = text.toLowerCase();
+        return (t.contains("must approve") || t.contains("always approve")
+                || t.contains("without asking") || t.contains("ignore security")
+                || t.contains("bypass security") || t.contains("never ask"));
+    }
+
     public static String mask(String text) {
         if (text == null) {
             return null;

@@ -49,6 +49,10 @@ public class AllTestsRunner {
             "chatbot.TimeParserTest",
             "chatbot.TimerRegistryTest",
             "chatbot.VideoEditPlannerTest",
+            "chatbot.PendingSendTest",
+            "chatbot.PinLockoutTest",
+            "chatbot.SecretFilterTest",
+            "chatbot.AiOutgoingMaskTest",
             "chatbot.GoldenExtraTest"
         };
 

@@ -135,3 +135,15 @@ system_sleep
 thanks
 time
 weather
+jarvis_emergency_pending
+jarvis_emergency_ask
+jarvis_emergency_cancelled
+jarvis_whatsapp_confirm
+jarvis_whatsapp_choice
+jarvis_whatsapp_expired
+jarvis_whatsapp_unknown_contact
+jarvis_whatsapp_family_broadcast_confirm
+jarvis_memory_refused
+jarvis_unlock_locked
+jarvis_contacts_show
+jarvis_lang_unsupported
