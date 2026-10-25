@@ -175,7 +175,7 @@ public class RealSystemActions implements SystemActions {
 
     @Override
     public String cancelReminder() {
-        return ReminderManager.getInstance().cancelAll();
+        return ReminderManager.getInstance().cancelRemindersSmart(false);
     }
 
     @Override

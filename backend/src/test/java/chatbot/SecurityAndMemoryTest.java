@@ -174,6 +174,13 @@ public class SecurityAndMemoryTest {
             check("ChatEngine catches security audit query", "jarvis_security_audit", res2.intent);
             check("Audit trail returned in reply", true, res2.reply.contains("ZERO-TRUST SECURITY AUDIT TRAIL"));
 
+            // Test Clipboard Secret Redaction
+            fake.clipboardText = "my api key is AIzaSyFAKEFAKEFAKEFAKEFAKEFAKEFAKE12345 and card 4111 2222 3333 4444";
+            ChatEngine.ChatResult resClip = engine.getResponse("read clipboard");
+            check("Clipboard secret masked", false, resClip.reply.contains("AIzaSyFAKE"));
+            check("Clipboard key masked with token", true, resClip.reply.contains("[REDACTED_API_KEY]"));
+            check("Clipboard card masked", true, resClip.reply.contains("[REDACTED_CARD_NUMBER]"));
+
         } catch (Exception e) {
             System.err.println("ChatEngine test failed: " + e.getMessage());
             failed++;

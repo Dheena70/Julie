@@ -256,10 +256,12 @@ public class FakeSystemActions implements SystemActions {
         return "- Chrome\n- VS Code";
     }
 
+    public volatile String clipboardText = "sample clipboard content";
+
     @Override
     public String getClipboardText() {
         record("getClipboardText");
-        return "sample clipboard content";
+        return clipboardText;
     }
 
     @Override

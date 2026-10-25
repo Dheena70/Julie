@@ -80,6 +80,24 @@ public class TimerRegistryTest {
         assertTrue("Concurrent cancels succeeded: " + successCancels.get(), successCancels.get() == 10);
         assertTrue("Clean state after concurrency", reg.getActiveTimerCount() == 0);
 
+        // 7. Race condition test: concurrent fire vs cancel
+        AtomicInteger raceFires = new AtomicInteger(0);
+        AtomicInteger raceCancels = new AtomicInteger(0);
+        for (int i = 0; i < 20; i++) {
+            final int idx = i;
+            String tid = reg.schedule(1, "race_" + idx, () -> raceFires.incrementAndGet());
+            Thread cancelThread = new Thread(() -> {
+                if (reg.cancel(tid)) {
+                    raceCancels.incrementAndGet();
+                }
+            });
+            cancelThread.start();
+            cancelThread.join();
+        }
+        Thread.sleep(1100); // wait past the 1s delay
+        assertTrue("Race condition consistency: fires + cancels == 20 (" + raceFires.get() + " fires, " + raceCancels.get() + " cancels)",
+                raceFires.get() + raceCancels.get() == 20);
+
         reg.reset();
 
         System.out.println("\nTimerRegistry Tests: " + passed + " passed, " + failed + " failed.");

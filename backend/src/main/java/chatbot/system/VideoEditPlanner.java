@@ -4,8 +4,11 @@ import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 public class VideoEditPlanner {
+
+    private static final Set<String> ALLOWED_EXTENSIONS = Set.of(".mp4", ".mov", ".mkv", ".avi");
 
     public static class PlanResult {
         public final boolean valid;
@@ -57,6 +60,18 @@ public class VideoEditPlanner {
             return PlanResult.reject("Failed to resolve canonical path: " + e.getMessage());
         }
 
+        // Extension allowlist check
+        String baseName = canonicalIn.getName();
+        int dot = baseName.lastIndexOf('.');
+        if (dot < 0) {
+            return PlanResult.reject("Input file lacks an extension: " + baseName);
+        }
+        String ext = baseName.substring(dot).toLowerCase();
+        if (!ALLOWED_EXTENSIONS.contains(ext)) {
+            return PlanResult.reject("Unauthorized file extension '" + ext + "': only .mp4, .mov, .mkv, .avi are permitted");
+        }
+
+        // Strict directory allowlist: Videos, Desktop, Downloads under user home
         String userHome = System.getProperty("user.home");
         File videosDir = new File(userHome, "Videos");
         File desktopDir = new File(userHome, "Desktop");
@@ -65,19 +80,15 @@ public class VideoEditPlanner {
         String canonicalPath = canonicalIn.getAbsolutePath();
         boolean insideAllowed = canonicalPath.startsWith(videosDir.getAbsolutePath())
                 || canonicalPath.startsWith(desktopDir.getAbsolutePath())
-                || canonicalPath.startsWith(downloadsDir.getAbsolutePath())
-                || canonicalPath.startsWith(userHome);
+                || canonicalPath.startsWith(downloadsDir.getAbsolutePath());
 
         if (!insideAllowed) {
-            return PlanResult.reject("Video path is outside authorized user directories: " + canonicalPath);
+            return PlanResult.reject("Video path is outside authorized directories (Videos, Desktop, Downloads): " + canonicalPath);
         }
 
         // Build safe output file inside Videos/JARVIS_Edits
         File outDir = new File(videosDir, "JARVIS_Edits");
-        String baseName = canonicalIn.getName();
-        int dot = baseName.lastIndexOf('.');
-        String nameWithoutExt = dot > 0 ? baseName.substring(0, dot) : baseName;
-        String ext = dot > 0 ? baseName.substring(dot) : ".mp4";
+        String nameWithoutExt = baseName.substring(0, dot);
         File outFile = new File(outDir, nameWithoutExt + "_edited" + ext);
 
         // Build FFmpeg command arguments with -n flag (NO OVERWRITE)

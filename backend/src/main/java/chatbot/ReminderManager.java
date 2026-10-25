@@ -182,6 +182,28 @@ public class ReminderManager {
         return sb.toString().trim();
     }
 
+    public int getActiveCount() {
+        return activeReminders.size();
+    }
+
+    public String cancelRemindersSmart(boolean confirmAll) {
+        int count = activeReminders.size();
+        if (count == 0) {
+            return "You have no active reminders, Boss.";
+        }
+        if (count == 1) {
+            java.util.Map.Entry<Long, String> entry = reminderTasks.entrySet().iterator().next();
+            String task = entry.getValue();
+            cancelAll();
+            return "Cancelled reminder: '" + task + "', Boss.";
+        }
+        if (confirmAll) {
+            cancelAll();
+            return "Cancelled all " + count + " reminders, Boss.";
+        }
+        return "You have " + count + " active reminders, Boss. Cancel all reminders? Say 'confirm' to proceed.";
+    }
+
     public String cancelAll() {
         int count = activeReminders.size();
         for (ScheduledFuture<?> f : activeReminders.values()) {

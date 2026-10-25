@@ -289,9 +289,9 @@ public class ChatEngine {
     public ChatResult getResponse(String message) {
         try {
             return getResponseInternal(message);
-        } catch (Throwable t) {
-            chatbot.SecurityGuard.getInstance().logAudit("UNHANDLED ENGINE ERROR: " + t.getClass().getSimpleName() + ": " + t.getMessage());
-            return new ChatResult("An internal error occurred, Boss: " + t.getMessage(), "fallback", 0.0);
+        } catch (Exception e) {
+            chatbot.SecurityGuard.getInstance().logAudit("UNHANDLED ENGINE ERROR: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            return new ChatResult("An internal error occurred while processing your request, Boss.", "fallback", 0.0);
         }
     }
 
@@ -417,6 +417,11 @@ public class ChatEngine {
         // CLIPBOARD HANDLING
         if (rawTrimLower.contains("clipboard") && (rawTrimLower.contains("enna") || rawTrimLower.contains("read") || rawTrimLower.contains("show") || rawTrimLower.contains("kaattu") || rawTrimLower.contains("get"))) {
             String clip = actions.getClipboardText();
+            if (chatbot.system.SecretFilter.containsSecret(clip)) {
+                chatbot.SecurityGuard.getInstance().logAudit("CLIPBOARD SECRET DETECTED AND REDACTED FROM OUTPUT");
+                String safe = chatbot.system.SecretFilter.mask(clip);
+                return new ChatResult("Clipboard contains sensitive secret data (redacted for security, Boss): " + safe, "jarvis_clipboard", 1.0);
+            }
             return new ChatResult("Clipboard contains: " + clip, "jarvis_clipboard", 1.0);
         }
 
@@ -851,6 +856,11 @@ public class ChatEngine {
                 || rawTrimLower.contains("clipboard text");
         if (isClipboard) {
             String clip = actions.getClipboardText();
+            if (chatbot.system.SecretFilter.containsSecret(clip)) {
+                chatbot.SecurityGuard.getInstance().logAudit("CLIPBOARD SECRET DETECTED AND REDACTED FROM OUTPUT");
+                String safe = chatbot.system.SecretFilter.mask(clip);
+                return new ChatResult("Current clipboard contents (redacted for security, Boss):\n\n" + safe, "jarvis_clipboard", 1.0);
+            }
             return new ChatResult("Current clipboard contents, Sir:\n\n" + clip, "jarvis_clipboard", 1.0);
         }
 
