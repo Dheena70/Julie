@@ -259,13 +259,18 @@ public class SecurityGuard {
     }
 
     public void logAudit(String message) {
-        String entry = "[" + LocalDateTime.now(clock).format(TIME_FMT) + "] " + message;
+        String safe = chatbot.system.SecretFilter.mask(message);
+        String entry = "[" + LocalDateTime.now(clock).format(TIME_FMT) + "] " + safe;
         auditLogs.add(entry);
         if (auditLogs.size() > 500) {
             auditLogs.remove(0);
         }
         try {
             File logFile = getAuditLogFile();
+            File parent = logFile.getParentFile();
+            if (parent != null && !parent.exists()) {
+                parent.mkdirs();
+            }
             try (PrintWriter out = new PrintWriter(new FileWriter(logFile, true))) {
                 out.println(entry);
             }

@@ -1,5 +1,6 @@
 package chatbot;
 
+import chatbot.system.SecretFilter;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.io.PrintWriter;
@@ -17,20 +18,37 @@ import java.time.Instant;
  */
 public class ChatLogger {
 
-    private static final String LOG_PATH = "data/chat_log.csv";
+    private static volatile String logPath = "data/chat_log.csv";
+
+    public static void setLogPath(String path) {
+        logPath = path != null ? path : "data/chat_log.csv";
+    }
+
+    public static void resetLogPath() {
+        logPath = "data/chat_log.csv";
+    }
+
+    public static String getLogPath() {
+        return logPath;
+    }
 
     public static synchronized void log(String sessionId, String message, String intent, double confidence) {
         try {
-            Path path = Path.of(LOG_PATH);
+            String safeMessage = SecretFilter.mask(message);
+            Path path = Path.of(logPath);
+            Path parent = path.getParent();
+            if (parent != null && !Files.exists(parent)) {
+                Files.createDirectories(parent);
+            }
             boolean isNew = !Files.exists(path);
-            try (PrintWriter writer = new PrintWriter(new FileWriter(LOG_PATH, true))) {
+            try (PrintWriter writer = new PrintWriter(new FileWriter(logPath, true))) {
                 if (isNew) {
                     writer.println("timestamp,session_id,message,intent,confidence");
                 }
                 writer.println(String.join(",",
                         Instant.now().toString(),
                         csvEscape(sessionId),
-                        csvEscape(message),
+                        csvEscape(safeMessage),
                         csvEscape(intent),
                         String.valueOf(confidence)));
             }

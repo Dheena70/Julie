@@ -27,16 +27,19 @@ public class SecurityAndMemoryTest {
         try {
             MemoryVault.getInstance().setVaultFile(tempDir.resolve("jarvis_vault.enc").toFile());
             SecurityGuard.getInstance().setAuditLogFile(tempDir.resolve("security_audit.log").toFile());
-            ContactBook.setDataFile(tempDir.resolve("all_contacts.json").toString());
-            EmergencyManager.setDataFile(tempDir.resolve("emergency_contacts.json").toString());
+            ContactBook.useFixture(tempDir.resolve("all_contacts.json"));
+            EmergencyManager.useFixture(tempDir.resolve("emergency_contacts.json"));
+            check("ContactBook is in test mode", true, ContactBook.isTestMode());
+            check("EmergencyManager is in test mode", true, EmergencyManager.isTestMode());
         testMemoryVault();
         testSecurityGuard();
             testChatEngineIntegration();
+            testPinLogPrivacy(tempDir);
         } finally {
             MemoryVault.getInstance().setVaultFile(null);
             SecurityGuard.getInstance().setAuditLogFile(null);
-            ContactBook.resetDataFile();
-            EmergencyManager.resetDataFile();
+            ContactBook.reset();
+            EmergencyManager.reset();
             try {
                 java.nio.file.Files.walk(tempDir)
                     .sorted(java.util.Comparator.reverseOrder())
@@ -184,6 +187,34 @@ public class SecurityAndMemoryTest {
         } catch (Exception e) {
             System.err.println("ChatEngine test failed: " + e.getMessage());
             failed++;
+        }
+    }
+
+    private static void testPinLogPrivacy(java.nio.file.Path tempDir) {
+        try {
+            java.nio.file.Path chatLogPath = tempDir.resolve("test_chat_log.csv");
+            java.nio.file.Path auditLogPath = tempDir.resolve("test_security_audit.log");
+
+            ChatLogger.setLogPath(chatLogPath.toString());
+            SecurityGuard.getInstance().setAuditLogFile(auditLogPath.toFile());
+
+            ChatLogger.log("s1", "unlock with pin 4821", "jarvis_unlock_pin", 1.0);
+            ChatLogger.log("s1", "pin 4821", "jarvis_unlock_pin", 1.0);
+            ChatLogger.log("s1", "4821", "jarvis_unlock_pin", 1.0);
+            SecurityGuard.getInstance().logAudit("Attempting screen unlock with pin 4821");
+
+            String chatContent = java.nio.file.Files.exists(chatLogPath) ? java.nio.file.Files.readString(chatLogPath) : "";
+            String auditContent = java.nio.file.Files.exists(auditLogPath) ? java.nio.file.Files.readString(auditLogPath) : "";
+
+            check("Chat log does not contain plaintext PIN 4821", false, chatContent.contains("4821"));
+            check("Chat log masks PIN with [REDACTED_PIN]", true, chatContent.contains("[REDACTED_PIN]"));
+            check("Audit log does not contain plaintext PIN 4821", false, auditContent.contains("4821"));
+            check("Audit log masks PIN with [REDACTED_PIN]", true, auditContent.contains("[REDACTED_PIN]"));
+        } catch (Exception e) {
+            System.err.println("PIN log privacy test failed: " + e.getMessage());
+            failed++;
+        } finally {
+            ChatLogger.resetLogPath();
         }
     }
 }

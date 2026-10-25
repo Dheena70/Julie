@@ -1,0 +1,7 @@
+[
+  { "relation": "Dad", "name": "Dad (Example)", "contact": "dad", "phone": "919000000001" },
+  { "relation": "1st Brother (Annan)", "name": "Brother 1", "contact": "Annan", "phone": "919000000002" },
+  { "relation": "2nd Brother", "name": "Brother 2", "contact": "Brother", "phone": "919000000003" },
+  { "relation": "3rd Brother", "name": "Brother 3", "contact": "Aravind", "phone": "919000000004" },
+  { "relation": "Sister in Law (Manni)", "name": "Manni", "contact": "Manni", "phone": "919000000005" }
+]

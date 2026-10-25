@@ -18,10 +18,31 @@ import java.util.regex.Pattern;
  */
 public class EmergencyManager {
 
+    private static volatile boolean testMode = Boolean.getBoolean("jarvis.test");
     private static volatile String dataFile = "data/emergency_contacts.json";
+
+    public static boolean isTestMode() {
+        return testMode || Boolean.getBoolean("jarvis.test");
+    }
+
+    public static synchronized void useFixture(java.nio.file.Path fixturePath) {
+        testMode = true;
+        loaded = true;
+        dataFile = fixturePath != null ? fixturePath.toString() : "data/fixture_emergency.json";
+        contacts.clear();
+        loadContacts();
+    }
 
     public static void setDataFile(String path) {
         dataFile = path != null ? path : "data/emergency_contacts.json";
+    }
+
+        public static synchronized void reset() {
+        testMode = false;
+        loaded = false;
+        dataFile = "data/emergency_contacts.json";
+        contacts.clear();
+        resetNotifier();
     }
 
     public static void resetDataFile() {
@@ -31,6 +52,41 @@ public class EmergencyManager {
     public static String getDataFile() {
         return dataFile;
     }
+
+    @FunctionalInterface
+    public interface EmergencyNotifier {
+        void notify(String target, String message) throws Exception;
+    }
+
+    private static final EmergencyNotifier DEFAULT_NOTIFIER = (target, message) -> SystemController.sendWhatsApp(target, message);
+    private static volatile EmergencyNotifier notifier = DEFAULT_NOTIFIER;
+    private static volatile boolean asyncDispatch = true;
+
+    public static void setNotifier(EmergencyNotifier customNotifier) {
+        notifier = customNotifier != null ? customNotifier : DEFAULT_NOTIFIER;
+    }
+
+    public static void resetNotifier() {
+        notifier = DEFAULT_NOTIFIER;
+        asyncDispatch = true;
+    }
+
+    public static EmergencyNotifier getNotifier() {
+        return notifier;
+    }
+
+    public static void setAsyncDispatch(boolean async) {
+        asyncDispatch = async;
+    }
+
+    public static boolean isAsyncDispatch() {
+        return asyncDispatch;
+    }
+
+    public static synchronized void clear() {
+        contacts.clear();
+    }
+
     private static final List<Contact> contacts = new ArrayList<>();
 
     public static class Contact {
@@ -51,8 +107,13 @@ public class EmergencyManager {
         }
     }
 
-    static {
-        loadContacts();
+    private static volatile boolean loaded = false;
+
+    public static synchronized void ensureLoaded() {
+        if (!loaded && !isTestMode()) {
+            loaded = true;
+            loadContacts();
+        }
     }
 
     private static String extractField(String block, String key) {
@@ -86,20 +147,27 @@ public class EmergencyManager {
         }
 
         if (contacts.isEmpty()) {
-            contacts.add(new Contact("Dad", "Rajaram", "dad", "910000000000"));
-            contacts.add(new Contact("1st Brother (Annan)", "Dinesh", "Annan", "910000000000"));
-            contacts.add(new Contact("2nd Brother", "Vinith Kumar", "Brother", "910000000000"));
-            contacts.add(new Contact("3rd Brother", "Aravind", "Aravind Brother", "910000000000"));
-            contacts.add(new Contact("Sister in Law (Manni)", "Gayathri", "Gayathri Manni", "910000000000"));
-            saveContacts();
+            File privateFile = new File("data/private/emergency_contacts.json");
+            if (privateFile.exists() && !isTestMode()) {
+                dataFile = privateFile.getPath();
+                loadContacts();
+            }
+            if (contacts.isEmpty()) {
+                File exampleFile = new File("data/private/emergency_contacts.json.example");
+                if (exampleFile.exists()) {
+                    dataFile = exampleFile.getPath();
+                    loadContacts();
+                }
+            }
         }
     }
 
     /** Saves emergency contacts to disk. */
     public static synchronized void saveContacts() {
         try {
-            File dir = new File("data");
-            if (!dir.exists()) dir.mkdirs();
+            File target = new File(dataFile);
+            File dir = target.getParentFile();
+            if (dir != null && !dir.exists()) dir.mkdirs();
 
             StringBuilder sb = new StringBuilder();
             sb.append("[\n");
@@ -114,13 +182,14 @@ public class EmergencyManager {
             }
             sb.append("]\n");
 
-            Files.writeString(new File(dataFile).toPath(), sb.toString(), StandardCharsets.UTF_8);
+            Files.writeString(target.toPath(), sb.toString(), StandardCharsets.UTF_8);
         } catch (IOException e) {
             System.err.println("Failed to save emergency_contacts.json: " + e.getMessage());
         }
     }
 
     public static synchronized List<Contact> getContacts() {
+        ensureLoaded();
         return new ArrayList<>(contacts);
     }
 
@@ -305,6 +374,7 @@ public class EmergencyManager {
      * Broadcasts an Emergency SOS alert with Live Google Maps Location to ALL family members in the contacts list.
      */
     public static synchronized String broadcastEmergency(String customAlert, String locationUrl) {
+        ensureLoaded();
         String timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("hh:mm a, dd MMM yyyy"));
 
         String mapsLink = (locationUrl != null && !locationUrl.isBlank()) ? locationUrl.trim() : resolveLiveLocationUrl();
@@ -337,19 +407,25 @@ public class EmergencyManager {
         StringBuilder log = new StringBuilder();
         log.append("EMERGENCY PROTOCOL ACTIVATED: Broadcasting SOS with Live Location to all family members:\n");
 
-        new Thread(() -> {
+        Runnable task = () -> {
             for (int i = 0; i < targets.size(); i++) {
                 Contact c = targets.get(i);
                 try {
                     String target = (c.phone != null && !c.phone.isBlank()) ? c.phone : c.contactAlias;
-                    SystemController.sendWhatsApp(target, alertMsg);
-                    // Stagger sending to give WhatsApp UI time between multiple chats
-                    Thread.sleep(7500);
+                    notifier.notify(target, alertMsg);
+                    if (asyncDispatch) {
+                        Thread.sleep(7500);
+                    }
                 } catch (Exception e) {
                     System.err.println("Emergency broadcast to " + c.name + " failed: " + e.getMessage());
                 }
             }
-        }).start();
+        };
+        if (asyncDispatch) {
+            new Thread(task).start();
+        } else {
+            task.run();
+        }
 
         for (Contact c : targets) {
             String contactInfo = c.relation + " - " + c.name + " (" + (c.phone.isBlank() ? c.contactAlias : c.phone) + ")";
@@ -365,6 +441,7 @@ public class EmergencyManager {
      * Broadcasts a standard, non-emergency WhatsApp message to ALL registered family members.
      */
     public static synchronized String broadcastFamilyMessage(String message) {
+        ensureLoaded();
         if (message == null || message.isBlank()) {
             message = "Hi from Jarvis!";
         }
@@ -375,19 +452,25 @@ public class EmergencyManager {
         }
         final List<Contact> targets = new ArrayList<>(contacts);
 
-        new Thread(() -> {
+        Runnable task = () -> {
             for (int i = 0; i < targets.size(); i++) {
                 Contact c = targets.get(i);
                 try {
                     String target = (c.phone != null && !c.phone.isBlank()) ? c.phone : c.contactAlias;
-                    SystemController.sendWhatsApp(target, cleanMsg);
-                    // Stagger sending to give WhatsApp UI time between multiple chats
-                    Thread.sleep(7500);
+                    notifier.notify(target, cleanMsg);
+                    if (asyncDispatch) {
+                        Thread.sleep(7500);
+                    }
                 } catch (Exception e) {
                     System.err.println("Family broadcast to " + c.name + " failed: " + e.getMessage());
                 }
             }
-        }).start();
+        };
+        if (asyncDispatch) {
+            new Thread(task).start();
+        } else {
+            task.run();
+        }
 
         StringBuilder log = new StringBuilder();
         log.append("Broadcasting WhatsApp message to all family members:\n");

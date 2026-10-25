@@ -60,12 +60,27 @@ public class GoldenExtraTest {
         ReminderManager.getInstance().setClock(CLOCK);
         ProactiveManager.getInstance().setClock(CLOCK);
 
+        System.setProperty("jarvis.test", "true");
+        java.nio.file.Path tempDir = Files.createTempDirectory("golden_extra_g6_");
+        ContactBook.useFixture(tempDir.resolve("fixture_contacts.json"));
+        EmergencyManager.useFixture(tempDir.resolve("fixture_emergency.json"));
+        EmergencyManager.setAsyncDispatch(false);
+
+        ContactBook.clear();
+        ContactBook.addContact("Dad", "919000000001");
+        ContactBook.addContact("Ravi1", "919000000011");
+        ContactBook.addContact("Ravi2", "919000000012");
+        EmergencyManager.loadContacts();
+
         for (Row r : rows) {
             if (r.id().startsWith("@advance") || r.phrase().startsWith("@advance")) {
                 String phrase = r.phrase().isBlank() ? r.id() : r.phrase();
                 String secStr = phrase.replaceAll("[^0-9]", "");
                 if (!secStr.isEmpty()) {
                     CLOCK.advanceSeconds(Long.parseLong(secStr));
+                }
+                if (RECORD) {
+                    recorded.add(String.join("\t", r.id(), r.session(), r.phrase(), "", "", ""));
                 }
                 continue;
             }
@@ -82,6 +97,9 @@ public class GoldenExtraTest {
                     }
                 });
                 c.fake.activeWindowTitle = title;
+                if (RECORD) {
+                    recorded.add(String.join("\t", r.id(), r.session(), r.phrase(), "", "", ""));
+                }
                 continue;
             }
             Ctx c = sessions.computeIfAbsent(r.session(), s -> {
@@ -92,6 +110,7 @@ public class GoldenExtraTest {
                     throw new RuntimeException(e);
                 }
             });
+            EmergencyManager.setNotifier((target, msg) -> c.fake.sendWhatsApp(target, msg));
 
             c.fake.calls.clear();
             ChatEngine.ChatResult res;

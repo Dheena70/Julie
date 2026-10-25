@@ -96,7 +96,7 @@ public class ArchitectureTest {
                 java.util.Map.entry("VoiceManager.java", 9),
                 java.util.Map.entry("WakeHandlers.java", 8),
                 java.util.Map.entry("SecurityHandlers.java", 4),
-                java.util.Map.entry("EmergencyManager.java", 2),
+                java.util.Map.entry("EmergencyManager.java", 1),
                 java.util.Map.entry("MediaHandlers.java", 2),
                 java.util.Map.entry("VoiceHandlers.java", 2),
                 java.util.Map.entry("ReminderManager.java", 1)
@@ -168,6 +168,66 @@ public class ArchitectureTest {
 
         assertTrue("Zero undocumented intent labels in intents.csv or ChatEngine.java: " + missingFromExpected,
                 missingFromExpected.isEmpty());
+
+        // 11. GoldenExtraTest must call ContactBook.useFixture before any engine is built
+        Path goldenExtraSrc = Paths.get("src", "test", "java", "chatbot", "GoldenExtraTest.java");
+        if (Files.exists(goldenExtraSrc)) {
+            String code = Files.readString(goldenExtraSrc);
+            int fixtureIdx = code.indexOf("ContactBook.useFixture");
+            int engineIdx = code.indexOf("new ChatEngine");
+            assertTrue("GoldenExtraTest must call ContactBook.useFixture before any engine is built",
+                    fixtureIdx != -1 && fixtureIdx < engineIdx);
+        }
+
+        // 12. Phone Number Leak Guard: Ensure no real phone numbers in test files
+        java.util.regex.Pattern phonePattern = java.util.regex.Pattern.compile("\\+?91[0-9]{10}");
+        List<String> leakedNumbers = new ArrayList<>();
+        Path goldenTsv = Paths.get("src", "test", "resources", "golden_extra.tsv");
+        if (Files.exists(goldenTsv)) {
+            for (String l : Files.readAllLines(goldenTsv)) {
+                java.util.regex.Matcher pm = phonePattern.matcher(l);
+                while (pm.find()) {
+                    String num = pm.group(0).replaceAll("[^0-9]", "");
+                    boolean isFixture = num.startsWith("9190000000") || num.equals("919999999999") || num.equals("9876500000");
+                    if (!isFixture) {
+                        leakedNumbers.add("golden_extra.tsv: " + num.substring(0, 4) + "..." + num.substring(num.length() - 2));
+                    }
+                }
+            }
+        }
+        Path recTsv = Paths.get("golden_extra.recorded.tsv");
+        if (Files.exists(recTsv)) {
+            for (String l : Files.readAllLines(recTsv)) {
+                java.util.regex.Matcher pm = phonePattern.matcher(l);
+                while (pm.find()) {
+                    String num = pm.group(0).replaceAll("[^0-9]", "");
+                    boolean isFixture = num.startsWith("9190000000") || num.equals("919999999999") || num.equals("9876500000");
+                    if (!isFixture) {
+                        leakedNumbers.add("golden_extra.recorded.tsv: " + num.substring(0, 4) + "..." + num.substring(num.length() - 2));
+                    }
+                }
+            }
+        }
+        assertTrue("Zero leaked real phone numbers in test TSVs: " + leakedNumbers, leakedNumbers.isEmpty());
+
+        // 13. Zero raw phone numbers in src/main/java (no hardcoded personal numbers)
+        java.util.regex.Pattern mainPhonePattern = java.util.regex.Pattern.compile("\\+?91[0-9]{10}");
+        List<String> srcMainLeaked = new ArrayList<>();
+        try (var walk = Files.walk(Paths.get("src", "main", "java"))) {
+            walk.filter(p -> p.toString().endsWith(".java")).forEach(path -> {
+                try {
+                    for (String l : Files.readAllLines(path)) {
+                        var pm = mainPhonePattern.matcher(l);
+                        while (pm.find()) {
+                            srcMainLeaked.add(path.getFileName() + ": " + pm.group(0).substring(0, 4) + "...");
+                        }
+                    }
+                } catch (IOException e) {
+                    throw new RuntimeException(e);
+                }
+            });
+        }
+        assertTrue("Zero hardcoded phone numbers in src/main/java: " + srcMainLeaked, srcMainLeaked.isEmpty());
 
         System.out.println("\nArchitecture Tests: " + passed + " passed, " + failed + " failed.");
         if (failed > 0) {
