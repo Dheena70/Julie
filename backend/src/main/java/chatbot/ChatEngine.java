@@ -1,5 +1,12 @@
 package chatbot;
 
+import chatbot.chat.ConversationState;
+import chatbot.chat.ConversationState.SessionState;
+import chatbot.chat.ConversationState.PendingEmergency;
+import chatbot.chat.ConversationState.PendingWhatsApp;
+import chatbot.chat.ConversationState.PendingAwaitingContent;
+import chatbot.chat.ConversationState.PendingContactChoice;
+
 import java.io.BufferedReader;
 import java.io.FileReader;
 import java.io.IOException;
@@ -94,169 +101,33 @@ public class ChatEngine {
         EMERGENCY_SCHEDULER.shutdownNow();
     }
 
-    public static class PendingEmergency {
-        public final long timestamp;
-        public final boolean awaitingConfirmation;
-        public final ScheduledFuture<?> autoFireFuture;
-        public final AtomicBoolean resolved = new AtomicBoolean(false);
+    public static final long SESSION_IDLE_TTL_MS = ConversationState.SESSION_IDLE_TTL_MS;
+    public static final int MAX_SESSIONS = ConversationState.MAX_SESSIONS;
 
-        public PendingEmergency(long timestamp, boolean awaitingConfirmation, ScheduledFuture<?> autoFireFuture) {
-            this.timestamp = timestamp;
-            this.awaitingConfirmation = awaitingConfirmation;
-            this.autoFireFuture = autoFireFuture;
-        }
-    }
-
-
-    public static class PendingWhatsApp {
-        public final String targetPhone;
-        public final String displayName;
-        public final String text;
-        public final long timestamp;
-        public final boolean isBroadcast;
-        public final List<String> broadcastTargets;
-
-        public PendingWhatsApp(String targetPhone, String displayName, String text, long timestamp, boolean isBroadcast, List<String> broadcastTargets) {
-            this.targetPhone = targetPhone;
-            this.displayName = displayName;
-            this.text = text;
-            this.timestamp = timestamp;
-            this.isBroadcast = isBroadcast;
-            this.broadcastTargets = broadcastTargets != null ? broadcastTargets : List.of();
-        }
-    }
-
-    public static class PendingAwaitingContent {
-        public final String targetPhone;
-        public final String displayName;
-        public final long timestamp;
-        public final boolean isBroadcast;
-        public final List<String> broadcastTargets;
-
-        public PendingAwaitingContent(String targetPhone, String displayName, long timestamp, boolean isBroadcast, List<String> broadcastTargets) {
-            this.targetPhone = targetPhone;
-            this.displayName = displayName;
-            this.timestamp = timestamp;
-            this.isBroadcast = isBroadcast;
-            this.broadcastTargets = broadcastTargets != null ? broadcastTargets : List.of();
-        }
-
-        public PendingAwaitingContent(String targetPhone, String displayName, long timestamp) {
-            this(targetPhone, displayName, timestamp, false, List.of());
-        }
-    }
-
-    public static class PendingContactChoice {
-        public final String originalQuery;
-        public final List<ContactBook.ContactEntry> choices;
-        public final String message;
-        public final long timestamp;
-        public int invalidAttempts = 0;
-
-        public PendingContactChoice(String originalQuery, List<ContactBook.ContactEntry> choices, String message, long timestamp) {
-            this.originalQuery = originalQuery;
-            this.choices = choices;
-            this.message = message;
-            this.timestamp = timestamp;
-        }
-
-        public PendingContactChoice(String originalQuery, List<ContactBook.ContactEntry> choices, String message) {
-            this(originalQuery, choices, message, System.currentTimeMillis());
-        }
-    }
-
-    public static class SessionState {
-        public volatile long lastAccessedTime = 0L;
-        public PendingEmergency pendingEmergency = null;
-        public PendingWhatsApp pendingWhatsApp = null;
-        public PendingAwaitingContent pendingAwaitingContent = null;
-        public PendingContactChoice pendingContactChoice = null;
-        public String pendingSlot = null;
-        public long pendingCloseAllTimestamp = 0L;
-        public String pendingNameCandidate = null;
-        public boolean pendingForgetAllConfirmation = false;
-        public String pendingPinAction = null;
-        public long pendingPinTimestamp = 0L;
-        public record PendingSaveContact(String name, String phone, long timestamp) {}
-        public record PendingRemoveContact(String name, long timestamp) {}
-        public PendingSaveContact pendingSaveContact = null;
-        public PendingRemoveContact pendingRemoveContact = null;
-        public String preferredLanguage = "en";
-
-        public SessionState() {
-            this.lastAccessedTime = System.currentTimeMillis();
-        }
-
-        public SessionState(long timestamp) {
-            this.lastAccessedTime = timestamp;
-        }
-
-        public void clearNonEmergencyPending() {
-            this.pendingWhatsApp = null;
-            this.pendingAwaitingContent = null;
-            this.pendingContactChoice = null;
-            this.pendingSlot = null;
-            this.pendingCloseAllTimestamp = 0L;
-            this.pendingNameCandidate = null;
-            this.pendingForgetAllConfirmation = false;
-            this.pendingPinAction = null;
-            this.pendingPinTimestamp = 0L;
-            this.pendingSaveContact = null;
-            this.pendingRemoveContact = null;
-        }
-    }
-
-    public static final long SESSION_IDLE_TTL_MS = 30 * 60 * 1000L; // 30 minutes
-    public static final int MAX_SESSIONS = 1000;
-
-    private final java.util.concurrent.ConcurrentHashMap<String, SessionState> sessionStates = new java.util.concurrent.ConcurrentHashMap<>();
+    private final ConversationState conversationState;
 
     public synchronized void cleanupExpiredSessions() {
-        long now = clock.millis();
-        for (Map.Entry<String, SessionState> entry : sessionStates.entrySet()) {
-            String sid = entry.getKey();
-            SessionState s = entry.getValue();
-            if ("default".equals(sid)) continue;
-            if (s.pendingEmergency != null) continue; // NEVER evict active emergency
-            if (now - s.lastAccessedTime > SESSION_IDLE_TTL_MS) {
-                sessionStates.remove(sid);
-            }
-        }
-
-        if (sessionStates.size() > MAX_SESSIONS) {
-            List<Map.Entry<String, SessionState>> candidates = new ArrayList<>();
-            for (Map.Entry<String, SessionState> entry : sessionStates.entrySet()) {
-                if ("default".equals(entry.getKey())) continue;
-                if (entry.getValue().pendingEmergency != null) continue;
-                candidates.add(entry);
-            }
-            candidates.sort(Comparator.comparingLong(e -> e.getValue().lastAccessedTime));
-            int toRemove = sessionStates.size() - MAX_SESSIONS;
-            for (int i = 0; i < toRemove && i < candidates.size(); i++) {
-                sessionStates.remove(candidates.get(i).getKey());
-            }
-        }
+        conversationState.cleanupExpiredSessions();
     }
 
     public SessionState getSessionState(String sessionId) {
-        cleanupExpiredSessions();
-        String key = (sessionId != null && !sessionId.isBlank()) ? sessionId.trim() : "default";
-        SessionState s = sessionStates.computeIfAbsent(key, k -> new SessionState(clock.millis()));
-        s.lastAccessedTime = clock.millis();
-        return s;
+        return conversationState.getSessionState(sessionId);
     }
 
     public boolean hasSession(String sessionId) {
-        String key = (sessionId != null && !sessionId.isBlank()) ? sessionId.trim() : "default";
-        return sessionStates.containsKey(key);
+        return conversationState.hasSession(sessionId);
     }
 
     public int getActiveSessionCount() {
-        return sessionStates.size();
+        return conversationState.getActiveSessionCount();
     }
 
     public void clearAllSessions() {
-        sessionStates.clear();
+        conversationState.clearAllSessions();
+    }
+
+    public ConversationState getConversationState() {
+        return conversationState;
     }
 
     private static final Set<String> STATE_WORDS = Set.of(
@@ -437,6 +308,7 @@ public class ChatEngine {
     public ChatEngine(String csvPath, SystemActions actions, Clock clock) throws IOException {
         this.actions = actions != null ? actions : new RealSystemActions();
         this.clock = clock != null ? clock : Clock.systemDefaultZone();
+        this.conversationState = new ConversationState(this.clock);
         loadIntents(csvPath);
     }
 
