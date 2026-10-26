@@ -237,8 +237,9 @@ public class ArchitectureTest {
         String ceSrc = Files.readString(cePath);
         int emgIdx = ceSrc.indexOf("Full Broadcast SOS to All Family Members");
         int memIdx = ceSrc.indexOf("MemoryVault.getInstance().processNaturalLanguageMemory");
-        assertTrue("Emergency handling must precede MemoryVault in ChatEngine.java",
-                emgIdx != -1 && memIdx != -1 && emgIdx < memIdx);
+        int pendingIdx = ceSrc.indexOf("state.pendingContactChoice != null");
+        assertTrue("Emergency handling must precede pending states and MemoryVault in ChatEngine.java",
+                emgIdx != -1 && pendingIdx != -1 && memIdx != -1 && emgIdx < pendingIdx && emgIdx < memIdx);
 
         
         // 16. Intent Label Coverage Guard: All expected labels must be covered in golden_extra.tsv or EXCLUDED with reason

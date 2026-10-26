@@ -59,6 +59,7 @@ public class AllTestsRunner {
             "chatbot.WhatsAppEncoderTest",
             "chatbot.SessionTtlTest",
             "chatbot.PinLeakTest",
+            "chatbot.PendingSosMatrixTest",
             "chatbot.GoldenExtraTest"
         };
 
