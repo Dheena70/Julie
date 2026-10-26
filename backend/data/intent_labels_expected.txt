@@ -155,3 +155,9 @@ jarvis_pin_wrong
 jarvis_pin_locked
 jarvis_pin_challenge
 jarvis_pin_not_set
+jarvis_contact_confirm
+jarvis_contact_exists
+jarvis_contact_invalid
+jarvis_contact_confirm_remove
+jarvis_contact_protected
+jarvis_pin_voice_refused

@@ -498,4 +498,23 @@ public class EmergencyManager {
         if (s == null) return "";
         return s.replace("\\", "\\\\").replace("\"", "\\\"");
     }
+
+    public static synchronized boolean isProtectedFamilyName(String query) {
+        if (query == null || query.isBlank()) return false;
+        ensureLoaded();
+        String q = query.trim().toLowerCase();
+        java.util.Set<String> staticFamilyWords = java.util.Set.of(
+            "dad", "appa", "father", "mom", "amma", "mother",
+            "brother", "annan", "sister", "dinesh", "rajaram",
+            "vinith", "aravind", "gayathri", "family"
+        );
+        if (staticFamilyWords.contains(q)) return true;
+        for (Contact c : contacts) {
+            if (c.relation != null && c.relation.trim().equalsIgnoreCase(q)) return true;
+            if (c.name != null && c.name.trim().equalsIgnoreCase(q)) return true;
+            if (c.contactAlias != null && c.contactAlias.trim().equalsIgnoreCase(q)) return true;
+        }
+        return false;
+    }
+
 }

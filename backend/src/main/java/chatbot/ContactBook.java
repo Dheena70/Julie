@@ -417,4 +417,55 @@ public class ContactBook {
         if (s == null) return "";
         return s.replace("\\", "\\\\").replace("\"", "\\\"");
     }
+
+    public static synchronized boolean hasContact(String name) {
+        ensureLoaded();
+        if (name == null || name.isBlank()) return false;
+        return nameToPhone.containsKey(name.trim().toLowerCase());
+    }
+
+    public static String maskPhone(String phone) {
+        if (phone == null || phone.isBlank()) return "+91 *****0000";
+        String digits = phone.replaceAll("[^0-9]", "");
+        if (digits.length() < 4) return "+91 *****0000";
+        String last4 = digits.substring(digits.length() - 4);
+        return "+91 *****" + last4;
+    }
+
+    public static String validateAndNormalizeName(String name) {
+        if (name == null) return null;
+        String trimmed = name.trim();
+        if (trimmed.matches("^[A-Za-z][A-Za-z ]{0,29}$")) {
+            return trimmed;
+        }
+        return null;
+    }
+
+    public static String validateAndNormalizePhone(String raw) {
+        if (raw == null) return null;
+        String clean = raw.replaceAll("[^0-9+]", "");
+        if (clean.startsWith("+")) clean = clean.substring(1);
+        if (clean.length() == 10 && (clean.startsWith("6") || clean.startsWith("7") || clean.startsWith("8") || clean.startsWith("9"))) {
+            clean = "91" + clean;
+        }
+        if (clean.length() < 10 || clean.length() > 13) return null;
+        return clean;
+    }
+
+    public static String capitalize(String str) {
+        if (str == null || str.isBlank()) return "";
+        String[] words = str.trim().split("\\s+");
+        StringBuilder sb = new StringBuilder();
+        for (String w : words) {
+            if (!w.isEmpty()) {
+                sb.append(Character.toUpperCase(w.charAt(0)));
+                if (w.length() > 1) {
+                    sb.append(w.substring(1).toLowerCase());
+                }
+                sb.append(" ");
+            }
+        }
+        return sb.toString().trim();
+    }
+
 }

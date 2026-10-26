@@ -33,6 +33,31 @@ public final class SecurityHandlers {
                 return "Unknown recipient '" + waTarget + "', Boss.";
             }
             return SystemController.sendWhatsApp(resolvedPhone, waMsg);
+        } else if ("save_contact".equals(action.actionType)) {
+            String[] parts = action.parameter.split("\\|", 2);
+            String name = parts[0].trim();
+            String phone = parts.length > 1 ? parts[1].trim() : "";
+            if (EmergencyManager.isProtectedFamilyName(name)) {
+                return "Refused: '" + name + "' is a protected contact and cannot be overwritten, Boss.";
+            }
+            if (ContactBook.hasContact(name)) {
+                return "Refused: Contact '" + name + "' already exists, Boss.";
+            }
+            String normName = ContactBook.validateAndNormalizeName(name);
+            String normPhone = ContactBook.validateAndNormalizePhone(phone);
+            if (normName == null || normPhone == null) {
+                return "Refused: Invalid contact name or phone number, Boss.";
+            }
+            ContactBook.addContact(normName, normPhone);
+            ContactBook.save();
+            return "Contact '" + ContactBook.capitalize(normName) + "' saved successfully, Boss.";
+        } else if ("remove_contact".equals(action.actionType)) {
+            String name = action.parameter.trim();
+            if (EmergencyManager.isProtectedFamilyName(name)) {
+                return "Refused: '" + name + "' is a protected emergency contact, Boss.";
+            }
+            boolean removed = ContactBook.removeContact(name);
+            return removed ? "Contact '" + name + "' removed, Boss." : "Contact not found: " + name;
         }
         return SystemController.executePowerShellDirect(action.parameter);
     }

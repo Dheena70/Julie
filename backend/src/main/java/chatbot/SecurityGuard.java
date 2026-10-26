@@ -137,7 +137,7 @@ public class SecurityGuard {
             return new SecurityAssessment(RiskLevel.HIGH_DESTRUCTIVE, false, desc, token);
         }
 
-        if ("delete_file".equals(type) || "delete_folder".equals(type) || "format".equals(type)
+        if ("delete_file".equals(type) || "delete_folder".equals(type) || "format".equals(type) || "save_contact".equals(type) || "remove_contact".equals(type)
                 || "shutdown".equals(type) || "restart".equals(type)
                 || "sleep".equals(type) || "sleep_system".equals(type)
                 || "send_whatsapp".equals(type) || "hotkey".equals(type)

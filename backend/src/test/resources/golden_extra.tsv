@@ -252,8 +252,10 @@ pin_9	s3	unlock with pin 4821	jarvis_pin_ok
 pin_10	s1	4821	fallback		
 pin_11	s1	authorize access	jarvis_pin_challenge		
 pin_11b	s1	4821	jarvis_authorize_access	authorizeAccess	
-@advance	s1	31s			
 pin_11c	s1	4821	fallback		
+pin_11d	s1	authorize access	jarvis_pin_challenge		
+@advance	s1	31s			
+pin_11e	s1	4821	fallback		
 pin_12	s4	unlock with pin 1234	jarvis_pin_not_set		
 resume_1	s1	resume surveillance	jarvis_resume_surveillance	resumeSurveillance	
 emg_1	s1	emergency alert	jarvis_emergency_pending		
@@ -322,16 +324,29 @@ bcast_2	s9	yes	jarvis_whatsapp_family_broadcast	sendWhatsApp:919000000001:good m
 bcast_3	s10	yes	jarvis_nothing_pending		
 contacts_1	s1	show contacts	jarvis_contacts_show		
 contacts_2	s1	how many contacts	jarvis_contacts_count		
-contacts_3	s1	save contact tester 9876500000	jarvis_contact_saved		
-contacts_4	s1	remove contact tester	jarvis_contact_removed		
+contacts_3	s1	save contact tester 9876500000	jarvis_contact_confirm		
+contacts_3b	s1	yes	jarvis_contact_saved		
+contacts_3c	s1	yes	jarvis_nothing_pending		
+contacts_3d	s1	save contact dad 9876500001	jarvis_contact_exists		
+contacts_3e	s1	save contact tester 12	jarvis_contact_invalid		
+contacts_3f	s1	save contact x'; calc; ' 9876500002	jarvis_contact_invalid		
+contacts_4	s1	remove contact tester	jarvis_contact_confirm_remove		
+contacts_4b	s1	yes	jarvis_contact_removed		
+contacts_4c	s1	remove contact dad	jarvis_contact_protected		
 contacts_5	s1	import contacts	jarvis_contacts_import		
+iso_c1	s_ui	save contact tester 9876500000	jarvis_contact_confirm		
+iso_c2	s_tg	yes	jarvis_nothing_pending		
 lang_1	s11	tamil la pesu	jarvis_lang_tamil		
-lang_2	s11	talk in kannada	jarvis_lang_unsupported		
+lang_2	s11	talk in kannada	jarvis_lang_kannada		
 lang_3	s11	malayalam la pesu	jarvis_lang_malayalam		
 lang_4	s11	speak in english	jarvis_lang_english		
-lang_5	s11	hindi mein bolo	jarvis_lang_unsupported		
+lang_5	s11	hindi mein bolo	jarvis_lang_hindi		
 lang_6	s11	tanglish la pesu	jarvis_lang_tanglish		
-lang_x	s12	hello	greeting		
+lang_7	s11	telugu la pesu	jarvis_lang_unsupported		
+lang_8	s11	how do you say hello in kannada	fallback		
+lang_9	s11	tamil la pesu	jarvis_lang_tamil		
+lang_10	s12	hello	greeting		
+lang_11	s11	hello	greeting		
 voice_1	s1	male voice	jarvis_voice_male		
 voice_2	s1	female voice	jarvis_voice_female		
 gest_1	s1	start gesture control	jarvis_gesture_start		

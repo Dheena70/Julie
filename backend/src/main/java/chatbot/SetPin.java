@@ -1,8 +1,6 @@
 package chatbot;
 
 import chatbot.system.PinStore;
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
 import java.util.Arrays;
 
 /**
@@ -10,22 +8,21 @@ import java.util.Arrays;
  *
  * Standalone owner utility to configure or update Jarvis step-up authentication PIN.
  * Securely enforces minimum 6 digits and hashes using PBKDF2-HMAC-SHA256 (600,000 iterations).
+ * Refuses execution if secure console is unavailable (no echoing Scanner fallback).
  */
 public class SetPin {
 
     public static void main(String[] args) {
         System.out.println("=== JARVIS SECURE PIN SETUP ===");
         System.out.println("Enforcing PBKDF2-HMAC-SHA256 (600,000 iterations) with salt.");
+
+        if (System.console() == null) {
+            System.err.println("Error: Secure console is not available. PIN cannot be entered via pipe or IDE redirection to prevent shoulder-surfing/echo leaks. Please run in an interactive terminal.");
+            System.exit(1);
+        }
+
         try {
-            char[] pin;
-            if (System.console() != null) {
-                pin = System.console().readPassword("Enter new PIN (digits only, min 6 digits): ");
-            } else {
-                BufferedReader reader = new BufferedReader(new InputStreamReader(System.in));
-                System.out.print("Enter new PIN (digits only, min 6 digits): ");
-                String line = reader.readLine();
-                pin = line != null ? line.toCharArray() : new char[0];
-            }
+            char[] pin = System.console().readPassword("Enter new PIN (digits only, min 6 digits): ");
 
             if (pin == null || pin.length < 6) {
                 System.err.println("Error: PIN must be at least 6 digits for security.");
@@ -39,15 +36,7 @@ public class SetPin {
                 }
             }
 
-            char[] confirm;
-            if (System.console() != null) {
-                confirm = System.console().readPassword("Confirm new PIN: ");
-            } else {
-                BufferedReader reader = new BufferedReader(new InputStreamReader(System.in));
-                System.out.print("Confirm new PIN: ");
-                String line = reader.readLine();
-                confirm = line != null ? line.toCharArray() : new char[0];
-            }
+            char[] confirm = System.console().readPassword("Confirm new PIN: ");
 
             if (!Arrays.equals(pin, confirm)) {
                 System.err.println("Error: PINs do not match.");

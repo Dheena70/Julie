@@ -133,7 +133,9 @@ public class ChatHandler implements HttpHandler {
                 return;
             }
 
-            ChatEngine.ChatResult result = engine != null ? engine.getResponse(message, sessionId) : new ChatEngine.ChatResult("Hello, Sir.", "greeting", 1.0);
+            boolean isVoiceInput = body.contains("\"clientSpoken\":true") || body.contains("\"clientSpoken\": true")
+                    || body.contains("\"isVoice\":true") || body.contains("\"isVoice\": true");
+            ChatEngine.ChatResult result = engine != null ? engine.getResponse(message, sessionId, isVoiceInput) : new ChatEngine.ChatResult("Hello, Sir.", "greeting", 1.0);
             String reply = result.reply;
             String intent = isWebcamRequest ? "vision_webcam" : (isVisionRequest ? "vision_screen" : result.intent);
 

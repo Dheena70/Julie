@@ -177,6 +177,11 @@ public class ChatEngine {
         public boolean pendingForgetAllConfirmation = false;
         public String pendingPinAction = null;
         public long pendingPinTimestamp = 0L;
+        public record PendingSaveContact(String name, String phone, long timestamp) {}
+        public record PendingRemoveContact(String name, long timestamp) {}
+        public PendingSaveContact pendingSaveContact = null;
+        public PendingRemoveContact pendingRemoveContact = null;
+        public String preferredLanguage = "en";
 
         public SessionState() {
             this.lastAccessedTime = System.currentTimeMillis();
@@ -196,6 +201,8 @@ public class ChatEngine {
             this.pendingForgetAllConfirmation = false;
             this.pendingPinAction = null;
             this.pendingPinTimestamp = 0L;
+            this.pendingSaveContact = null;
+            this.pendingRemoveContact = null;
         }
     }
 
@@ -483,15 +490,19 @@ public class ChatEngine {
     }
 
     public ChatResult getResponse(String message, String sessionId) {
+        return getResponse(message, sessionId, false);
+    }
+
+    public ChatResult getResponse(String message, String sessionId, boolean isVoiceOrigin) {
         try {
-            return getResponseInternal(message, sessionId);
+            return getResponseInternal(message, sessionId, isVoiceOrigin);
         } catch (Exception e) {
             chatbot.SecurityGuard.getInstance().logAudit("UNHANDLED ENGINE ERROR: " + e.getClass().getSimpleName() + ": " + e.getMessage());
             return new ChatResult("An internal error occurred while processing your request, Boss.", "fallback", 0.0);
         }
     }
 
-    private ChatResult getResponseInternal(String message, String sessionId) {
+    private ChatResult getResponseInternal(String message, String sessionId, boolean isVoiceOrigin) {
         final String currentSessionId = (sessionId != null && !sessionId.isBlank()) ? sessionId.trim() : "default";
         SessionState state = getSessionState(currentSessionId);
         // 0. Pending Emergency SOS Countdown and Confirmation
@@ -688,6 +699,47 @@ public class ChatEngine {
             state.pendingForgetAllConfirmation = false;
         }
 
+        // Check pending Save Contact Confirmation
+        if (state.pendingSaveContact != null) {
+            long elapsed = clock.millis() - state.pendingSaveContact.timestamp();
+            if (elapsed > 30000L) {
+                state.pendingSaveContact = null;
+                return new ChatResult("Contact save timed out, Boss.", "fallback", 0.0);
+            }
+            if (rawTrimLower.equals("yes") || rawTrimLower.equals("confirm") || rawTrimLower.equals("save") || rawTrimLower.equals("store")) {
+                SessionState.PendingSaveContact psc = state.pendingSaveContact;
+                state.pendingSaveContact = null;
+                ContactBook.addContact(psc.name(), psc.phone());
+                ContactBook.save();
+                return new ChatResult("Contact '" + ContactBook.capitalize(psc.name()) + "' saved successfully, Boss.", "jarvis_contact_saved", 1.0);
+            }
+            if (rawTrimLower.equals("no") || rawTrimLower.equals("cancel") || rawTrimLower.equals("reject")) {
+                state.pendingSaveContact = null;
+                return new ChatResult("Cancelled, Boss.", "fallback", 0.0);
+            }
+            state.pendingSaveContact = null;
+        }
+
+        // Check pending Remove Contact Confirmation
+        if (state.pendingRemoveContact != null) {
+            long elapsed = clock.millis() - state.pendingRemoveContact.timestamp();
+            if (elapsed > 30000L) {
+                state.pendingRemoveContact = null;
+                return new ChatResult("Contact remove timed out, Boss.", "fallback", 0.0);
+            }
+            if (rawTrimLower.equals("yes") || rawTrimLower.equals("confirm") || rawTrimLower.equals("remove") || rawTrimLower.equals("delete")) {
+                SessionState.PendingRemoveContact prc = state.pendingRemoveContact;
+                state.pendingRemoveContact = null;
+                ContactBook.removeContact(prc.name());
+                return new ChatResult("Contact '" + ContactBook.capitalize(prc.name()) + "' removed, Boss.", "jarvis_contact_removed", 1.0);
+            }
+            if (rawTrimLower.equals("no") || rawTrimLower.equals("cancel") || rawTrimLower.equals("reject")) {
+                state.pendingRemoveContact = null;
+                return new ChatResult("Cancelled, Boss.", "fallback", 0.0);
+            }
+            state.pendingRemoveContact = null;
+        }
+
         if (rawTrimLower.equals("yes")) {
             return new ChatResult("Nothing pending, Boss.", "jarvis_nothing_pending", 1.0);
         }
@@ -793,6 +845,9 @@ public class ChatEngine {
         boolean isBareDigits = rawTrimLower.matches("^\\d{4,8}$");
 
         if (isExplicitPin || (isBareDigits && state.pendingPinAction != null)) {
+            if (isVoiceOrigin) {
+                return new ChatResult("Please type your PIN, Boss. Voice PIN entry is disabled for security.", "jarvis_pin_voice_refused", 1.0);
+            }
             String pinCandidate = rawTrimLower.replaceAll("\\D+", "");
 
             if (!chatbot.system.PinStore.getInstance().hasPin()) {
@@ -1189,55 +1244,76 @@ public class ChatEngine {
             return new ChatResult("Voice synthesis successfully calibrated to Male audio spectrum, Sir. All future speech will use this profile.", "jarvis_voice_male", 1.0);
         }
 
-        // PRIORITY ACTION 0.15: Language Switching (Tamil, Hindi, Malayalam, Kannada, English)
-        boolean isLangToTamil = rawTrimLower.contains("tamil la pesu") || rawTrimLower.contains("tamil pesu")
-                || rawTrimLower.contains("tamil ku maathu") || rawTrimLower.contains("tamil ku mathu")
-                || rawTrimLower.contains("switch to tamil") || rawTrimLower.contains("speak in tamil")
-                || rawTrimLower.contains("tamil voice") || rawTrimLower.contains("tamil language");
-        if (isLangToTamil) {
-            return new ChatResult("கண்டிப்பா பாஸ்! இனிமேல் நான் உங்களுடன் முழுமையாக தமிழிலேயே பேசுவேன். உங்களுக்கு என்ன உதவி வேணும்னு சொல்லுங்க!", "jarvis_lang_tamil", 1.0);
-        }
+        // PRIORITY ACTION 0.15: Language Switching (Tamil, Hindi, Malayalam, Kannada, English, Unsupported)
+        boolean isLanguageQuestion = rawTrimLower.startsWith("how do you say")
+                || rawTrimLower.startsWith("how to say")
+                || rawTrimLower.startsWith("what is")
+                || rawTrimLower.startsWith("meaning of");
 
-        boolean isLangToHindi = rawTrimLower.contains("hindi la pesu") || rawTrimLower.contains("hindi pesu")
-                || rawTrimLower.contains("hindi ku maathu") || rawTrimLower.contains("switch to hindi")
-                || rawTrimLower.contains("speak in hindi") || rawTrimLower.contains("hindi me bolo")
-                || rawTrimLower.contains("hindi me baat") || rawTrimLower.contains("hindi voice");
-        if (isLangToHindi) {
-            return new ChatResult("ज़रूर बॉस! अब से मैं आपसे पूरी तरह हिंदी में बात करूँगा। बताइए, मैं आपकी क्या सहायता कर सकता हूँ?", "jarvis_lang_hindi", 1.0);
-        }
+        if (!isLanguageQuestion) {
+            boolean isLangToTamil = rawTrimLower.contains("tamil la pesu") || rawTrimLower.contains("tamil pesu")
+                    || rawTrimLower.contains("tamil ku maathu") || rawTrimLower.contains("tamil ku mathu")
+                    || rawTrimLower.contains("switch to tamil") || rawTrimLower.contains("speak in tamil")
+                    || rawTrimLower.contains("talk in tamil") || rawTrimLower.contains("tamil voice") || rawTrimLower.contains("tamil language");
+            if (isLangToTamil) {
+                state.preferredLanguage = "ta";
+                return new ChatResult("கண்டிப்பா பாஸ்! இனிமேல் நான் உங்களுடன் முழுமையாக தமிழிலேயே பேசுவேன். உங்களுக்கு என்ன உதவி வேணும்னு சொல்லுங்க!", "jarvis_lang_tamil", 1.0);
+            }
 
-        boolean isLangToMalayalam = rawTrimLower.contains("malayalam la pesu") || rawTrimLower.contains("malayalam pesu")
-                || rawTrimLower.contains("switch to malayalam") || rawTrimLower.contains("speak in malayalam")
-                || rawTrimLower.contains("malayalam voice");
-        if (isLangToMalayalam) {
-            return new ChatResult("തീർച്ചയായും ബോസ്! ഇനി മുതൽ ഞാൻ നിങ്ങളോട് മലയാളത്തിൽ സംസാരിക്കും. എന്താണ് സഹായം വേണ്ടത്?", "jarvis_lang_malayalam", 1.0);
-        }
+            boolean isLangToHindi = rawTrimLower.contains("hindi mein bolo") || rawTrimLower.contains("hindi me bolo")
+                    || rawTrimLower.contains("hindi mein baat") || rawTrimLower.contains("hindi me baat")
+                    || rawTrimLower.contains("hindi la pesu") || rawTrimLower.contains("hindi pesu")
+                    || rawTrimLower.contains("hindi ku maathu") || rawTrimLower.contains("switch to hindi")
+                    || rawTrimLower.contains("speak in hindi") || rawTrimLower.contains("talk in hindi")
+                    || rawTrimLower.contains("hindi voice");
+            if (isLangToHindi) {
+                state.preferredLanguage = "hi";
+                return new ChatResult("ज़रूर बॉस! अब से मैं आपसे पूरी तरह हिंदी में बात करूँगा। बताइए, मैं आपकी क्या सहायता कर सकता हूँ?", "jarvis_lang_hindi", 1.0);
+            }
 
-        boolean isLangToKannada = rawTrimLower.contains("kannada la pesu") || rawTrimLower.contains("kannada pesu")
-                || rawTrimLower.contains("switch to kannada") || rawTrimLower.contains("speak in kannada")
-                || rawTrimLower.contains("kannada voice");
-        if (isLangToKannada) {
-            return new ChatResult("ಖಂಡಿತ ಬಾಸ್! ಇನ್ನು ಮುಂದೆ ನಾನು ನಿಮ್ಮೊಂದಿಗೆ ಕನ್ನಡದಲ್ಲಿ ಮಾತನಾಡುತ್ತೇನೆ. ನಿಮಗೆ ಏನು ಸಹಾಯ ಬೇಕು?", "jarvis_lang_kannada", 1.0);
-        }
+            boolean isLangToMalayalam = rawTrimLower.contains("malayalam la pesu") || rawTrimLower.contains("malayalam pesu")
+                    || rawTrimLower.contains("switch to malayalam") || rawTrimLower.contains("speak in malayalam")
+                    || rawTrimLower.contains("talk in malayalam") || rawTrimLower.contains("malayalam voice");
+            if (isLangToMalayalam) {
+                state.preferredLanguage = "ml";
+                return new ChatResult("തീർച്ചയായും ബോസ്! ഇനി മുതൽ ഞാൻ നിങ്ങളോട് മലയാളത്തിൽ സംസാരിക്കും. എന്താണ് സഹായം വേണ്ടത്?", "jarvis_lang_malayalam", 1.0);
+            }
 
-        boolean isLangToTanglish = rawTrimLower.contains("tanglish la pesu") || rawTrimLower.contains("tanglish pesu")
-                || rawTrimLower.contains("tanglish ku maathu") || rawTrimLower.contains("tanglish ku mathu")
-                || rawTrimLower.contains("switch to tanglish") || rawTrimLower.contains("speak in tanglish");
-        if (isLangToTanglish) {
-            return new ChatResult("Sari Boss! Inimel unga kitta Tanglish-la pesuren. Command sollunga, execute panniduvom!", "jarvis_lang_tanglish", 1.0);
-        }
+            boolean isLangToKannada = rawTrimLower.contains("talk in kannada") || rawTrimLower.contains("speak in kannada")
+                    || rawTrimLower.contains("kannada la pesu") || rawTrimLower.contains("kannada pesu")
+                    || rawTrimLower.contains("switch to kannada") || rawTrimLower.contains("kannada voice");
+            if (isLangToKannada) {
+                state.preferredLanguage = "kn";
+                return new ChatResult("ಖಂಡಿತ ಬಾಸ್! ಇನ್ನು ಮುಂದೆ ನಾನು ನಿಮ್ಮೊಂದಿಗೆ ಕನ್ನಡದಲ್ಲಿ ಮಾತನಾಡುತ್ತೇನೆ. ನಿಮಗೆ ಏನು ಸಹಾಯ ಬೇಕು?", "jarvis_lang_kannada", 1.0);
+            }
 
-        boolean isLangToEnglish = rawTrimLower.contains("english la pesu") || rawTrimLower.contains("english pesu")
-                || rawTrimLower.contains("english ku maathu") || rawTrimLower.contains("english ku mathu")
-                || rawTrimLower.contains("switch to english") || rawTrimLower.contains("speak in english")
-                || rawTrimLower.contains("speak me in english") || rawTrimLower.contains("speak inn english")
-                || rawTrimLower.contains("talk in english") || rawTrimLower.contains("talk to me in english")
-                || rawTrimLower.contains("speak english") || rawTrimLower.contains("change to english")
-                || rawTrimLower.matches("(?i).*\\b(speak|talk|switch|change)\\b.*(?:in |to |me in |inn )?english.*");
-        if (isLangToEnglish) {
-            return new ChatResult("Switching speech recognition and AI language to English, Sir. All systems will communicate in English.", "jarvis_lang_english", 1.0);
-        }
+            boolean isLangToTanglish = rawTrimLower.contains("tanglish la pesu") || rawTrimLower.contains("tanglish pesu")
+                    || rawTrimLower.contains("tanglish ku maathu") || rawTrimLower.contains("tanglish ku mathu")
+                    || rawTrimLower.contains("switch to tanglish") || rawTrimLower.contains("speak in tanglish")
+                    || rawTrimLower.contains("talk in tanglish");
+            if (isLangToTanglish) {
+                state.preferredLanguage = "ta_en";
+                return new ChatResult("Sari Boss! Inimel unga kitta Tanglish-la pesuren. Command sollunga, execute panniduvom!", "jarvis_lang_tanglish", 1.0);
+            }
 
+            boolean isLangToEnglish = rawTrimLower.contains("english la pesu") || rawTrimLower.contains("english pesu")
+                    || rawTrimLower.contains("english ku maathu") || rawTrimLower.contains("english ku mathu")
+                    || rawTrimLower.contains("switch to english") || rawTrimLower.contains("speak in english")
+                    || rawTrimLower.contains("speak me in english") || rawTrimLower.contains("speak inn english")
+                    || rawTrimLower.contains("talk in english") || rawTrimLower.contains("talk to me in english")
+                    || rawTrimLower.contains("speak english") || rawTrimLower.contains("change to english")
+                    || rawTrimLower.matches("(?i).*\\b(speak|talk|switch|change)\\b.*(?:in |to |me in |inn )?english.*");
+            if (isLangToEnglish) {
+                state.preferredLanguage = "en";
+                return new ChatResult("Switching speech recognition and AI language to English, Sir. All systems will communicate in English.", "jarvis_lang_english", 1.0);
+            }
+
+            boolean isLangUnsupported = rawTrimLower.matches("(?i).*\\b(telugu|french|german|spanish|chinese|japanese|russian|bengali|marathi|gujarati)\\b.*(?:la\\s+pesu|pesu|bolo|speak|talk|switch).*")
+                    || rawTrimLower.matches("(?i).*(?:speak\\s+in|talk\\s+in|switch\\s+to|change\\s+to)\\s+(?:telugu|french|german|spanish|chinese|japanese|russian|bengali|marathi|gujarati).*");
+            if (isLangUnsupported) {
+                return new ChatResult("I currently support Tamil, English, Hindi, Kannada, Malayalam, and Tanglish, Boss.", "jarvis_lang_unsupported", 1.0);
+            }
+        }
 
         // PRIORITY ACTION 0.2: Camera & Hand Gesture Controls (Tamil & English)
         boolean isCameraOpen = rawTrimLower.contains("open camera") || rawTrimLower.contains("camera open")
@@ -1485,44 +1561,71 @@ public class ChatEngine {
 
 // Emergency handled in priority section 0B above
 
-        // Emergency Contacts Management Commands
-        // Pattern 1: Save Contact Name and/or Number (e.g. "en brother peru Arun", "my brother name Arun number 9876543210")
-        Matcher setNameMatcher = Pattern.compile("(?i)(?:set\\s+|save\\s+)?(?:ennoda\\s+|en\\s+|my\\s+)?(brother|bro|mom|amma|dad|appa|family|sister)\\s*(?:oda)?\\s*(?:peru|per|name)\\s*(?:is|=|:)?\\s*([a-zA-Z]+)(?:\\s*(?:and|,|number|phone|num)?\\s*([+0-9]{7,15}))?").matcher(rawTrimLower);
-        if (setNameMatcher.find()) {
-            String rel = setNameMatcher.group(1);
-            String name = setNameMatcher.group(2);
-            String ph = setNameMatcher.group(3);
-            EmergencyManager.setContactDetails(rel, name, ph);
-            String reply = "Saved " + rel.toUpperCase() + " (" + name + ")"
-                    + (ph != null ? " with phone " + ph : "")
-                    + " into Jarvis Family & Emergency Registry, Sir!";
-            return new ChatResult(reply, "jarvis_contact_saved", 1.0);
-        }
-
-        // Pattern 2: Save Contact Phone Number (e.g. "set brother number 9876543210")
-        Matcher setPhoneMatcher = Pattern.compile("(?i)(?:set\\s+|save\\s+)?(?:ennoda\\s+|en\\s+|my\\s+)?(brother|bro|mom|amma|dad|appa|family|sister)\\s*(?:oda)?\\s*(?:number|phone|contact|num)?\\s*(?:is|=|to|:)?\\s*([+0-9]{7,15})").matcher(rawTrimLower);
-        if (setPhoneMatcher.find()) {
-            String rel = setPhoneMatcher.group(1);
-            String ph = setPhoneMatcher.group(2);
-            EmergencyManager.setContactPhone(rel, ph);
-            return new ChatResult("Saved " + rel.toUpperCase() + " emergency contact number (" + ph + ") into Jarvis Emergency Registry, Sir!", "jarvis_contact_saved", 1.0);
-        }
-
-        // Pattern 3: Remove Contact / Family Member (e.g. "girlfriend ah remove pannu", "family list la irunthu girlfriend ah remove pannu", "delete deepa")
-        if (rawTrimLower.contains("remove") || rawTrimLower.contains("delete") || rawTrimLower.contains("thooku") || rawTrimLower.contains("erase") || rawTrimLower.contains("clear")) {
-            if (rawTrimLower.contains("girlfriend") || rawTrimLower.contains("girlfrind") || rawTrimLower.contains("girl friend") || rawTrimLower.contains("gf") || rawTrimLower.contains("deepa") || rawTrimLower.contains("paithiyagari") || rawTrimLower.contains("lover")) {
-                EmergencyManager.removeContact("girlfriend");
-                EmergencyManager.removeContact("deepa");
-                EmergencyManager.removeContact("paithiyagari");
-                return new ChatResult("Mannikavum Boss, Girlfriend (Deepa) ippo ungaloda family member list and emergency contacts registry la irunthu permanently remove panniten. Ungaloda family list la ippo strictly 5 members mattum thaan irukaanga: Appa (Rajaram), Annan (Dinesh), Vinith Kumar, Aravind, Gayathri Manni.", "jarvis_contact_removed", 1.0);
+        // CONTACT MANAGEMENT: Show Contacts
+        if (rawTrimLower.equals("show contacts") || rawTrimLower.equals("list contacts")
+                || rawTrimLower.equals("show all contacts") || rawTrimLower.equals("contacts show")) {
+            ContactBook.ensureLoaded();
+            List<ContactBook.ContactEntry> all = ContactBook.getAllContacts();
+            StringBuilder sb = new StringBuilder("Jarvis Contacts (" + all.size() + "):\n");
+            for (ContactBook.ContactEntry c : all) {
+                sb.append("- ").append(ContactBook.capitalize(c.name)).append(": ").append(ContactBook.maskPhone(c.phone)).append("\n");
             }
-            Matcher removeMatcher = Pattern.compile("(?i)(?:remove|delete|thooku)\\s+(?:contact\\s+)?([a-zA-Z0-9_+]+)").matcher(rawTrimLower);
-            if (removeMatcher.find()) {
-                String target = removeMatcher.group(1).trim();
-                boolean removed = EmergencyManager.removeContact(target);
-                if (removed) {
-                    return new ChatResult("Removed " + target + " from emergency contacts, Sir.", "jarvis_contact_removed", 1.0);
+            return new ChatResult(sb.toString().trim(), "jarvis_contacts_show", 1.0);
+        }
+
+        // CONTACT MANAGEMENT: Save Contact (e.g. "save contact tester 9876500000", "save contact dad 9876500001")
+        if (rawTrimLower.startsWith("save contact ") || rawTrimLower.startsWith("save contact:")) {
+            String rest = message.trim().replaceFirst("(?i)^save\\s+contact\\s*:?\\s*", "").trim();
+            int lastSpace = rest.lastIndexOf(' ');
+            if (lastSpace != -1) {
+                String rawName = rest.substring(0, lastSpace).trim();
+                String rawPhone = rest.substring(lastSpace + 1).trim();
+
+                String normName = ContactBook.validateAndNormalizeName(rawName);
+                String normPhone = ContactBook.validateAndNormalizePhone(rawPhone);
+
+                if (normName == null || normPhone == null) {
+                    return new ChatResult("Invalid contact details, Boss. Please provide a valid name and 10-digit phone number.", "jarvis_contact_invalid", 1.0);
                 }
+
+                if (EmergencyManager.isProtectedFamilyName(normName)) {
+                    return new ChatResult(ContactBook.capitalize(normName) + " already exists, Boss. Remove it first.", "jarvis_contact_exists", 1.0);
+                }
+
+                if (ContactBook.hasContact(normName)) {
+                    return new ChatResult(ContactBook.capitalize(normName) + " already exists, Boss. Remove it first.", "jarvis_contact_exists", 1.0);
+                }
+
+                state.clearNonEmergencyPending();
+                state.pendingSaveContact = new SessionState.PendingSaveContact(normName, normPhone, clock.millis());
+                return new ChatResult("Save '" + ContactBook.capitalize(normName) + "' as " + ContactBook.maskPhone(normPhone) + "? Say yes.", "jarvis_contact_confirm", 1.0);
+            } else {
+                return new ChatResult("Invalid contact details, Boss. Please provide a valid name and 10-digit phone number.", "jarvis_contact_invalid", 1.0);
+            }
+        }
+
+        // CONTACT MANAGEMENT: Remove Contact (e.g. "remove contact tester", "remove contact dad")
+        if (rawTrimLower.startsWith("remove contact ") || rawTrimLower.startsWith("delete contact ")) {
+            String rawName = message.trim().replaceFirst("(?i)^(?:remove|delete)\\s+contact\\s*:?\\s*", "").trim();
+            if (EmergencyManager.isProtectedFamilyName(rawName)) {
+                return new ChatResult(ContactBook.capitalize(rawName) + " is a protected emergency contact and cannot be removed, Boss.", "jarvis_contact_protected", 1.0);
+            }
+            if (!ContactBook.hasContact(rawName)) {
+                return new ChatResult("I couldn't find '" + rawName + "' in your contacts, Boss.", "jarvis_whatsapp_unknown_contact", 1.0);
+            }
+            state.clearNonEmergencyPending();
+            state.pendingRemoveContact = new SessionState.PendingRemoveContact(rawName, clock.millis());
+            return new ChatResult("Remove '" + ContactBook.capitalize(rawName) + "'? Say yes.", "jarvis_contact_confirm_remove", 1.0);
+        }
+
+        // CONTACT MANAGEMENT: Import Contacts
+        if (rawTrimLower.equals("import contacts") || rawTrimLower.equals("import contact")
+                || rawTrimLower.equals("sync contacts") || rawTrimLower.equals("scan contacts")) {
+            int imported = ContactBook.scanDesktopAndDownloads();
+            if (imported == 0) {
+                return new ChatResult("No contacts found to import on Desktop or Downloads, Boss.", "jarvis_contacts_import", 1.0);
+            } else {
+                return new ChatResult("Successfully imported " + imported + " contacts, Boss.", "jarvis_contacts_import", 1.0);
             }
         }
 
@@ -2129,6 +2232,10 @@ if (isRestartCommand) {
             return new ChatResult("Video edit planned: " + plan.outputFile.getName() + ", Boss.", "jarvis_video_edit", 1.0);
         }
 
+        if (rawTrimLower.startsWith("how do you say") || rawTrimLower.startsWith("how to say") || rawTrimLower.startsWith("how would you say")) {
+            return new ChatResult(fallbackResponse, "fallback", 0.0);
+        }
+
         String normalized = message.toLowerCase().replaceAll("[^a-z0-9\\s]", "").trim();
         if (normalized.isEmpty()) {
             return new ChatResult(fallbackResponse, "fallback", 0.0);
@@ -2161,6 +2268,17 @@ if (isRestartCommand) {
         int wordCount = Math.max(1, normalized.split("\\s+").length);
         double confidence = Math.min(1.0, bestScore / wordCount);
         confidence = Math.round(confidence * 100.0) / 100.0;
+
+        if ("greeting".equals(bestIntent.name)) {
+            if ("ta".equals(state.preferredLanguage)) {
+                return new ChatResult("Vanakkam Boss! Ungalukku eppadi udhava mudiyum?", "greeting", 1.0);
+            } else if ("hi".equals(state.preferredLanguage)) {
+                return new ChatResult("Namaste Boss! Main aapki kya madad kar sakta hoon?", "greeting", 1.0);
+            } else if ("kn".equals(state.preferredLanguage)) {
+                return new ChatResult("Namaskara Boss! Naanu nimage hege sahayamaadali?", "greeting", 1.0);
+            }
+        }
+
         return new ChatResult(formatDynamicResponse(bestIntent.pickResponse(), message), bestIntent.name, confidence);
     }
 

@@ -116,6 +116,14 @@ public class GoldenExtraTest {
 
         System.setProperty("jarvis.test", "true");
         java.nio.file.Path tempDir = Files.createTempDirectory("golden_extra_g6_");
+        String emgJson = "[\n"
+                + "  {\"relation\": \"Dad\", \"name\": \"Dad\", \"phone\": \"919000000001\", \"contact\": \"dad\" },\n"
+                + "  {\"relation\": \"Brother\", \"name\": \"Dinesh\", \"phone\": \"919000000002\", \"contact\": \"annan\" },\n"
+                + "  {\"relation\": \"Friend\", \"name\": \"Vinith\", \"phone\": \"919000000003\", \"contact\": \"brother\" },\n"
+                + "  {\"relation\": \"Cousin\", \"name\": \"Aravind\", \"phone\": \"919000000004\", \"contact\": \"aravind\" },\n"
+                + "  {\"relation\": \"Sister\", \"name\": \"Gayathri\", \"phone\": \"919000000005\", \"contact\": \"gayathri\" }\n"
+                + "]\n";
+        Files.writeString(tempDir.resolve("fixture_emergency.json"), emgJson, StandardCharsets.UTF_8);
         ContactBook.useFixture(tempDir.resolve("fixture_contacts.json"));
         EmergencyManager.useFixture(tempDir.resolve("fixture_emergency.json"));
         EmergencyManager.setAsyncDispatch(false);
@@ -274,12 +282,79 @@ public class GoldenExtraTest {
                     System.err.printf("FAIL %s: reply must request confirmation: '%s'%n", r.id(), res.reply);
                 }
             }
+            if (ok && "pin_11e".equals(r.id())) {
+                if (currentFake.hasCalled("authorizeAccess")) {
+                    ok = false;
+                    System.err.printf("FAIL %s: authorizeAccess must not be called after PIN timeout%n", r.id());
+                }
+            }
+            if (ok && "contacts_1".equals(r.id())) {
+                if (res.reply == null || !res.reply.contains("*****") || res.reply.matches(".*\\b\\d{10}\\b.*")) {
+                    ok = false;
+                    System.err.printf("FAIL %s: show contacts reply must contain masked phone numbers without unmasked 10-digit numbers: '%s'%n", r.id(), res.reply);
+                }
+            }
+            if (ok && "contacts_3".equals(r.id())) {
+                if (res.reply == null || !res.reply.toLowerCase().contains("say yes") || !res.reply.contains("*****")) {
+                    ok = false;
+                    System.err.printf("FAIL %s: save contact confirmation must request confirmation and mask phone: '%s'%n", r.id(), res.reply);
+                }
+            }
+            if (ok && "lang_7".equals(r.id())) {
+                if (res.reply == null || !res.reply.toLowerCase().contains("support") || !res.reply.toLowerCase().contains("tamil")) {
+                    ok = false;
+                    System.err.printf("FAIL %s: unsupported language must list supported languages: '%s'%n", r.id(), res.reply);
+                }
+            }
+            if (ok && "lang_10".equals(r.id())) {
+                if (res.reply == null || res.reply.contains("வணக்கம்") || res.reply.toLowerCase().contains("vanakkam")) {
+                    ok = false;
+                    System.err.printf("FAIL %s: s12 greeting should be default English, not Tamil: '%s'%n", r.id(), res.reply);
+                }
+            }
+            if (ok && "lang_11".equals(r.id())) {
+                if (res.reply == null || (!res.reply.contains("வணக்கம்") && !res.reply.toLowerCase().contains("vanakkam"))) {
+                    ok = false;
+                    System.err.printf("FAIL %s: s11 greeting must be in Tamil: '%s'%n", r.id(), res.reply);
+                }
+            }
             if (ok) {
                 pass++;
             } else {
                 fail++;
                 System.out.printf("FAIL %s: '%s' expected [%s | %s] got [%s | %s]%n",
                         r.id(), r.phrase(), r.intent(), r.calls(), res.intent, actualCalls);
+            }
+        }
+
+        // AI Path Security Test: [ACTION:save_contact:dad|9876500001]
+        SecurityGuard.SecurityAssessment sa = SecurityGuard.getInstance().assessAction("save_contact", "dad|9876500001", "test_ai_session");
+        if (sa.allowedImmediately || sa.riskLevel != SecurityGuard.RiskLevel.HIGH_DESTRUCTIVE || sa.approvalToken == null) {
+            System.err.println("FAIL: AI save_contact must require HIGH_DESTRUCTIVE approval token!");
+            fail++;
+        } else {
+            // Even if human approves token, Dad is a protected contact and cannot be overwritten
+            SecurityGuard.PendingAction pa = SecurityGuard.getInstance().approveAction(sa.approvalToken);
+            String execResult = SecurityHandlers.executePendingAction(pa);
+            if (!execResult.toLowerCase().contains("refused") && !execResult.toLowerCase().contains("protected")) {
+                System.err.println("FAIL: executePendingAction must refuse to overwrite protected contact Dad! Got: " + execResult);
+                fail++;
+            }
+        }
+
+        // Final assertion: verify Dad's number in EmergencyManager / fixture is unchanged
+        String dadPhone = EmergencyManager.findPhoneFor("dad");
+        if (dadPhone == null || !dadPhone.contains("919000000001")) {
+            System.err.println("FAIL: Dad phone number in fixture was corrupted! Got: " + dadPhone);
+            fail++;
+        }
+
+        // Pin leak check for pin_10, pin_11c, pin_11e history
+        List<AiClient.Turn> s1History = ChatHandler.getHistory("s1");
+        for (AiClient.Turn turn : s1History) {
+            if (turn.text != null && turn.text.contains("4821")) {
+                System.err.println("FAIL: Plaintext PIN 4821 leaked into s1 conversation history: " + turn.text);
+                fail++;
             }
         }
 

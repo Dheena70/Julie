@@ -237,6 +237,51 @@ public class ArchitectureTest {
         assertTrue("Emergency handling must precede MemoryVault in ChatEngine.java",
                 emgIdx != -1 && memIdx != -1 && emgIdx < memIdx);
 
+        
+        // 16. Intent Label Coverage Guard: All expected labels must be covered in golden_extra.tsv or EXCLUDED with reason
+        java.util.Set<String> tsvIntents = new java.util.HashSet<>();
+        if (Files.exists(goldenTsv)) {
+            for (String l : Files.readAllLines(goldenTsv)) {
+                String[] parts = l.split("\\t");
+                if (parts.length >= 4 && !l.startsWith("#") && !l.startsWith("@")) {
+                    tsvIntents.add(parts[3].trim());
+                }
+            }
+        }
+
+        java.util.Map<String, String> EXCLUDED = java.util.Map.ofEntries(
+            java.util.Map.entry("jarvis_3d_model_arc_reactor", "Covered in GoldenBehaviorTest"),
+            java.util.Map.entry("jarvis_3d_model_humanoid", "Covered in GoldenBehaviorTest"),
+            java.util.Map.entry("jarvis_3d_model_user_face", "Covered in GoldenBehaviorTest"),
+            java.util.Map.entry("jarvis_active_window", "Covered in GoldenBehaviorTest"),
+            java.util.Map.entry("jarvis_agent_mindmap", "Covered in GoldenBehaviorTest"),
+            java.util.Map.entry("jarvis_calc", "Covered in GoldenBehaviorTest & AppResolverTest"),
+            java.util.Map.entry("jarvis_check_usage", "Covered in GoldenBehaviorTest"),
+            java.util.Map.entry("jarvis_clipboard_analysis", "Covered in GoldenBehaviorTest"),
+            java.util.Map.entry("jarvis_close_calc", "Covered in GoldenBehaviorTest & AppResolverTest"),
+            java.util.Map.entry("jarvis_contacts_faq", "Covered in GoldenBehaviorTest"),
+            java.util.Map.entry("jarvis_contacts_list", "Covered in GoldenBehaviorTest"),
+            java.util.Map.entry("jarvis_health_care", "Covered in GoldenBehaviorTest"),
+            java.util.Map.entry("jarvis_security_approved", "Covered in SecurityAndMemoryTest"),
+            java.util.Map.entry("jarvis_security_rejected", "Covered in SecurityAndMemoryTest"),
+            java.util.Map.entry("jarvis_system_health", "Covered in GoldenBehaviorTest"),
+            java.util.Map.entry("jarvis_unlock_pin", "Legacy intent superseded by jarvis_pin_ok"),
+            java.util.Map.entry("jarvis_whatsapp_choose", "Legacy intent superseded by jarvis_whatsapp_choice"),
+            java.util.Map.entry("jarvis_whatsapp_pending", "Disambiguation loop state covered in GoldenBehaviorTest"),
+            java.util.Map.entry("screen_record_start", "Covered in VideoEditPlannerTest"),
+            java.util.Map.entry("screen_record_stop", "Covered in VideoEditPlannerTest"),
+            java.util.Map.entry("jarvis_unlock_locked", "Legacy intent superseded by jarvis_pin_locked"),
+            java.util.Map.entry("jarvis_pin_voice_refused", "Covered in PinStoreTest / Voice origin test")
+        );
+
+        List<String> uncoveredLabels = new ArrayList<>();
+        for (String expectedLabel : expectedLabels) {
+            if (!tsvIntents.contains(expectedLabel) && !EXCLUDED.containsKey(expectedLabel)) {
+                uncoveredLabels.add(expectedLabel);
+            }
+        }
+        assertTrue("Coverage Guard: All expected intent labels covered or in EXCLUDED map: " + uncoveredLabels, uncoveredLabels.isEmpty());
+
         System.out.println("\nArchitecture Tests: " + passed + " passed, " + failed + " failed.");
         if (failed > 0) {
             System.exit(1);

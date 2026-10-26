@@ -232,12 +232,14 @@ public class TelegramBot {
                     text = extractJsonString(updateBlock, 0, "caption");
                 }
 
+                long msgId = parseLongAfter(updateBlock, 0, "\"message\"", "\"message_id\"");
                 if (text != null && !text.isBlank()) {
                     final String finalText = text;
+                    final long finalMsgId = msgId;
                     System.out.println("[Telegram] Message from " + finalChatId + ": " + finalText);
                     Thread.startVirtualThread(() -> {
                         try {
-                            handleIncomingMessage(finalChatId, finalText);
+                            handleIncomingMessage(finalChatId, finalText, finalMsgId);
                         } catch (Exception e) {
                             System.err.println("[Telegram] Message handler error: " + e.getMessage());
                         }
@@ -410,10 +412,37 @@ public class TelegramBot {
         return false;
     }
 
-    // ==================== MESSAGE HANDLING ====================
+    
+    public volatile long lastDeletedMessageId = 0L;
+
+    public void deleteMessage(long chatId, long messageId) {
+        lastDeletedMessageId = messageId;
+        if (token == null || token.isBlank() || messageId == 0) return;
+        try {
+            String payload = "{\"chat_id\":" + chatId + ",\"message_id\":" + messageId + "}";
+            java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder()
+                    .uri(java.net.URI.create(TELEGRAM_API + token + "/deleteMessage"))
+                    .header("Content-Type", "application/json")
+                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString(payload, java.nio.charset.StandardCharsets.UTF_8))
+                    .build();
+            httpClient.sendAsync(request, java.net.http.HttpResponse.BodyHandlers.discarding());
+        } catch (Exception e) {
+            System.err.println("[Telegram] Failed to delete message: " + e.getMessage());
+        }
+    }
+
+// ==================== MESSAGE HANDLING ====================
     void handleIncomingMessage(long chatId, String text) {
+        handleIncomingMessage(chatId, text, 0L);
+    }
+
+    void handleIncomingMessage(long chatId, String text, long messageId) {
         if (!isOwner(chatId)) return;
         String lower = text.toLowerCase().trim();
+
+        if (messageId > 0 && (lower.startsWith("unlock with pin") || lower.matches("^(?:pin|passcode)\\s*[:=]?\\s*\\d{4,8}$") || lower.matches("^\\d{4,8}$"))) {
+            deleteMessage(chatId, messageId);
+        }
 
         // 1. Send immediate typing indicator so Telegram shows 'typing...' instantly
         sendChatAction(chatId, "typing");
@@ -425,6 +454,7 @@ public class TelegramBot {
 
         if (lower.equals("/clearpinlock")) {
             chatbot.system.PinLockoutTracker.getInstance().reset();
+            SecurityGuard.getInstance().logAudit("TELEGRAM_PIN_LOCKOUT_CLEARED: Owner cleared PIN lockout via Telegram");
             sendMessage(chatId, "PIN lockout cleared successfully, Boss.");
             return;
         }

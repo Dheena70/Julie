@@ -46,6 +46,12 @@ public class PinStoreTest {
             check("Null PIN array returns false", !PinStore.verify(null, record));
             check("Empty PIN array returns false", !PinStore.verify(new char[0], record));
 
+            // 6. Voice Origin PIN refusal
+            ChatEngine engine = new ChatEngine("data/intents.csv");
+            ChatEngine.ChatResult voiceRes = engine.getResponse("unlock with pin 4821", "voice_sess", true);
+            check("Voice origin PIN entry is refused", "jarvis_pin_voice_refused".equals(voiceRes.intent));
+            check("Voice origin reply directs user to type PIN", voiceRes.reply != null && voiceRes.reply.contains("type your PIN"));
+
         } catch (Exception e) {
             System.err.println("PinStoreTest unexpected error: " + e.getMessage());
             failed++;
