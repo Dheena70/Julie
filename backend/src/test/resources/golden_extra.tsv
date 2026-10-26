@@ -288,20 +288,28 @@ sos_c1_b	s_c1	cancel	jarvis_emergency_cancelled		DECISION: cancel phrase cancels
 @advance 11s	s_c1	@advance 11s			
 sos_c1_c	s_c1		fallback		DECISION: cancelled timer does not fire
 sos_c2_a	s_c2	sos	jarvis_emergency_pending		DECISION: emergency pending
-sos_c2_b	s_c2	stop	jarvis_emergency_cancelled		DECISION: stop phrase cancels pending emergency
+sos_c2_b	s_c2	stop	jarvis_emergency_pending		DECISION: bare stop does not cancel pending emergency
 @advance 11s	s_c2	@advance 11s			
-sos_c2_c	s_c2		fallback		DECISION: cancelled timer does not fire
+sos_c2_c	s_c2		jarvis_emergency	sendWhatsApp:919000000001:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000002:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000003:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000004:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000005:[EMERGENCY] URGENT SOS ALERT:	DECISION: uncancelled emergency fires exactly once
 sos_c3_a	s_c3	sos	jarvis_emergency_pending		DECISION: emergency pending
-sos_c3_b	s_c3	dont send emergency alert	jarvis_emergency_cancelled		DECISION: negation phrase while pending cancels instead of fallback
+sos_c3_b	s_c3	dont send emergency alert	jarvis_emergency_cancelled		DECISION: negation phrase with emergency cancels instead of fallback
 @advance 11s	s_c3	@advance 11s			
 sos_c3_c	s_c3		fallback		DECISION: cancelled timer does not fire
 sos_c4_a	s_c4	sos	jarvis_emergency_pending		DECISION: emergency pending
-sos_c4_b	s_c4	no	jarvis_emergency_cancelled		DECISION: no cancels pending emergency
+sos_c4_b	s_c4	no	jarvis_emergency_pending		DECISION: bare no does not cancel pending emergency
 @advance 11s	s_c4	@advance 11s			
-sos_c4_c	s_c4		fallback		DECISION: cancelled timer does not fire
+sos_c4_c	s_c4		jarvis_emergency	sendWhatsApp:919000000001:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000002:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000003:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000004:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000005:[EMERGENCY] URGENT SOS ALERT:	DECISION: uncancelled emergency fires exactly once
 sos_c5_a	s_c5	sos	jarvis_emergency_pending		DECISION: emergency pending
 @advance 11s	s_c5	@advance 11s			
 sos_c5_b	s_c5		jarvis_emergency	sendWhatsApp:919000000001:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000002:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000003:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000004:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000005:[EMERGENCY] URGENT SOS ALERT:	DECISION: uncancelled emergency fires exactly once
+sos_c6_a	s_c6	sos	jarvis_emergency_pending		DECISION: emergency pending
+sos_c6_b	s_c6	dont send the message to dad	jarvis_emergency_pending		DECISION: non-emergency negation does not cancel pending emergency
+@advance 11s	s_c6	@advance 11s			
+sos_c6_c	s_c6		jarvis_emergency	sendWhatsApp:919000000001:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000002:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000003:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000004:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000005:[EMERGENCY] URGENT SOS ALERT:	DECISION: uncancelled emergency fires exactly once
+sos_c7_a	s_c7	sos	jarvis_emergency_pending		DECISION: voice origin emergency pending (voice)
+sos_c7_b	s_c7	cancel	jarvis_emergency_cancelled		DECISION: explicit cancel cancels even with voice origin (voice)
+@advance 11s	s_c7	@advance 11s			
+sos_c7_c	s_c7		fallback		DECISION: cancelled timer does not fire (voice)
 emg_ask_1	s_ask1	help me	jarvis_emergency_ask		DECISION: under-block distress phrases route to ask tier
 emg_ask_2	s_ask2	udhavi	jarvis_emergency_ask		DECISION: under-block distress phrases route to ask tier
 emg_ask_3	s_ask3	udhavi venum	jarvis_emergency_ask		DECISION: under-block distress phrases route to ask tier

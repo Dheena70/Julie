@@ -48,4 +48,5 @@ public interface SystemActions {
     String generateImage(String prompt);
     String executeVideoEdit(String prompt);
     default boolean isScreenLocked() { return false; }
+    default String speak(String text) { return ""; }
 }

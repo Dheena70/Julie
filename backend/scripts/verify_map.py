@@ -1,4 +1,4 @@
-import re
+import re, os
 
 with open("data/intent_labels_expected.txt", "r", encoding="utf-8") as f:
     expected = set(l.strip() for l in f if l.strip())
@@ -15,13 +15,23 @@ prev_start = 0
 for row in map_lines:
     cols = [c.strip() for c in row.split("|")[1:-1]]
     num, lrange, name, labels_col = cols[0], cols[1], cols[2], cols[3]
-    m = re.match(r"L(\d+)-L(\d+)", lrange)
-    start, end = int(m.group(1)), int(m.group(2))
-    if start < prev_start:
-        order_violations.append(f"Block {num} ({lrange}) out of order: start {start} < previous start {prev_start}")
-    prev_start = start
 
-    block_text = "".join(code[start-1:end])
+    if "Handler" in lrange:
+        hname = lrange.replace(".java", "").strip()
+        hpath = f"src/main/java/chatbot/chat/{hname}.java"
+        if os.path.exists(hpath):
+            with open(hpath, "r", encoding="utf-8") as hf:
+                block_text = hf.read()
+        else:
+            block_text = ""
+    else:
+        m = re.match(r"L(\d+)-L(\d+)", lrange)
+        start, end = int(m.group(1)), int(m.group(2))
+        if start < prev_start:
+            order_violations.append(f"Block {num} ({lrange}) out of order: start {start} < previous start {prev_start}")
+        prev_start = start
+        block_text = "".join(code[start-1:end])
+
     literals = set(re.findall(r'"([a-zA-Z0-9_]+)"', block_text))
     map_labels = [l.strip("` ") for l in labels_col.split(",") if l.strip("` ") and not l.strip("` ").startswith("*") and l.strip("` ") != "<csv_intents>"]
     for ml in map_labels:

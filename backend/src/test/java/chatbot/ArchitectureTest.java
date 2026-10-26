@@ -91,18 +91,18 @@ public class ArchitectureTest {
         }
 
         java.util.Map<String, Integer> ALLOWED_SYSTEM_CONTROLLER_CALLERS = java.util.Map.ofEntries(
-                java.util.Map.entry("RealSystemActions.java", 42),
+                java.util.Map.entry("RealSystemActions.java", 43),
                 java.util.Map.entry("ChatHandler.java", 38),
                 java.util.Map.entry("ToolRegistry.java", 30),
                 java.util.Map.entry("TelegramBot.java", 30),
-                java.util.Map.entry("ProactiveManager.java", 10),
+                java.util.Map.entry("ProactiveManager.java", 0),
                 java.util.Map.entry("VoiceManager.java", 9),
                 java.util.Map.entry("WakeHandlers.java", 8),
                 java.util.Map.entry("SecurityHandlers.java", 4),
                 java.util.Map.entry("EmergencyManager.java", 1),
                 java.util.Map.entry("MediaHandlers.java", 2),
                 java.util.Map.entry("VoiceHandlers.java", 2),
-                java.util.Map.entry("ReminderManager.java", 1)
+                java.util.Map.entry("ReminderManager.java", 0)
         );
 
         List<String> unauthorizedCallers = new ArrayList<>();

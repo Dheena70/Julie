@@ -105,6 +105,14 @@ public class FakeSystemActions implements SystemActions {
         return true;
     }
 
+    public volatile String lastSpoken = "";
+
+    @Override
+    public String speak(String text) {
+        this.lastSpoken = text;
+        return "spoken";
+    }
+
     @Override
     public String launchApp(String appName) {
         record("launchApp:" + appName);

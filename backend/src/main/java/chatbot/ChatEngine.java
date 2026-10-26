@@ -315,6 +315,11 @@ public class ChatEngine {
         this.clock = clock != null ? clock : Clock.systemDefaultZone();
         this.conversationState = new ConversationState(this.clock);
         loadIntents(csvPath);
+        registerDefaultHandlers();
+    }
+
+    private void registerDefaultHandlers() {
+        registerHandler(new chatbot.chat.PendingEmergencyHandler());
     }
 
     private void loadIntents(String csvPath) throws IOException {
@@ -355,7 +360,7 @@ public class ChatEngine {
         public final String intent;
         public final double confidence;
 
-        ChatResult(String reply, String intent, double confidence) {
+        public ChatResult(String reply, String intent, double confidence) {
             this.reply = reply;
             this.intent = intent;
             this.confidence = confidence;
@@ -417,67 +422,6 @@ public class ChatEngine {
     public ChatResult legacyGetResponse(String message, String sessionId, boolean isVoiceOrigin) {
         final String currentSessionId = (sessionId != null && !sessionId.isBlank()) ? sessionId.trim() : "default";
         SessionState state = getSessionState(currentSessionId);
-        // 0. Pending Emergency SOS Countdown and Confirmation
-        if (state.pendingEmergency != null) {
-            String raw = (message != null) ? message.trim().toLowerCase() : "";
-
-            // Check countdown auto-fire on simulated or elapsed time
-            if (!state.pendingEmergency.awaitingConfirmation) {
-                long elapsed = clock.millis() - state.pendingEmergency.timestamp;
-                if (elapsed >= 10000L) {
-                    if (state.pendingEmergency.resolved.compareAndSet(false, true)) {
-                        if (state.pendingEmergency.autoFireFuture != null) {
-                            state.pendingEmergency.autoFireFuture.cancel(false);
-                        }
-                        state.pendingEmergency = null;
-                        String broadcastResult = EmergencyManager.broadcastEmergency(null);
-                        return new ChatResult(broadcastResult, "jarvis_emergency", 1.0);
-                    }
-                }
-            }
-
-            boolean isCancel = raw.equals("cancel") || raw.contains("cancel emergency")
-                    || raw.contains("dont send") || raw.contains("don't send") || raw.contains("do not send")
-                    || raw.contains("never send")
-                    || raw.equals("stop") || raw.equals("no") || raw.equals("dont") || raw.equals("don't");
-            if (isCancel) {
-                if (state.pendingEmergency.resolved.compareAndSet(false, true)) {
-                    if (state.pendingEmergency.autoFireFuture != null) {
-                        state.pendingEmergency.autoFireFuture.cancel(false);
-                    }
-                    state.pendingEmergency = null;
-                }
-                return new ChatResult("Emergency alert cancelled, Boss.", "jarvis_emergency_cancelled", 1.0);
-            }
-
-            if (state.pendingEmergency.awaitingConfirmation) {
-                long elapsed = clock.millis() - state.pendingEmergency.timestamp;
-                if (raw.equals("yes") || raw.equals("confirm") || raw.equals("send") || raw.contains("send alert")) {
-                    if (state.pendingEmergency.resolved.compareAndSet(false, true)) {
-                        state.pendingEmergency = null;
-                        String broadcastResult = EmergencyManager.broadcastEmergency(null);
-                        return new ChatResult(broadcastResult, "jarvis_emergency", 1.0);
-                    }
-                }
-                if (elapsed >= 30000L) {
-                    state.pendingEmergency = null;
-                    return new ChatResult("Emergency alert not sent, Boss.", "jarvis_emergency_cancelled", 1.0);
-                }
-                state.pendingEmergency = null;
-            } else {
-                if (raw.equals("yes") || raw.equals("confirm")) {
-                    if (state.pendingEmergency.resolved.compareAndSet(false, true)) {
-                        if (state.pendingEmergency.autoFireFuture != null) {
-                            state.pendingEmergency.autoFireFuture.cancel(false);
-                        }
-                        state.pendingEmergency = null;
-                        String broadcastResult = EmergencyManager.broadcastEmergency(null);
-                        return new ChatResult(broadcastResult, "jarvis_emergency", 1.0);
-                    }
-                }
-                return new ChatResult("Emergency alert is pending, say cancel or wait, Boss.", "jarvis_emergency_pending", 1.0);
-            }
-        }
 
         if (message == null || message.isBlank()) {
             return new ChatResult(fallbackResponse, "fallback", 0.0);

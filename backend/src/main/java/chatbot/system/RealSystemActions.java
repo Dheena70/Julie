@@ -73,6 +73,12 @@ public class RealSystemActions implements SystemActions {
     }
 
     @Override
+    public String speak(String text) {
+        SystemController.speak(text);
+        return "spoken";
+    }
+
+    @Override
     public String launchApp(String appName) {
         return SystemController.launchApp(appName);
     }

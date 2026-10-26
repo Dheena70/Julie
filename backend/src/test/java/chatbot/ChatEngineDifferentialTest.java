@@ -56,6 +56,7 @@ public class ChatEngineDifferentialTest {
         @Override public String changeVolume(String level) { return target != null ? target.changeVolume(level) : ""; }
         @Override public String pauseMedia() { return target != null ? target.pauseMedia() : ""; }
         @Override public boolean stopSpeaking() { return target != null && target.stopSpeaking(); }
+        @Override public String speak(String text) { return target != null ? target.speak(text) : ""; }
         @Override public String launchApp(String appName) { return target != null ? target.launchApp(appName) : ""; }
         @Override public String closeApp(String appName) { return target != null ? target.closeApp(appName) : ""; }
         @Override public String closeAllApps() { return target != null ? target.closeAllApps() : ""; }

@@ -404,10 +404,13 @@ public class LegacyChatEngineOracle {
                 }
             }
 
-            boolean isCancel = raw.equals("cancel") || raw.contains("cancel emergency")
-                    || raw.contains("dont send") || raw.contains("don't send") || raw.contains("do not send")
-                    || raw.contains("never send")
-                    || raw.equals("stop") || raw.equals("no") || raw.equals("dont") || raw.equals("don't");
+            boolean isCancel = raw.equals("cancel")
+                    || raw.contains("cancel emergency")
+                    || raw.contains("cancel alert")
+                    || raw.contains("cancel sos")
+                    || raw.contains("false alarm")
+                    || ((raw.contains("dont send") || raw.contains("don't send") || raw.contains("do not send") || raw.contains("never send"))
+                        && (raw.contains("emergency") || raw.contains("alert") || raw.contains("sos")));
             if (isCancel) {
                 if (state.pendingEmergency.resolved.compareAndSet(false, true)) {
                     if (state.pendingEmergency.autoFireFuture != null) {
@@ -443,7 +446,7 @@ public class LegacyChatEngineOracle {
                         return new ChatResult(broadcastResult, "jarvis_emergency", 1.0);
                     }
                 }
-                return new ChatResult("Emergency alert is pending, say cancel or wait, Boss.", "jarvis_emergency_pending", 1.0);
+                return new ChatResult("Emergency alert is pending. Say cancel to stop the alert, Boss.", "jarvis_emergency_pending", 1.0);
             }
         }
 
