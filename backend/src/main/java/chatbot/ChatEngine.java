@@ -175,6 +175,8 @@ public class ChatEngine {
         public long pendingCloseAllTimestamp = 0L;
         public String pendingNameCandidate = null;
         public boolean pendingForgetAllConfirmation = false;
+        public String pendingPinAction = null;
+        public long pendingPinTimestamp = 0L;
 
         public SessionState() {
             this.lastAccessedTime = System.currentTimeMillis();
@@ -192,6 +194,8 @@ public class ChatEngine {
             this.pendingCloseAllTimestamp = 0L;
             this.pendingNameCandidate = null;
             this.pendingForgetAllConfirmation = false;
+            this.pendingPinAction = null;
+            this.pendingPinTimestamp = 0L;
         }
     }
 
@@ -760,6 +764,75 @@ public class ChatEngine {
             state.clearNonEmergencyPending();
             state.pendingEmergency = new PendingEmergency(clock.millis(), false, future);
             return new ChatResult("Attempting to alert your family in 10 seconds. This only works if your laptop is unlocked and WhatsApp is open, so call 112 now if this is serious, Boss. Say cancel to stop.", "jarvis_emergency_pending", 1.0);
+        }
+
+        // --- PIN STEP-UP AUTHENTICATION & WORKSTATION SCREEN WAKE ---
+        boolean isUnlockScreen = rawTrimLower.equals("unlock screen")
+                || rawTrimLower.equals("unlock the screen")
+                || rawTrimLower.equals("screen unlock");
+        if (isUnlockScreen) {
+            actions.wakeScreen();
+            return new ChatResult("Screen woken, Boss. I can't unlock Windows for you, please use Windows Hello or your PIN.", "jarvis_unlock", 1.0);
+        }
+
+        boolean isAuthorizeAccess = rawTrimLower.equals("authorize access")
+                || rawTrimLower.equals("authorize")
+                || rawTrimLower.equals("/allow")
+                || rawTrimLower.equals("/trust");
+        if (isAuthorizeAccess) {
+            state.clearNonEmergencyPending();
+            state.pendingPinAction = "authorize_access";
+            state.pendingPinTimestamp = clock.millis();
+            return new ChatResult("Please say your PIN to authorize access, Boss.", "jarvis_pin_challenge", 1.0);
+        }
+
+        boolean isExplicitPin = rawTrimLower.startsWith("unlock with pin ")
+                || rawTrimLower.startsWith("unlock with pin:")
+                || rawTrimLower.matches("^(?:pin|passcode)\\s*[:=]?\\s*\\d{4,8}$");
+
+        boolean isBareDigits = rawTrimLower.matches("^\\d{4,8}$");
+
+        if (isExplicitPin || (isBareDigits && state.pendingPinAction != null)) {
+            String pinCandidate = rawTrimLower.replaceAll("\\D+", "");
+
+            if (!chatbot.system.PinStore.getInstance().hasPin()) {
+                return new ChatResult("No PIN is set up, Boss. Run SetPin.", "jarvis_pin_not_set", 1.0);
+            }
+
+            chatbot.system.PinLockoutTracker tracker = chatbot.system.PinLockoutTracker.getInstance();
+            if (tracker.isLocked()) {
+                return new ChatResult("System is locked due to multiple failed attempts. Please wait " + tracker.getRemainingLockoutMinutes() + " more minutes, Boss.", "jarvis_pin_locked", 1.0);
+            }
+
+            boolean verified = chatbot.system.PinStore.getInstance().verifyPin(pinCandidate.toCharArray());
+            if (!verified) {
+                tracker.recordFailure();
+                if (tracker.isLocked()) {
+                    return new ChatResult("System is locked due to multiple failed attempts. Please wait " + tracker.getRemainingLockoutMinutes() + " more minutes, Boss.", "jarvis_pin_locked", 1.0);
+                }
+                return new ChatResult("Incorrect PIN, Boss. Attempt " + tracker.getFailureCount() + " of 5.", "jarvis_pin_wrong", 1.0);
+            }
+
+            // PIN verified successfully
+            tracker.recordSuccess();
+
+            if (state.pendingPinAction != null) {
+                long elapsed = clock.millis() - state.pendingPinTimestamp;
+                String action = state.pendingPinAction;
+                state.pendingPinAction = null;
+                state.pendingPinTimestamp = 0L;
+
+                if (elapsed <= 30000L) {
+                    if ("authorize_access".equals(action)) {
+                        actions.authorizeAccess();
+                        return new ChatResult("Access authorized successfully, Boss.", "jarvis_authorize_access", 1.0);
+                    }
+                } else {
+                    return new ChatResult("PIN verification timed out, Boss.", "fallback", 0.0);
+                }
+            }
+
+            return new ChatResult("PIN verified, Boss.", "jarvis_pin_ok", 1.0);
         }
 
         // 1. Process Natural Language Memory (Learn / Recall from Encrypted MemoryVault)
@@ -1687,11 +1760,7 @@ if (isStopMedia) {
             return new ChatResult(actions.handleUnlockRequest(null), "jarvis_unlock", 1.0);
         }
 
-        // PRIORITY ACTION: PIN Entry (e.g. "0509", "pin 0509")
-        if (rawTrimLower.matches("^\\d{4,8}$") || rawTrimLower.matches("^(?:pin|password|passcode)\\s*[:=]?\\s*\\d{4,8}$")) {
-            String pinOnly = rawTrimLower.replaceAll("\\D+", "");
-            return new ChatResult(actions.handleUnlockRequest(pinOnly), "jarvis_unlock_pin", 1.0);
-        }
+// Legacy PIN Entry replaced by step-up PinStore logic above
 
         // PRIORITY ACTION: Lock Workstation (English & Tamil)
 boolean isLockCommand = DangerGuard.isExplicit("lock", message);
@@ -1770,7 +1839,7 @@ if (isRestartCommand) {
         }
 
         // PRIORITY ACTION: Authorize / Trust user access (silences surveillance)
-        boolean isAuthorizeAccess = rawTrimLower.contains("access pannikalam")
+        boolean isSurveillanceTrust = rawTrimLower.contains("access pannikalam")
                 || rawTrimLower.contains("use pannikalam")
                 || rawTrimLower.contains("access pannatum")
                 || rawTrimLower.contains("use pannatum")
@@ -1783,7 +1852,7 @@ if (isRestartCommand) {
                 || rawTrimLower.contains("surveillance off")
                 || rawTrimLower.equals("/allow")
                 || rawTrimLower.equals("/trust");
-        if (isAuthorizeAccess) {
+        if (isSurveillanceTrust) {
             return new ChatResult(actions.authorizeAccess(), "jarvis_authorize_access", 1.0);
         }
 

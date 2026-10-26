@@ -423,6 +423,12 @@ public class TelegramBot {
             return;
         }
 
+        if (lower.equals("/clearpinlock")) {
+            chatbot.system.PinLockoutTracker.getInstance().reset();
+            sendMessage(chatId, "PIN lockout cleared successfully, Boss.");
+            return;
+        }
+
         // Fast-path: System / Battery status (under 50ms)
         if (lower.equals("/status") || lower.equals("status") || lower.contains("system status") || lower.contains("status enna") || lower.contains("laptop status") || lower.contains("battery status") || lower.contains("system telemetry")) {
             String status = SystemController.getBatteryStatus() + "\n" + SystemController.getSystemInfo();

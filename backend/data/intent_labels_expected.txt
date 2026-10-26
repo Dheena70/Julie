@@ -150,3 +150,8 @@ jarvis_lang_unsupported
 jarvis_whatsapp_locked
 jarvis_nothing_pending
 jarvis_memory_confirm
+jarvis_pin_ok
+jarvis_pin_wrong
+jarvis_pin_locked
+jarvis_pin_challenge
+jarvis_pin_not_set

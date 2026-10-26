@@ -51,12 +51,14 @@ public class AllTestsRunner {
             "chatbot.VideoEditPlannerTest",
             "chatbot.PendingSendTest",
             "chatbot.PinLockoutTest",
+            "chatbot.PinStoreTest",
             "chatbot.SecretFilterTest",
             "chatbot.AiOutgoingMaskTest",
             "chatbot.EmergencyRaceTest",
             "chatbot.EmergencyPartialFailureTest",
             "chatbot.WhatsAppEncoderTest",
             "chatbot.SessionTtlTest",
+            "chatbot.PinLeakTest",
             "chatbot.GoldenExtraTest"
         };
 

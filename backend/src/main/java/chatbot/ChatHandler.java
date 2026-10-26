@@ -426,12 +426,31 @@ public class ChatHandler implements HttpHandler {
     }
 
     public static void recordTurn(String sessionId, String userMessage, String botReply) {
+        String safeUser = chatbot.system.SecretFilter.mask(userMessage);
+        String safeBot = chatbot.system.SecretFilter.mask(botReply);
         Deque<AiClient.Turn> history = sessionHistory.computeIfAbsent(sessionId, k -> new ArrayDeque<>());
         synchronized (history) {
-            history.addLast(new AiClient.Turn("user", userMessage));
-            history.addLast(new AiClient.Turn("model", botReply));
+            history.addLast(new AiClient.Turn("user", safeUser));
+            history.addLast(new AiClient.Turn("model", safeBot));
             while (history.size() > MAX_HISTORY_TURNS) {
                 history.removeFirst();
+            }
+        }
+    }
+
+    public static List<AiClient.Turn> getHistory(String sessionId) {
+        Deque<AiClient.Turn> history = sessionHistory.get(sessionId);
+        if (history == null) return List.of();
+        synchronized (history) {
+            return List.copyOf(history);
+        }
+    }
+
+    public static void clearHistory(String sessionId) {
+        Deque<AiClient.Turn> history = sessionHistory.get(sessionId);
+        if (history != null) {
+            synchronized (history) {
+                history.clear();
             }
         }
     }

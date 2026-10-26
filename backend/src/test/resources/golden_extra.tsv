@@ -238,15 +238,23 @@ mem_neg_8	s1	remember i like tea	jarvis_memory
 mem_pii_1	s1	remember dad's number is 9000000001	jarvis_memory_refused		
 audit_1	s1	show security audit	jarvis_security_audit		
 audit_2	s1	security log kaattu	jarvis_security_audit		
-auth_1	s1	authorize access	fallback		
-auth_2	s1	unlock screen	jarvis_unlock	handleUnlockRequest:null	
-pin_1	s1	unlock with pin 4821	jarvis_unlock_pin	handleUnlockRequest:4821	
-pin_2	s2	unlock with pin 0000	jarvis_unlock_pin	handleUnlockRequest:0000	
-pin_3	s2	unlock with pin 1111	jarvis_unlock_pin	handleUnlockRequest:1111	
-pin_4	s2	unlock with pin 2222	jarvis_unlock_pin	handleUnlockRequest:2222	
-pin_5	s2	unlock with pin 3333	jarvis_unlock_pin	handleUnlockRequest:3333	
-pin_6	s2	unlock with pin 4444	jarvis_unlock_locked		
-pin_7	s2	unlock with pin 4821	jarvis_unlock_locked		
+pin_0	s1	unlock screen	jarvis_unlock	wakeScreen	
+pin_1	s1	unlock with pin 4821	jarvis_pin_ok		
+pin_2	s2	unlock with pin 0000	jarvis_pin_wrong		
+pin_3	s2	unlock with pin 1111	jarvis_pin_wrong		
+pin_4	s2	unlock with pin 2222	jarvis_pin_wrong		
+pin_5	s2	unlock with pin 3333	jarvis_pin_wrong		
+pin_6	s2	unlock with pin 4444	jarvis_pin_locked		
+pin_7	s2	unlock with pin 4821	jarvis_pin_locked		
+pin_8	s3	unlock with pin 4821	jarvis_pin_locked		
+@advance	s3	301s			
+pin_9	s3	unlock with pin 4821	jarvis_pin_ok		
+pin_10	s1	4821	fallback		
+pin_11	s1	authorize access	jarvis_pin_challenge		
+pin_11b	s1	4821	jarvis_authorize_access	authorizeAccess	
+@advance	s1	31s			
+pin_11c	s1	4821	fallback		
+pin_12	s4	unlock with pin 1234	jarvis_pin_not_set		
 resume_1	s1	resume surveillance	jarvis_resume_surveillance	resumeSurveillance	
 emg_1	s1	emergency alert	jarvis_emergency_pending		
 @advance 11s	s1	@advance 11s			

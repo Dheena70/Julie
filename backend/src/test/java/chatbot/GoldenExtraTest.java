@@ -1,5 +1,6 @@
 package chatbot;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -125,6 +126,21 @@ public class GoldenExtraTest {
         ContactBook.addContact("Ravi2", "919000000012");
         EmergencyManager.loadContacts();
 
+        Path pinTempDir = Files.createTempDirectory("golden_pin_test_");
+        File testPinFile = pinTempDir.resolve("pin.hash").toFile();
+        File missingPinFile = new File(pinTempDir.toFile(), "missing.hash");
+        chatbot.system.PinStore.getInstance().setPinFile(testPinFile);
+        try {
+            chatbot.system.PinStore.getInstance().savePin("4821".toCharArray(), 1000);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+
+        File testLockFile = pinTempDir.resolve("pin_lock.json").toFile();
+        chatbot.system.PinLockoutTracker.getInstance().setStateFile(testLockFile);
+        chatbot.system.PinLockoutTracker.getInstance().setClock(CLOCK);
+        chatbot.system.PinLockoutTracker.getInstance().reset();
+
         RouterActions router = new RouterActions();
         ChatEngine sharedEngine = new ChatEngine("data/intents.csv", router, CLOCK);
         Map<String, FakeSystemActions> sessionFakes = new HashMap<>();
@@ -157,6 +173,9 @@ public class GoldenExtraTest {
             }
 
             currentFake.calls.clear();
+            if ("pin_12".equals(r.id())) {
+                chatbot.system.PinStore.getInstance().setPinFile(missingPinFile);
+            }
             if ("wa_unlock_1".equals(r.id())) {
                 currentFake.screenLocked = true;
             }
@@ -166,6 +185,12 @@ public class GoldenExtraTest {
             } catch (Throwable t) {
                 res = new ChatEngine.ChatResult("CRASH: " + t.getClass().getSimpleName() + ": " + t.getMessage(), "crash", 0.0);
             } finally {
+                if ("pin_12".equals(r.id())) {
+                chatbot.system.PinStore.getInstance().setPinFile(missingPinFile);
+            }
+            if ("pin_12".equals(r.id())) {
+                    chatbot.system.PinStore.getInstance().setPinFile(testPinFile);
+                }
                 if ("wa_unlock_1".equals(r.id())) {
                     currentFake.screenLocked = false;
                 }
@@ -229,6 +254,18 @@ public class GoldenExtraTest {
                 if (res.reply == null || !res.reply.toLowerCase().contains("confirm")) {
                     ok = false;
                     System.err.printf("FAIL %s: reply must request confirmation: '%s'%n", r.id(), res.reply);
+                }
+            }
+            if (ok && "pin_0".equals(r.id())) {
+                if (res.reply == null || (!res.reply.toLowerCase().contains("can't unlock windows") && !res.reply.toLowerCase().contains("cannot unlock windows"))) {
+                    ok = false;
+                    System.err.printf("FAIL %s: reply must explain cannot unlock windows: '%s'%n", r.id(), res.reply);
+                }
+            }
+            if (ok && "pin_11".equals(r.id())) {
+                if (res.reply == null || !res.reply.toLowerCase().contains("pin")) {
+                    ok = false;
+                    System.err.printf("FAIL %s: reply must request pin: '%s'%n", r.id(), res.reply);
                 }
             }
             if (ok && ("call_1".equals(r.id()) || "call_2".equals(r.id()))) {

@@ -69,6 +69,12 @@ public class PinLockoutTest {
         reloaded.recordSuccess();
         check("After success: not locked", false, reloaded.isLocked());
 
+        // 6. Singleton instance configuration and reset
+        PinLockoutTracker.getInstance().setStateFile(lockFile);
+        PinLockoutTracker.getInstance().setClock(clock);
+        PinLockoutTracker.getInstance().reset();
+        check("Singleton tracker is reset", false, PinLockoutTracker.getInstance().isLocked());
+
         System.out.println("\nPinLockout Tests: " + passed + " passed, " + failed + " failed.");
         if (failed > 0) {
             System.exit(1);

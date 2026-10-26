@@ -10,17 +10,30 @@ import java.util.regex.Pattern;
 
 public class PinLockoutTracker {
 
-    private final File stateFile;
-    private final Clock clock;
+    private static final File DEFAULT_STATE_FILE = new File("data/private/pin_lock.json");
+    private static final PinLockoutTracker INSTANCE = new PinLockoutTracker(DEFAULT_STATE_FILE, Clock.systemDefaultZone());
+    public static PinLockoutTracker getInstance() { return INSTANCE; }
+
+    private File stateFile;
+    private Clock clock;
     private int failureCount = 0;
     private long lockoutUntilMs = 0L;
     private static final int MAX_ATTEMPTS = 5;
     private static final long LOCKOUT_DURATION_MS = 5 * 60 * 1000L; // 5 minutes
 
     public PinLockoutTracker(File stateFile, Clock clock) {
-        this.stateFile = stateFile;
+        this.stateFile = stateFile != null ? stateFile : DEFAULT_STATE_FILE;
         this.clock = clock != null ? clock : Clock.systemDefaultZone();
         load();
+    }
+
+    public synchronized void setStateFile(File file) {
+        this.stateFile = file != null ? file : DEFAULT_STATE_FILE;
+        load();
+    }
+
+    public synchronized void setClock(Clock clock) {
+        this.clock = clock != null ? clock : Clock.systemDefaultZone();
     }
 
     public synchronized boolean isLocked() {
@@ -45,6 +58,16 @@ public class PinLockoutTracker {
         return 0L;
     }
 
+    public synchronized long getRemainingLockoutMinutes() {
+        long sec = getRemainingLockoutSeconds();
+        if (sec <= 0) return 0L;
+        return (sec + 59L) / 60L;
+    }
+
+    public synchronized int getFailureCount() {
+        return failureCount;
+    }
+
     public synchronized void recordFailure() {
         failureCount++;
         if (failureCount >= MAX_ATTEMPTS) {
@@ -66,6 +89,8 @@ public class PinLockoutTracker {
     }
 
     private void load() {
+        failureCount = 0;
+        lockoutUntilMs = 0L;
         if (stateFile == null || !stateFile.exists()) return;
         try {
             String content = Files.readString(stateFile.toPath(), StandardCharsets.UTF_8);
