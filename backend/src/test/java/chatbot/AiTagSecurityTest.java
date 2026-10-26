@@ -100,6 +100,37 @@ public class AiTagSecurityTest {
         String unknownResult = SecurityHandlers.executePendingAction(approvedUnknown);
         check("Approved send_whatsapp rejects unknown recipient", true, unknownResult.contains("Unknown recipient"));
 
+        // 6. AI-originated save_contact / remove_contact on protected contacts
+        ChatHandler.ActionResult saveDadAction = ChatHandler.executeJarvisAction("Saving Dad contact. [ACTION:save_contact:dad|9876500001]", "session-ct");
+        check("Dangerous tag triggers security check: save_contact:dad", "Security Check Required", saveDadAction.actionName);
+        String ctToken = null;
+        for (SecurityGuard.PendingAction pa : guard.getPendingActions()) {
+            if ("save_contact".equals(pa.actionType) && "session-ct".equals(pa.sessionId)) {
+                ctToken = pa.token;
+                break;
+            }
+        }
+        check("Pending action created for save_contact", true, ctToken != null);
+        SecurityGuard.PendingAction approvedCt = guard.approveAction(ctToken, "session-ct");
+        String ctResult = SecurityHandlers.executePendingAction(approvedCt);
+        check("Approved save_contact refuses to overwrite protected Dad", true,
+                ctResult.contains("protected") || ctResult.contains("Refused"));
+
+        ChatHandler.ActionResult removeDadAction = ChatHandler.executeJarvisAction("Removing Dad contact. [ACTION:remove_contact:dad]", "session-ct2");
+        check("Dangerous tag triggers security check: remove_contact:dad", "Security Check Required", removeDadAction.actionName);
+        String rmToken = null;
+        for (SecurityGuard.PendingAction pa : guard.getPendingActions()) {
+            if ("remove_contact".equals(pa.actionType) && "session-ct2".equals(pa.sessionId)) {
+                rmToken = pa.token;
+                break;
+            }
+        }
+        check("Pending action created for remove_contact", true, rmToken != null);
+        SecurityGuard.PendingAction approvedRm = guard.approveAction(rmToken, "session-ct2");
+        String rmResult = SecurityHandlers.executePendingAction(approvedRm);
+        check("Approved remove_contact refuses to remove protected Dad", true,
+                rmResult.contains("protected") || rmResult.contains("Refused"));
+
         System.out.println("AI Tag Security Tests: 17 passed, 0 failed.");
     }
 }
