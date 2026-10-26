@@ -1,5 +1,6 @@
 package chatbot;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -43,6 +44,58 @@ public class GoldenExtraTest {
 
     static final MutableClock CLOCK = new MutableClock(Instant.parse("2026-10-25T10:00:00Z"), ZoneId.of("Asia/Kolkata"));
 
+    static class RouterActions implements chatbot.system.SystemActions {
+        FakeSystemActions target;
+        public void setTarget(FakeSystemActions target) { this.target = target; }
+        @Override public boolean isScreenLocked() { return target != null && target.isScreenLocked(); }
+        @Override public String shutdown(int seconds) { return target != null ? target.shutdown(seconds) : ""; }
+        @Override public String abortShutdown() { return target != null ? target.abortShutdown() : ""; }
+        @Override public String restart(int seconds) { return target != null ? target.restart(seconds) : ""; }
+        @Override public String lockWorkstation() { return target != null ? target.lockWorkstation() : ""; }
+        @Override public String handleUnlockRequest(String pin) { return target != null ? target.handleUnlockRequest(pin) : ""; }
+        @Override public String sleepSystem() { return target != null ? target.sleepSystem() : ""; }
+        @Override public String turnOffScreen() { return target != null ? target.turnOffScreen() : ""; }
+        @Override public String wakeScreen() { return target != null ? target.wakeScreen() : ""; }
+        @Override public String toggleDarkMode(String state) { return target != null ? target.toggleDarkMode(state) : ""; }
+        @Override public String toggleRadio(String radio, String state) { return target != null ? target.toggleRadio(radio, state) : ""; }
+        @Override public String changeVolume(String level) { return target != null ? target.changeVolume(level) : ""; }
+        @Override public String pauseMedia() { return target != null ? target.pauseMedia() : ""; }
+        @Override public boolean stopSpeaking() { return target != null && target.stopSpeaking(); }
+        @Override public String launchApp(String appName) { return target != null ? target.launchApp(appName) : ""; }
+        @Override public String closeApp(String appName) { return target != null ? target.closeApp(appName) : ""; }
+        @Override public String closeAllApps() { return target != null ? target.closeAllApps() : ""; }
+        @Override public String openFolder(String folderName) { return target != null ? target.openFolder(folderName) : ""; }
+        @Override public String openUrl(String url) { return target != null ? target.openUrl(url) : ""; }
+        @Override public String searchGoogle(String query) { return target != null ? target.searchGoogle(query) : ""; }
+        @Override public String searchYouTube(String query) { return target != null ? target.searchYouTube(query) : ""; }
+        @Override public String playYouTube(String query) { return target != null ? target.playYouTube(query) : ""; }
+        @Override public String playSpotify(String query) { return target != null ? target.playSpotify(query) : ""; }
+        @Override public String captureScreenshot(String targetParam) { return target != null ? target.captureScreenshot(targetParam) : ""; }
+        @Override public boolean isScreenRecording() { return target != null && target.isScreenRecording(); }
+        @Override public String startScreenRecording() { return target != null ? target.startScreenRecording() : ""; }
+        @Override public String stopScreenRecording() { return target != null ? target.stopScreenRecording() : ""; }
+        @Override public String simulateHotkey(String combo) { return target != null ? target.simulateHotkey(combo) : ""; }
+        @Override public String setTimer(int seconds, String reason) { return target != null ? target.setTimer(seconds, reason) : ""; }
+        @Override public String cancelTimer() { return target != null ? target.cancelTimer() : ""; }
+        @Override public String setAlarm(String timeStr, String label) { return target != null ? target.setAlarm(timeStr, label) : ""; }
+        @Override public String cancelAlarm() { return target != null ? target.cancelAlarm() : ""; }
+        @Override public String cancelReminder() { return target != null ? target.cancelReminder() : ""; }
+        @Override public String sendWhatsApp(String targetParam, String message) { return target != null ? target.sendWhatsApp(targetParam, message) : ""; }
+        @Override public String getBatteryStatus() { return target != null ? target.getBatteryStatus() : ""; }
+        @Override public String getDiskStatus() { return target != null ? target.getDiskStatus() : ""; }
+        @Override public String getSystemInfo() { return target != null ? target.getSystemInfo() : ""; }
+        @Override public String checkSystemUsageStatus() { return target != null ? target.checkSystemUsageStatus() : ""; }
+        @Override public String getActiveWindowTitle() { return target != null ? target.getActiveWindowTitle() : ""; }
+        @Override public String getOpenAppsSummary() { return target != null ? target.getOpenAppsSummary() : ""; }
+        @Override public String getClipboardText() { return target != null ? target.getClipboardText() : ""; }
+        @Override public String analyzeClipboard() { return target != null ? target.analyzeClipboard() : ""; }
+        @Override public String getCurrentContextSummary() { return target != null ? target.getCurrentContextSummary() : ""; }
+        @Override public String authorizeAccess() { return target != null ? target.authorizeAccess() : ""; }
+        @Override public String resumeSurveillance() { return target != null ? target.resumeSurveillance() : ""; }
+        @Override public String generateImage(String prompt) { return target != null ? target.generateImage(prompt) : ""; }
+        @Override public String executeVideoEdit(String prompt) { return target != null ? target.executeVideoEdit(prompt) : ""; }
+    }
+
     public static void main(String[] args) throws Exception {
         Path inputPath = Paths.get("src", "test", "resources", "golden_extra.tsv");
         if (!Files.exists(inputPath)) {
@@ -59,6 +112,46 @@ public class GoldenExtraTest {
 
         ReminderManager.getInstance().setClock(CLOCK);
         ProactiveManager.getInstance().setClock(CLOCK);
+        EmergencyManager.setClock(CLOCK);
+
+        System.setProperty("jarvis.test", "true");
+        java.nio.file.Path tempDir = Files.createTempDirectory("golden_extra_g6_");
+        String emgJson = "[\n"
+                + "  {\"relation\": \"Dad\", \"name\": \"Dad\", \"phone\": \"919000000001\", \"contact\": \"dad\" },\n"
+                + "  {\"relation\": \"Brother\", \"name\": \"Dinesh\", \"phone\": \"919000000002\", \"contact\": \"annan\" },\n"
+                + "  {\"relation\": \"Friend\", \"name\": \"Vinith\", \"phone\": \"919000000003\", \"contact\": \"brother\" },\n"
+                + "  {\"relation\": \"Cousin\", \"name\": \"Aravind\", \"phone\": \"919000000004\", \"contact\": \"aravind\" },\n"
+                + "  {\"relation\": \"Sister\", \"name\": \"Gayathri\", \"phone\": \"919000000005\", \"contact\": \"gayathri\" }\n"
+                + "]\n";
+        Files.writeString(tempDir.resolve("fixture_emergency.json"), emgJson, StandardCharsets.UTF_8);
+        ContactBook.useFixture(tempDir.resolve("fixture_contacts.json"));
+        EmergencyManager.useFixture(tempDir.resolve("fixture_emergency.json"));
+        EmergencyManager.setAsyncDispatch(false);
+
+        ContactBook.clear();
+        ContactBook.addContact("Dad", "919000000001");
+        ContactBook.addContact("Ravi1", "919000000011");
+        ContactBook.addContact("Ravi2", "919000000012");
+        EmergencyManager.loadContacts();
+
+        Path pinTempDir = Files.createTempDirectory("golden_pin_test_");
+        File testPinFile = pinTempDir.resolve("pin.hash").toFile();
+        File missingPinFile = new File(pinTempDir.toFile(), "missing.hash");
+        chatbot.system.PinStore.getInstance().setPinFile(testPinFile);
+        try {
+            chatbot.system.PinStore.getInstance().savePin("4821".toCharArray(), 1000);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+
+        File testLockFile = pinTempDir.resolve("pin_lock.json").toFile();
+        chatbot.system.PinLockoutTracker.getInstance().setStateFile(testLockFile);
+        chatbot.system.PinLockoutTracker.getInstance().setClock(CLOCK);
+        chatbot.system.PinLockoutTracker.getInstance().reset();
+
+        RouterActions router = new RouterActions();
+        ChatEngine sharedEngine = new ChatEngine("data/intents.csv", router, CLOCK);
+        Map<String, FakeSystemActions> sessionFakes = new HashMap<>();
 
         for (Row r : rows) {
             if (r.id().startsWith("@advance") || r.phrase().startsWith("@advance")) {
@@ -67,40 +160,50 @@ public class GoldenExtraTest {
                 if (!secStr.isEmpty()) {
                     CLOCK.advanceSeconds(Long.parseLong(secStr));
                 }
+                if (RECORD) {
+                    recorded.add(String.join("\t", r.id(), r.session(), r.phrase(), "", "", ""));
+                }
                 continue;
             }
+
+            FakeSystemActions currentFake = sessionFakes.computeIfAbsent(r.session(), s -> new FakeSystemActions());
+            router.setTarget(currentFake);
+            EmergencyManager.setNotifier((target, msg) -> currentFake.sendWhatsApp(target, msg));
 
             if (r.id().startsWith("@window") || r.phrase().startsWith("@window")) {
                 String phrase = r.phrase().isBlank() ? r.id() : r.phrase();
                 String title = phrase.replace("@window", "").trim();
-                Ctx c = sessions.computeIfAbsent(r.session(), s -> {
-                    try {
-                        FakeSystemActions f = new FakeSystemActions();
-                        return new Ctx(f, new ChatEngine("data/intents.csv", f, CLOCK));
-                    } catch (IOException e) {
-                        throw new RuntimeException(e);
-                    }
-                });
-                c.fake.activeWindowTitle = title;
+                currentFake.activeWindowTitle = title;
+                if (RECORD) {
+                    recorded.add(String.join("\t", r.id(), r.session(), r.phrase(), "", "", ""));
+                }
                 continue;
             }
-            Ctx c = sessions.computeIfAbsent(r.session(), s -> {
-                try {
-                    FakeSystemActions f = new FakeSystemActions();
-                    return new Ctx(f, new ChatEngine("data/intents.csv", f, CLOCK));
-                } catch (IOException e) {
-                    throw new RuntimeException(e);
-                }
-            });
 
-            c.fake.calls.clear();
+            currentFake.calls.clear();
+            if ("pin_12".equals(r.id())) {
+                chatbot.system.PinStore.getInstance().setPinFile(missingPinFile);
+            }
+            if ("wa_unlock_1".equals(r.id())) {
+                currentFake.screenLocked = true;
+            }
             ChatEngine.ChatResult res;
             try {
-                res = c.engine.getResponse(r.phrase());
+                res = sharedEngine.getResponse(r.phrase(), r.session());
             } catch (Throwable t) {
                 res = new ChatEngine.ChatResult("CRASH: " + t.getClass().getSimpleName() + ": " + t.getMessage(), "crash", 0.0);
+            } finally {
+                if ("pin_12".equals(r.id())) {
+                chatbot.system.PinStore.getInstance().setPinFile(missingPinFile);
             }
-            String actualCalls = String.join(";", c.fake.calls);
+            if ("pin_12".equals(r.id())) {
+                    chatbot.system.PinStore.getInstance().setPinFile(testPinFile);
+                }
+                if ("wa_unlock_1".equals(r.id())) {
+                    currentFake.screenLocked = false;
+                }
+            }
+            String actualCalls = String.join(";", currentFake.calls);
 
             if (RECORD) {
                 recorded.add(String.join("\t", r.id(), r.session(), r.phrase(), res.intent, actualCalls, r.notes()));
@@ -108,6 +211,35 @@ public class GoldenExtraTest {
             }
 
             boolean ok = r.intent().equals(res.intent) && r.calls().equals(actualCalls);
+            if ("emg_1b".equals(r.id()) || "emg_auto_1b".equals(r.id()) || "st_2".equals(r.id())) {
+                ok = "jarvis_emergency".equals(res.intent)
+                        && currentFake.calls.size() == 5
+                        && currentFake.hasCalled("sendWhatsApp:919000000001:")
+                        && currentFake.hasCalled("sendWhatsApp:919000000002:")
+                        && currentFake.hasCalled("sendWhatsApp:919000000003:")
+                        && currentFake.hasCalled("sendWhatsApp:919000000004:")
+                        && currentFake.hasCalled("sendWhatsApp:919000000005:");
+            }
+            if (ok && ("emg_1".equals(r.id()) || "emg_2".equals(r.id()) || r.id().startsWith("emg_pos_")
+                    || "emg_auto_1".equals(r.id()) || "emg_auto_2".equals(r.id())
+                    || "st_1b".equals(r.id()) || "st_3a".equals(r.id()) || "st_4a".equals(r.id()))) {
+                if (res.reply == null || !res.reply.toLowerCase().contains("10 second") || !res.reply.toLowerCase().contains("cancel") || !res.reply.contains("112")) {
+                    ok = false;
+                    System.err.printf("FAIL %s: reply must mention 10 seconds, cancel, and 112: '%s'%n", r.id(), res.reply);
+                }
+            }
+            if (ok && "st_3b".equals(r.id())) {
+                if (res.reply == null || !res.reply.toLowerCase().contains("emergency alert is pending")) {
+                    ok = false;
+                    System.err.printf("FAIL %s: reply must refuse with emergency alert is pending: '%s'%n", r.id(), res.reply);
+                }
+            }
+            if (ok && "st_4b".equals(r.id())) {
+                if (res.reply == null || !res.reply.toLowerCase().contains("nothing pending")) {
+                    ok = false;
+                    System.err.printf("FAIL %s: reply must mention nothing pending: '%s'%n", r.id(), res.reply);
+                }
+            }
             if (ok && ("jarvis_shutdown".equals(r.intent()) || "jarvis_restart".equals(r.intent()))) {
                 if (res.reply == null || !res.reply.toLowerCase().contains("cancel")) {
                     ok = false;
@@ -120,10 +252,70 @@ public class GoldenExtraTest {
                     System.err.printf("FAIL %s: reply must explain protected status: '%s'%n", r.id(), res.reply);
                 }
             }
+            if (ok && r.id().startsWith("mem_neg_")) {
+                if (res.reply != null && (res.reply.contains("hunter2") || res.reply.contains("4111") || res.reply.contains("4821") || res.reply.contains("AIza"))) {
+                    ok = false;
+                    System.err.printf("FAIL %s: reply must not echo secret: '%s'%n", r.id(), res.reply);
+                }
+            }
+            if (ok && (r.id().equals("nm_5") || r.id().equals("nm_6") || r.id().equals("nm_7") || r.id().equals("nm_8"))) {
+                if (res.reply == null || !res.reply.toLowerCase().contains("confirm")) {
+                    ok = false;
+                    System.err.printf("FAIL %s: reply must request confirmation: '%s'%n", r.id(), res.reply);
+                }
+            }
+            if (ok && "pin_0".equals(r.id())) {
+                if (res.reply == null || (!res.reply.toLowerCase().contains("can't unlock windows") && !res.reply.toLowerCase().contains("cannot unlock windows"))) {
+                    ok = false;
+                    System.err.printf("FAIL %s: reply must explain cannot unlock windows: '%s'%n", r.id(), res.reply);
+                }
+            }
+            if (ok && "pin_11".equals(r.id())) {
+                if (res.reply == null || !res.reply.toLowerCase().contains("pin")) {
+                    ok = false;
+                    System.err.printf("FAIL %s: reply must request pin: '%s'%n", r.id(), res.reply);
+                }
+            }
             if (ok && ("call_1".equals(r.id()) || "call_2".equals(r.id()))) {
                 if (res.reply == null || !res.reply.toLowerCase().contains("confirm")) {
                     ok = false;
                     System.err.printf("FAIL %s: reply must request confirmation: '%s'%n", r.id(), res.reply);
+                }
+            }
+            if (ok && "pin_11e".equals(r.id())) {
+                if (currentFake.hasCalled("authorizeAccess")) {
+                    ok = false;
+                    System.err.printf("FAIL %s: authorizeAccess must not be called after PIN timeout%n", r.id());
+                }
+            }
+            if (ok && "contacts_1".equals(r.id())) {
+                if (res.reply == null || !res.reply.contains("*****") || res.reply.matches(".*\\b\\d{10}\\b.*")) {
+                    ok = false;
+                    System.err.printf("FAIL %s: show contacts reply must contain masked phone numbers without unmasked 10-digit numbers: '%s'%n", r.id(), res.reply);
+                }
+            }
+            if (ok && "contacts_3".equals(r.id())) {
+                if (res.reply == null || !res.reply.toLowerCase().contains("say yes") || !res.reply.contains("*****")) {
+                    ok = false;
+                    System.err.printf("FAIL %s: save contact confirmation must request confirmation and mask phone: '%s'%n", r.id(), res.reply);
+                }
+            }
+            if (ok && "lang_7".equals(r.id())) {
+                if (res.reply == null || !res.reply.toLowerCase().contains("support") || !res.reply.toLowerCase().contains("tamil")) {
+                    ok = false;
+                    System.err.printf("FAIL %s: unsupported language must list supported languages: '%s'%n", r.id(), res.reply);
+                }
+            }
+            if (ok && "lang_10".equals(r.id())) {
+                if (res.reply == null || res.reply.contains("வணக்கம்") || res.reply.toLowerCase().contains("vanakkam")) {
+                    ok = false;
+                    System.err.printf("FAIL %s: s12 greeting should be default English, not Tamil: '%s'%n", r.id(), res.reply);
+                }
+            }
+            if (ok && "lang_11".equals(r.id())) {
+                if (res.reply == null || (!res.reply.contains("வணக்கம்") && !res.reply.toLowerCase().contains("vanakkam"))) {
+                    ok = false;
+                    System.err.printf("FAIL %s: s11 greeting must be in Tamil: '%s'%n", r.id(), res.reply);
                 }
             }
             if (ok) {
@@ -132,6 +324,37 @@ public class GoldenExtraTest {
                 fail++;
                 System.out.printf("FAIL %s: '%s' expected [%s | %s] got [%s | %s]%n",
                         r.id(), r.phrase(), r.intent(), r.calls(), res.intent, actualCalls);
+            }
+        }
+
+        // AI Path Security Test: [ACTION:save_contact:dad|9876500001]
+        SecurityGuard.SecurityAssessment sa = SecurityGuard.getInstance().assessAction("save_contact", "dad|9876500001", "test_ai_session");
+        if (sa.allowedImmediately || sa.riskLevel != SecurityGuard.RiskLevel.HIGH_DESTRUCTIVE || sa.approvalToken == null) {
+            System.err.println("FAIL: AI save_contact must require HIGH_DESTRUCTIVE approval token!");
+            fail++;
+        } else {
+            // Even if human approves token, Dad is a protected contact and cannot be overwritten
+            SecurityGuard.PendingAction pa = SecurityGuard.getInstance().approveAction(sa.approvalToken);
+            String execResult = SecurityHandlers.executePendingAction(pa);
+            if (!execResult.toLowerCase().contains("refused") && !execResult.toLowerCase().contains("protected")) {
+                System.err.println("FAIL: executePendingAction must refuse to overwrite protected contact Dad! Got: " + execResult);
+                fail++;
+            }
+        }
+
+        // Final assertion: verify Dad's number in EmergencyManager / fixture is unchanged
+        String dadPhone = EmergencyManager.findPhoneFor("dad");
+        if (dadPhone == null || !dadPhone.contains("919000000001")) {
+            System.err.println("FAIL: Dad phone number in fixture was corrupted! Got: " + dadPhone);
+            fail++;
+        }
+
+        // Pin leak check for pin_10, pin_11c, pin_11e history
+        List<AiClient.Turn> s1History = ChatHandler.getHistory("s1");
+        for (AiClient.Turn turn : s1History) {
+            if (turn.text != null && turn.text.contains("4821")) {
+                System.err.println("FAIL: Plaintext PIN 4821 leaked into s1 conversation history: " + turn.text);
+                fail++;
             }
         }
 

@@ -137,7 +137,7 @@ public class SecurityGuard {
             return new SecurityAssessment(RiskLevel.HIGH_DESTRUCTIVE, false, desc, token);
         }
 
-        if ("delete_file".equals(type) || "delete_folder".equals(type) || "format".equals(type)
+        if ("delete_file".equals(type) || "delete_folder".equals(type) || "format".equals(type) || "save_contact".equals(type) || "remove_contact".equals(type)
                 || "shutdown".equals(type) || "restart".equals(type)
                 || "sleep".equals(type) || "sleep_system".equals(type)
                 || "send_whatsapp".equals(type) || "hotkey".equals(type)
@@ -259,13 +259,18 @@ public class SecurityGuard {
     }
 
     public void logAudit(String message) {
-        String entry = "[" + LocalDateTime.now(clock).format(TIME_FMT) + "] " + message;
+        String safe = chatbot.system.SecretFilter.mask(message);
+        String entry = "[" + LocalDateTime.now(clock).format(TIME_FMT) + "] " + safe;
         auditLogs.add(entry);
         if (auditLogs.size() > 500) {
             auditLogs.remove(0);
         }
         try {
             File logFile = getAuditLogFile();
+            File parent = logFile.getParentFile();
+            if (parent != null && !parent.exists()) {
+                parent.mkdirs();
+            }
             try (PrintWriter out = new PrintWriter(new FileWriter(logFile, true))) {
                 out.println(entry);
             }

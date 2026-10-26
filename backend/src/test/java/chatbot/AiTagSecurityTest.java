@@ -74,6 +74,32 @@ public class AiTagSecurityTest {
         ChatHandler.ActionResult maliciousClose = ChatHandler.executeJarvisAction("Killing lsass. [ACTION:close_app:lsass]", "session-1");
         check("Protected process termination refused by AppResolver allowlist", true, maliciousClose.executionResult.contains("I don't have"));
 
-        System.out.println("AI Tag Security Tests: 14 passed, 0 failed.");
+        // 5. AI-originated send: recipient resolution & raw phone number rejection
+        ChatHandler.ActionResult waRawAction = ChatHandler.executeJarvisAction("Send to raw digits. [ACTION:send_whatsapp:9999999999|hi]", "session-wa");
+        String waRawToken = null;
+        for (SecurityGuard.PendingAction pa : guard.getPendingActions()) {
+            if ("send_whatsapp".equals(pa.actionType) && "session-wa".equals(pa.sessionId)) {
+                waRawToken = pa.token;
+                break;
+            }
+        }
+        check("Pending action created for send_whatsapp", true, waRawToken != null);
+        SecurityGuard.PendingAction approvedRaw = guard.approveAction(waRawToken, "session-wa");
+        String rawResult = SecurityHandlers.executePendingAction(approvedRaw);
+        check("Approved send_whatsapp rejects raw phone numbers", true, rawResult.contains("Direct phone numbers are not permitted"));
+
+        ChatHandler.ActionResult waUnknownAction = ChatHandler.executeJarvisAction("Send to unknown. [ACTION:send_whatsapp:unknown_target|hi]", "session-wa2");
+        String waUnknownToken = null;
+        for (SecurityGuard.PendingAction pa : guard.getPendingActions()) {
+            if ("send_whatsapp".equals(pa.actionType) && "session-wa2".equals(pa.sessionId)) {
+                waUnknownToken = pa.token;
+                break;
+            }
+        }
+        SecurityGuard.PendingAction approvedUnknown = guard.approveAction(waUnknownToken, "session-wa2");
+        String unknownResult = SecurityHandlers.executePendingAction(approvedUnknown);
+        check("Approved send_whatsapp rejects unknown recipient", true, unknownResult.contains("Unknown recipient"));
+
+        System.out.println("AI Tag Security Tests: 17 passed, 0 failed.");
     }
 }

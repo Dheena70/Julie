@@ -14,10 +14,34 @@ import java.util.regex.Pattern;
  */
 public class ContactBook {
 
+    private static volatile boolean testMode = Boolean.getBoolean("jarvis.test");
     private static volatile String dataFile = "data/all_contacts.json";
+
+    public static boolean isTestMode() {
+        return testMode || Boolean.getBoolean("jarvis.test");
+    }
+
+    public static synchronized void useFixture(java.nio.file.Path fixturePath) {
+        testMode = true;
+        loaded = true;
+        dataFile = fixturePath != null ? fixturePath.toString() : "data/fixture_contacts.json";
+        allEntries.clear();
+        nameToPhone.clear();
+        phoneToName.clear();
+        load();
+    }
 
     public static void setDataFile(String path) {
         dataFile = path != null ? path : "data/all_contacts.json";
+    }
+
+        public static synchronized void reset() {
+        testMode = false;
+        loaded = false;
+        dataFile = "data/all_contacts.json";
+        allEntries.clear();
+        nameToPhone.clear();
+        phoneToName.clear();
     }
 
     public static void resetDataFile() {
@@ -41,9 +65,14 @@ public class ContactBook {
         }
     }
 
-    static {
-        load();
-        scanDesktopAndDownloads();
+    private static volatile boolean loaded = false;
+
+    public static synchronized void ensureLoaded() {
+        if (!loaded && !isTestMode()) {
+            loaded = true;
+            load();
+            scanDesktopAndDownloads();
+        }
     }
 
     public static String normalizePhone(String raw) {
@@ -81,9 +110,11 @@ public class ContactBook {
     }
 
     public static synchronized void save() {
+        ensureLoaded();
         try {
-            File dir = new File("data");
-            if (!dir.exists()) dir.mkdirs();
+            File target = new File(dataFile);
+            File dir = target.getParentFile();
+            if (dir != null && !dir.exists()) dir.mkdirs();
 
             StringBuilder sb = new StringBuilder();
             sb.append("[\n");
@@ -96,10 +127,42 @@ public class ContactBook {
             }
             sb.append("]\n");
 
-            Files.writeString(new File(dataFile).toPath(), sb.toString(), StandardCharsets.UTF_8);
+            Files.writeString(target.toPath(), sb.toString(), StandardCharsets.UTF_8);
         } catch (IOException e) {
             System.err.println("Failed to save all_contacts.json: " + e.getMessage());
         }
+    }
+
+    public static synchronized void addContact(String name, String phone) {
+        ensureLoaded();
+        addContactInternal(name, phone);
+    }
+
+    public static synchronized boolean removeContact(String query) {
+        ensureLoaded();
+        if (query == null || query.isBlank()) return false;
+        String q = query.trim().toLowerCase();
+        boolean removed = false;
+        Iterator<ContactEntry> it = allEntries.iterator();
+        while (it.hasNext()) {
+            ContactEntry entry = it.next();
+            if (entry.name.equalsIgnoreCase(q) || entry.phone.equals(q)) {
+                it.remove();
+                nameToPhone.remove(entry.name.toLowerCase());
+                phoneToName.remove(entry.phone);
+                removed = true;
+            }
+        }
+        if (removed) {
+            save();
+        }
+        return removed;
+    }
+
+    public static synchronized void clear() {
+        allEntries.clear();
+        nameToPhone.clear();
+        phoneToName.clear();
     }
 
     private static void addContactInternal(String name, String phone) {
@@ -236,6 +299,7 @@ public class ContactBook {
      * Automatically scans user Desktop and Downloads for any .vcf or contacts.csv files and auto-imports.
      */
     public static synchronized int scanDesktopAndDownloads() {
+        if (isTestMode()) return 0;
         int totalImported = 0;
         String userHome = System.getProperty("user.home");
         File[] scanDirs = new File[] {
@@ -265,6 +329,7 @@ public class ContactBook {
      * Searches for a contact's phone number by name or partial query.
      */
     public static synchronized String findPhone(String query) {
+        ensureLoaded();
         if (query == null || query.isBlank()) return null;
         String q = query.trim().toLowerCase();
 
@@ -295,6 +360,7 @@ public class ContactBook {
      * Orders exact matches first, then word/prefix matches, then substring matches.
      */
     public static synchronized List<ContactEntry> searchContacts(String query, int maxResults) {
+        ensureLoaded();
         if (query == null || query.isBlank()) return Collections.emptyList();
         String q = query.trim().toLowerCase();
         List<ContactEntry> exactMatches = new ArrayList<>();
@@ -338,10 +404,12 @@ public class ContactBook {
     }
 
     public static synchronized int getTotalContactsCount() {
+        ensureLoaded();
         return allEntries.size();
     }
 
     public static synchronized List<ContactEntry> getAllContacts() {
+        ensureLoaded();
         return new ArrayList<>(allEntries);
     }
 
@@ -349,4 +417,55 @@ public class ContactBook {
         if (s == null) return "";
         return s.replace("\\", "\\\\").replace("\"", "\\\"");
     }
+
+    public static synchronized boolean hasContact(String name) {
+        ensureLoaded();
+        if (name == null || name.isBlank()) return false;
+        return nameToPhone.containsKey(name.trim().toLowerCase());
+    }
+
+    public static String maskPhone(String phone) {
+        if (phone == null || phone.isBlank()) return "+91 *****0000";
+        String digits = phone.replaceAll("[^0-9]", "");
+        if (digits.length() < 4) return "+91 *****0000";
+        String last4 = digits.substring(digits.length() - 4);
+        return "+91 *****" + last4;
+    }
+
+    public static String validateAndNormalizeName(String name) {
+        if (name == null) return null;
+        String trimmed = name.trim();
+        if (trimmed.matches("^[A-Za-z][A-Za-z ]{0,29}$")) {
+            return trimmed;
+        }
+        return null;
+    }
+
+    public static String validateAndNormalizePhone(String raw) {
+        if (raw == null) return null;
+        String clean = raw.replaceAll("[^0-9+]", "");
+        if (clean.startsWith("+")) clean = clean.substring(1);
+        if (clean.length() == 10 && (clean.startsWith("6") || clean.startsWith("7") || clean.startsWith("8") || clean.startsWith("9"))) {
+            clean = "91" + clean;
+        }
+        if (clean.length() < 10 || clean.length() > 13) return null;
+        return clean;
+    }
+
+    public static String capitalize(String str) {
+        if (str == null || str.isBlank()) return "";
+        String[] words = str.trim().split("\\s+");
+        StringBuilder sb = new StringBuilder();
+        for (String w : words) {
+            if (!w.isEmpty()) {
+                sb.append(Character.toUpperCase(w.charAt(0)));
+                if (w.length() > 1) {
+                    sb.append(w.substring(1).toLowerCase());
+                }
+                sb.append(" ");
+            }
+        }
+        return sb.toString().trim();
+    }
+
 }

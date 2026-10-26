@@ -7,15 +7,24 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.Comparator;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import chatbot.system.SystemActions;
+import chatbot.system.SecretFilter;
 import chatbot.system.RealSystemActions;
 import java.time.Clock;
 import chatbot.system.DangerGuard;
 import chatbot.system.AppResolver;
 import java.util.Optional;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * ChatEngine
@@ -63,11 +72,86 @@ public class ChatEngine {
     private String fallbackResponse = "Sorry, I didn't understand that.";
 
     /** Pending contact selection state for WhatsApp recipient disambiguation. */
+    private static final ScheduledExecutorService EMERGENCY_SCHEDULER = Executors.newScheduledThreadPool(1, r -> {
+        Thread t = new Thread(r, "jarvis-emergency-scheduler");
+        t.setDaemon(true);
+        t.setUncaughtExceptionHandler((th, ex) -> {
+            System.err.println("[EMERGENCY_SCHEDULER] Uncaught exception in thread " + th.getName() + ": " + ex.getMessage());
+            chatbot.SecurityGuard.getInstance().logAudit("EMERGENCY SCHEDULER UNCAUGHT: " + ex.getMessage());
+        });
+        return t;
+    });
+
+    public static String maskNumber(String phone) {
+        if (phone == null || phone.isEmpty()) return "+91 *****0001";
+        String digits = phone.replaceAll("[^0-9]", "");
+        if (digits.length() < 4) return "+91 *****0001";
+        String last4 = digits.substring(digits.length() - 4);
+        return "+91 *****" + last4;
+    }
+
+    public static void shutdownEmergencyScheduler() {
+        EMERGENCY_SCHEDULER.shutdownNow();
+    }
+
+    public static class PendingEmergency {
+        public final long timestamp;
+        public final boolean awaitingConfirmation;
+        public final ScheduledFuture<?> autoFireFuture;
+        public final AtomicBoolean resolved = new AtomicBoolean(false);
+
+        public PendingEmergency(long timestamp, boolean awaitingConfirmation, ScheduledFuture<?> autoFireFuture) {
+            this.timestamp = timestamp;
+            this.awaitingConfirmation = awaitingConfirmation;
+            this.autoFireFuture = autoFireFuture;
+        }
+    }
+
+
+    public static class PendingWhatsApp {
+        public final String targetPhone;
+        public final String displayName;
+        public final String text;
+        public final long timestamp;
+        public final boolean isBroadcast;
+        public final List<String> broadcastTargets;
+
+        public PendingWhatsApp(String targetPhone, String displayName, String text, long timestamp, boolean isBroadcast, List<String> broadcastTargets) {
+            this.targetPhone = targetPhone;
+            this.displayName = displayName;
+            this.text = text;
+            this.timestamp = timestamp;
+            this.isBroadcast = isBroadcast;
+            this.broadcastTargets = broadcastTargets != null ? broadcastTargets : List.of();
+        }
+    }
+
+    public static class PendingAwaitingContent {
+        public final String targetPhone;
+        public final String displayName;
+        public final long timestamp;
+        public final boolean isBroadcast;
+        public final List<String> broadcastTargets;
+
+        public PendingAwaitingContent(String targetPhone, String displayName, long timestamp, boolean isBroadcast, List<String> broadcastTargets) {
+            this.targetPhone = targetPhone;
+            this.displayName = displayName;
+            this.timestamp = timestamp;
+            this.isBroadcast = isBroadcast;
+            this.broadcastTargets = broadcastTargets != null ? broadcastTargets : List.of();
+        }
+
+        public PendingAwaitingContent(String targetPhone, String displayName, long timestamp) {
+            this(targetPhone, displayName, timestamp, false, List.of());
+        }
+    }
+
     public static class PendingContactChoice {
         public final String originalQuery;
         public final List<ContactBook.ContactEntry> choices;
         public final String message;
         public final long timestamp;
+        public int invalidAttempts = 0;
 
         public PendingContactChoice(String originalQuery, List<ContactBook.ContactEntry> choices, String message, long timestamp) {
             this.originalQuery = originalQuery;
@@ -81,49 +165,165 @@ public class ChatEngine {
         }
     }
 
-    private String pendingSlot = null;
-    private static volatile PendingContactChoice pendingContactChoice = null;
+    public static class SessionState {
+        public volatile long lastAccessedTime = 0L;
+        public PendingEmergency pendingEmergency = null;
+        public PendingWhatsApp pendingWhatsApp = null;
+        public PendingAwaitingContent pendingAwaitingContent = null;
+        public PendingContactChoice pendingContactChoice = null;
+        public String pendingSlot = null;
+        public long pendingCloseAllTimestamp = 0L;
+        public String pendingNameCandidate = null;
+        public boolean pendingForgetAllConfirmation = false;
+        public String pendingPinAction = null;
+        public long pendingPinTimestamp = 0L;
+        public record PendingSaveContact(String name, String phone, long timestamp) {}
+        public record PendingRemoveContact(String name, long timestamp) {}
+        public PendingSaveContact pendingSaveContact = null;
+        public PendingRemoveContact pendingRemoveContact = null;
+        public String preferredLanguage = "en";
 
-    public static synchronized PendingContactChoice getPendingContactChoice() {
-        return pendingContactChoice;
-    }
-
-    public static synchronized void setPendingContactChoice(PendingContactChoice choice) {
-        pendingContactChoice = choice;
-    }
-
-    public static synchronized void clearPendingContactChoice() {
-        pendingContactChoice = null;
-    }
-
-    public static class PendingMessage {
-        public final String target;
-        public final String displayName;
-        public final long timestamp;
-
-        public PendingMessage(String target, String displayName, long timestamp) {
-            this.target = target;
-            this.displayName = displayName;
-            this.timestamp = timestamp;
+        public SessionState() {
+            this.lastAccessedTime = System.currentTimeMillis();
         }
 
-        public PendingMessage(String target, String displayName) {
-            this(target, displayName, System.currentTimeMillis());
+        public SessionState(long timestamp) {
+            this.lastAccessedTime = timestamp;
+        }
+
+        public void clearNonEmergencyPending() {
+            this.pendingWhatsApp = null;
+            this.pendingAwaitingContent = null;
+            this.pendingContactChoice = null;
+            this.pendingSlot = null;
+            this.pendingCloseAllTimestamp = 0L;
+            this.pendingNameCandidate = null;
+            this.pendingForgetAllConfirmation = false;
+            this.pendingPinAction = null;
+            this.pendingPinTimestamp = 0L;
+            this.pendingSaveContact = null;
+            this.pendingRemoveContact = null;
         }
     }
 
-    private static volatile PendingMessage pendingMessage = null;
+    public static final long SESSION_IDLE_TTL_MS = 30 * 60 * 1000L; // 30 minutes
+    public static final int MAX_SESSIONS = 1000;
 
-    public static synchronized PendingMessage getPendingMessage() {
-        return pendingMessage;
+    private final java.util.concurrent.ConcurrentHashMap<String, SessionState> sessionStates = new java.util.concurrent.ConcurrentHashMap<>();
+
+    public synchronized void cleanupExpiredSessions() {
+        long now = clock.millis();
+        for (Map.Entry<String, SessionState> entry : sessionStates.entrySet()) {
+            String sid = entry.getKey();
+            SessionState s = entry.getValue();
+            if ("default".equals(sid)) continue;
+            if (s.pendingEmergency != null) continue; // NEVER evict active emergency
+            if (now - s.lastAccessedTime > SESSION_IDLE_TTL_MS) {
+                sessionStates.remove(sid);
+            }
+        }
+
+        if (sessionStates.size() > MAX_SESSIONS) {
+            List<Map.Entry<String, SessionState>> candidates = new ArrayList<>();
+            for (Map.Entry<String, SessionState> entry : sessionStates.entrySet()) {
+                if ("default".equals(entry.getKey())) continue;
+                if (entry.getValue().pendingEmergency != null) continue;
+                candidates.add(entry);
+            }
+            candidates.sort(Comparator.comparingLong(e -> e.getValue().lastAccessedTime));
+            int toRemove = sessionStates.size() - MAX_SESSIONS;
+            for (int i = 0; i < toRemove && i < candidates.size(); i++) {
+                sessionStates.remove(candidates.get(i).getKey());
+            }
+        }
     }
 
-    public static synchronized void setPendingMessage(PendingMessage pm) {
-        pendingMessage = pm;
+    public SessionState getSessionState(String sessionId) {
+        cleanupExpiredSessions();
+        String key = (sessionId != null && !sessionId.isBlank()) ? sessionId.trim() : "default";
+        SessionState s = sessionStates.computeIfAbsent(key, k -> new SessionState(clock.millis()));
+        s.lastAccessedTime = clock.millis();
+        return s;
     }
 
-    public static synchronized void clearPendingMessage() {
-        pendingMessage = null;
+    public boolean hasSession(String sessionId) {
+        String key = (sessionId != null && !sessionId.isBlank()) ? sessionId.trim() : "default";
+        return sessionStates.containsKey(key);
+    }
+
+    public int getActiveSessionCount() {
+        return sessionStates.size();
+    }
+
+    public void clearAllSessions() {
+        sessionStates.clear();
+    }
+
+    private static final Set<String> STATE_WORDS = Set.of(
+        "hungry", "tired", "sick", "fine", "late", "busy", "bored", "sad", "happy",
+        "ready", "back", "here", "home", "sleepy", "ok", "good", "in", "out",
+        "working", "doing", "going", "leaving", "coming", "free", "alive", "safe",
+        "dead", "hurt", "injured", "lost", "stuck", "alone", "sorry", "exhausted",
+        "full", "angry", "annoyed", "excited", "confused", "scared", "afraid",
+        "worried", "proud", "jealous", "upset", "ill", "well", "great", "better", "bad"
+    );
+
+    public static String extractCandidateName(String rawMsg) {
+        if (rawMsg == null || rawMsg.isBlank()) return null;
+        String trim = rawMsg.trim();
+        String lower = trim.toLowerCase();
+
+        if (lower.startsWith("my name is ")) {
+            String candidate = trim.substring(11).trim();
+            if (isValidNameCandidate(candidate, false)) return candidate;
+            return null;
+        }
+        if (lower.startsWith("call me ")) {
+            String candidate = trim.substring(8).trim();
+            if (isValidNameCandidate(candidate, false)) return candidate;
+            return null;
+        }
+        if (lower.startsWith("en peyar ")) {
+            String candidate = trim.substring(9).trim();
+            if (isValidNameCandidate(candidate, false)) return candidate;
+            return null;
+        }
+        if (lower.startsWith("i am ") || lower.startsWith("i'm ")) {
+            String candidate = lower.startsWith("i am ") ? trim.substring(5).trim() : trim.substring(4).trim();
+            if (isValidNameCandidate(candidate, true)) return candidate;
+            return null;
+        }
+        return null;
+    }
+
+    private static boolean isValidNameCandidate(String candidate, boolean requireCapitalizedSingleWord) {
+        if (candidate == null || candidate.isBlank()) return false;
+        String clean = candidate.trim().replaceAll("[.,!?;:]+$", "").trim();
+        if (clean.isBlank()) return false;
+
+        if (clean.matches(".*\\d+.*")) return false;
+
+        String[] parts = clean.split("\\s+");
+        String firstWordLower = parts[0].toLowerCase();
+        if (STATE_WORDS.contains(firstWordLower)) return false;
+
+        if (parts.length > 1) {
+            String secondWordLower = parts[1].toLowerCase();
+            if (secondWordLower.equals("for") || secondWordLower.equals("in") || secondWordLower.equals("at")
+                    || secondWordLower.equals("on") || secondWordLower.equals("to") || secondWordLower.equals("with")) {
+                return false;
+            }
+        }
+
+        if (requireCapitalizedSingleWord) {
+            if (parts.length != 1) return false;
+            if (!Character.isUpperCase(clean.charAt(0))) return false;
+        } else {
+            if (!Character.isUpperCase(clean.charAt(0))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public static boolean isIntentOnlyMessage(String rawMsg) {
@@ -225,7 +425,6 @@ public class ChatEngine {
 
     private final SystemActions actions;
     private final Clock clock;
-    private long pendingCloseAllTimestamp = 0L;
 
     public ChatEngine(String csvPath) throws IOException {
         this(csvPath, new RealSystemActions(), Clock.systemDefaultZone());
@@ -287,32 +486,456 @@ public class ChatEngine {
     }
 
     public ChatResult getResponse(String message) {
+        return getResponse(message, "default");
+    }
+
+    public ChatResult getResponse(String message, String sessionId) {
+        return getResponse(message, sessionId, false);
+    }
+
+    public ChatResult getResponse(String message, String sessionId, boolean isVoiceOrigin) {
         try {
-            return getResponseInternal(message);
+            return getResponseInternal(message, sessionId, isVoiceOrigin);
         } catch (Exception e) {
             chatbot.SecurityGuard.getInstance().logAudit("UNHANDLED ENGINE ERROR: " + e.getClass().getSimpleName() + ": " + e.getMessage());
             return new ChatResult("An internal error occurred while processing your request, Boss.", "fallback", 0.0);
         }
     }
 
-    private ChatResult getResponseInternal(String message) {
+    private ChatResult getResponseInternal(String message, String sessionId, boolean isVoiceOrigin) {
+        final String currentSessionId = (sessionId != null && !sessionId.isBlank()) ? sessionId.trim() : "default";
+        SessionState state = getSessionState(currentSessionId);
+        // 0. Pending Emergency SOS Countdown and Confirmation
+        if (state.pendingEmergency != null) {
+            String raw = (message != null) ? message.trim().toLowerCase() : "";
+
+            // Check countdown auto-fire on simulated or elapsed time
+            if (!state.pendingEmergency.awaitingConfirmation) {
+                long elapsed = clock.millis() - state.pendingEmergency.timestamp;
+                if (elapsed >= 10000L) {
+                    if (state.pendingEmergency.resolved.compareAndSet(false, true)) {
+                        if (state.pendingEmergency.autoFireFuture != null) {
+                            state.pendingEmergency.autoFireFuture.cancel(false);
+                        }
+                        state.pendingEmergency = null;
+                        String broadcastResult = EmergencyManager.broadcastEmergency(null);
+                        return new ChatResult(broadcastResult, "jarvis_emergency", 1.0);
+                    }
+                }
+            }
+
+            if (raw.equals("cancel") || raw.contains("cancel emergency")
+                    || raw.contains("dont send") || raw.contains("do not send")
+                    || raw.contains("stop")) {
+                if (state.pendingEmergency.resolved.compareAndSet(false, true)) {
+                    if (state.pendingEmergency.autoFireFuture != null) {
+                        state.pendingEmergency.autoFireFuture.cancel(false);
+                    }
+                    state.pendingEmergency = null;
+                }
+                return new ChatResult("Emergency alert cancelled, Boss.", "jarvis_emergency_cancelled", 1.0);
+            }
+
+            if (state.pendingEmergency.awaitingConfirmation) {
+                long elapsed = clock.millis() - state.pendingEmergency.timestamp;
+                if (raw.equals("yes") || raw.equals("confirm") || raw.equals("send") || raw.contains("send alert")) {
+                    if (state.pendingEmergency.resolved.compareAndSet(false, true)) {
+                        state.pendingEmergency = null;
+                        String broadcastResult = EmergencyManager.broadcastEmergency(null);
+                        return new ChatResult(broadcastResult, "jarvis_emergency", 1.0);
+                    }
+                }
+                if (elapsed >= 30000L) {
+                    state.pendingEmergency = null;
+                    return new ChatResult("Emergency alert not sent, Boss.", "jarvis_emergency_cancelled", 1.0);
+                }
+                state.pendingEmergency = null;
+            } else {
+                if (raw.equals("yes") || raw.equals("confirm")) {
+                    if (state.pendingEmergency.resolved.compareAndSet(false, true)) {
+                        if (state.pendingEmergency.autoFireFuture != null) {
+                            state.pendingEmergency.autoFireFuture.cancel(false);
+                        }
+                        state.pendingEmergency = null;
+                        String broadcastResult = EmergencyManager.broadcastEmergency(null);
+                        return new ChatResult(broadcastResult, "jarvis_emergency", 1.0);
+                    }
+                }
+                return new ChatResult("Emergency alert is pending, say cancel or wait, Boss.", "jarvis_emergency_pending", 1.0);
+            }
+        }
+
         if (message == null || message.isBlank()) {
             return new ChatResult(fallbackResponse, "fallback", 0.0);
         }
 
+        String rawTrimLower = message.trim().toLowerCase();
+
+        // Check pending WhatsApp actions: Choice, Content, Confirmation
+        if (state.pendingContactChoice != null) {
+            long elapsed = clock.millis() - state.pendingContactChoice.timestamp;
+            if (elapsed > 30000L) {
+                state.pendingContactChoice = null;
+                return new ChatResult("Contact choice timed out, Boss.", "jarvis_whatsapp_expired", 1.0);
+            }
+            if (rawTrimLower.equals("cancel") || rawTrimLower.equals("stop")) {
+                state.pendingContactChoice = null;
+                return new ChatResult("Cancelled contact selection, Boss.", "jarvis_whatsapp_cancelled", 1.0);
+            }
+            if (rawTrimLower.matches("^\\d+$")) {
+                int chosenIdx = Integer.parseInt(rawTrimLower) - 1;
+                if (chosenIdx >= 0 && chosenIdx < state.pendingContactChoice.choices.size()) {
+                    ContactBook.ContactEntry chosen = state.pendingContactChoice.choices.get(chosenIdx);
+                    String msgToSend = state.pendingContactChoice.message;
+                    state.pendingContactChoice = null;
+                    if (msgToSend == null || msgToSend.isBlank()) {
+                        state.pendingAwaitingContent = new PendingAwaitingContent(chosen.phone, chosen.name, clock.millis());
+                        return new ChatResult("What message should I send to " + chosen.name + "?, Boss.", "jarvis_whatsapp_awaiting_content", 1.0);
+                    } else {
+                        state.pendingWhatsApp = new PendingWhatsApp(chosen.phone, chosen.name, msgToSend, clock.millis(), false, null);
+                        return new ChatResult("Send '" + msgToSend + "' to " + chosen.name + " (" + maskNumber(chosen.phone) + ")? Say yes.", "jarvis_whatsapp_confirm", 1.0);
+                    }
+                }
+            }
+            state.pendingContactChoice.invalidAttempts++;
+            if (state.pendingContactChoice.invalidAttempts >= 2) {
+                state.pendingContactChoice = null;
+                return new ChatResult("Cancelled contact selection, Boss.", "jarvis_whatsapp_cancelled", 1.0);
+            }
+            return new ChatResult("Please choose a valid option (1-" + state.pendingContactChoice.choices.size() + "), or say cancel, Boss.", "jarvis_whatsapp_choice", 1.0);
+        }
+
+        boolean isEmergencyPhrase = rawTrimLower.equals("sos") || rawTrimLower.contains("emergency")
+                || rawTrimLower.equals("help me") || rawTrimLower.equals("i am in danger") || rawTrimLower.equals("danger");
+        if (isEmergencyPhrase) {
+            state.pendingContactChoice = null;
+            state.pendingAwaitingContent = null;
+            state.pendingWhatsApp = null;
+        }
+
+        if (state.pendingAwaitingContent != null) {
+            long elapsed = clock.millis() - state.pendingAwaitingContent.timestamp;
+            if (elapsed > 30000L) {
+                state.pendingAwaitingContent = null;
+                return new ChatResult("Message prompt timed out, Boss.", "jarvis_whatsapp_expired", 1.0);
+            }
+            if (rawTrimLower.equals("cancel") || rawTrimLower.equals("stop")) {
+                state.pendingAwaitingContent = null;
+                return new ChatResult("Cancelled WhatsApp message, Boss.", "jarvis_whatsapp_cancelled", 1.0);
+            }
+            String content = message.trim();
+            PendingAwaitingContent pac = state.pendingAwaitingContent;
+            state.pendingAwaitingContent = null;
+            if (pac.isBroadcast) {
+                state.pendingWhatsApp = new PendingWhatsApp(null, pac.displayName, content, clock.millis(), true, pac.broadcastTargets);
+                return new ChatResult("Send '" + content + "' to all family members? Say yes.", "jarvis_whatsapp_family_broadcast_confirm", 1.0);
+            } else {
+                state.pendingWhatsApp = new PendingWhatsApp(pac.targetPhone, pac.displayName, content, clock.millis(), false, null);
+                if (SecretFilter.containsSecret(content)) {
+                    return new ChatResult("Warning: message contains sensitive data. Send '" + SecretFilter.mask(content) + "' to " + pac.displayName + " (" + maskNumber(pac.targetPhone) + ")? Say yes.", "jarvis_whatsapp_confirm", 1.0);
+                }
+                return new ChatResult("Send '" + content + "' to " + pac.displayName + " (" + maskNumber(pac.targetPhone) + ")? Say yes.", "jarvis_whatsapp_confirm", 1.0);
+            }
+        }
+
+        if (state.pendingWhatsApp != null) {
+            long elapsed = clock.millis() - state.pendingWhatsApp.timestamp;
+            if (elapsed > 30000L) {
+                state.pendingWhatsApp = null;
+                return new ChatResult("WhatsApp confirmation timed out, Boss.", "jarvis_whatsapp_expired", 1.0);
+            }
+            if (rawTrimLower.equals("cancel") || rawTrimLower.equals("stop")) {
+                state.pendingWhatsApp = null;
+                return new ChatResult("Cancelled WhatsApp message, Boss.", "jarvis_whatsapp_cancelled", 1.0);
+            }
+            if (rawTrimLower.equals("yes") || rawTrimLower.equals("confirm") || rawTrimLower.equals("send")) {
+                PendingWhatsApp pwa = state.pendingWhatsApp;
+                state.pendingWhatsApp = null;
+                if (actions.isScreenLocked()) {
+                    return new ChatResult("Laptop is locked, Boss, unlock first.", "jarvis_whatsapp_locked", 1.0);
+                }
+                if (pwa.isBroadcast) {
+                    for (String t : pwa.broadcastTargets) {
+                        actions.sendWhatsApp(t, pwa.text);
+                    }
+                    return new ChatResult("Broadcast sent to all family members, Boss.", "jarvis_whatsapp_family_broadcast", 1.0);
+                } else {
+                    actions.sendWhatsApp(pwa.targetPhone, pwa.text);
+                    return new ChatResult("Sending WhatsApp message to " + pwa.displayName + ": \"" + pwa.text + "\", Boss.", "jarvis_whatsapp", 1.0);
+                }
+            } else {
+                // If another major command arrived while pending confirmation, abort pending confirmation
+                state.pendingWhatsApp = null;
+            }
+        }
+
+        // Check pending Name Confirmation
+        if (state.pendingNameCandidate != null) {
+            if (rawTrimLower.equals("yes") || rawTrimLower.equals("confirm") || rawTrimLower.equals("store") || rawTrimLower.equals("save")) {
+                String confirmedName = state.pendingNameCandidate;
+                state.pendingNameCandidate = null;
+                MemoryVault.getInstance().remember("user_name", confirmedName);
+                return new ChatResult("Understood, Boss. I will remember your name as " + confirmedName + ".", "jarvis_memory", 1.0);
+            }
+            if (rawTrimLower.equals("no") || rawTrimLower.equals("cancel") || rawTrimLower.equals("reject")) {
+                state.pendingNameCandidate = null;
+                return new ChatResult("Cancelled, Boss.", "jarvis_memory", 1.0);
+            }
+            // Abort pending name confirmation on unrelated command
+            state.pendingNameCandidate = null;
+        }
+
+        // Check pending Forget Everything Confirmation
+        if (state.pendingForgetAllConfirmation) {
+            if (rawTrimLower.equals("confirm") || rawTrimLower.equals("yes")) {
+                state.pendingForgetAllConfirmation = false;
+                MemoryVault.getInstance().clear();
+                return new ChatResult("All memories have been cleared, Boss.", "jarvis_memory", 1.0);
+            }
+            if (rawTrimLower.equals("cancel") || rawTrimLower.equals("no") || rawTrimLower.equals("reject")) {
+                state.pendingForgetAllConfirmation = false;
+                return new ChatResult("Cancelled, Boss.", "jarvis_memory", 1.0);
+            }
+            state.pendingForgetAllConfirmation = false;
+        }
+
+        // Check pending Save Contact Confirmation
+        if (state.pendingSaveContact != null) {
+            long elapsed = clock.millis() - state.pendingSaveContact.timestamp();
+            if (elapsed > 30000L) {
+                state.pendingSaveContact = null;
+                return new ChatResult("Contact save timed out, Boss.", "fallback", 0.0);
+            }
+            if (rawTrimLower.equals("yes") || rawTrimLower.equals("confirm") || rawTrimLower.equals("save") || rawTrimLower.equals("store")) {
+                SessionState.PendingSaveContact psc = state.pendingSaveContact;
+                state.pendingSaveContact = null;
+                ContactBook.addContact(psc.name(), psc.phone());
+                ContactBook.save();
+                return new ChatResult("Contact '" + ContactBook.capitalize(psc.name()) + "' saved successfully, Boss.", "jarvis_contact_saved", 1.0);
+            }
+            if (rawTrimLower.equals("no") || rawTrimLower.equals("cancel") || rawTrimLower.equals("reject")) {
+                state.pendingSaveContact = null;
+                return new ChatResult("Cancelled, Boss.", "fallback", 0.0);
+            }
+            state.pendingSaveContact = null;
+        }
+
+        // Check pending Remove Contact Confirmation
+        if (state.pendingRemoveContact != null) {
+            long elapsed = clock.millis() - state.pendingRemoveContact.timestamp();
+            if (elapsed > 30000L) {
+                state.pendingRemoveContact = null;
+                return new ChatResult("Contact remove timed out, Boss.", "fallback", 0.0);
+            }
+            if (rawTrimLower.equals("yes") || rawTrimLower.equals("confirm") || rawTrimLower.equals("remove") || rawTrimLower.equals("delete")) {
+                SessionState.PendingRemoveContact prc = state.pendingRemoveContact;
+                state.pendingRemoveContact = null;
+                ContactBook.removeContact(prc.name());
+                return new ChatResult("Contact '" + ContactBook.capitalize(prc.name()) + "' removed, Boss.", "jarvis_contact_removed", 1.0);
+            }
+            if (rawTrimLower.equals("no") || rawTrimLower.equals("cancel") || rawTrimLower.equals("reject")) {
+                state.pendingRemoveContact = null;
+                return new ChatResult("Cancelled, Boss.", "fallback", 0.0);
+            }
+            state.pendingRemoveContact = null;
+        }
+
+        if (rawTrimLower.equals("yes")) {
+            return new ChatResult("Nothing pending, Boss.", "jarvis_nothing_pending", 1.0);
+        }
+
+        // 0B. Full Broadcast SOS to All Family Members & Distress Handling
+        boolean isEmergencyQuestionOrCompound =
+                (rawTrimLower.contains("emergency") || rawTrimLower.contains("sos"))
+                && (rawTrimLower.contains("what is") || rawTrimLower.contains("how to") || rawTrimLower.contains("meaning of")
+                || rawTrimLower.contains("number") || rawTrimLower.contains("exit")
+                || rawTrimLower.contains("meeting") || rawTrimLower.contains("state of")
+                || rawTrimLower.contains("dont send") || rawTrimLower.contains("don't send") || rawTrimLower.contains("do not send")
+                || rawTrimLower.contains("never send"));
+
+        if (isEmergencyQuestionOrCompound) {
+            return new ChatResult(fallbackResponse, "fallback", 0.0);
+        }
+
+        if (rawTrimLower.equals("help")) {
+            return new ChatResult(fallbackResponse, "fallback", 0.0);
+        }
+
+        boolean isEmergencyAskTier = rawTrimLower.equals("emergency")
+                || rawTrimLower.equals("help me")
+                || rawTrimLower.equals("help me please")
+                || rawTrimLower.equals("please help me")
+                || rawTrimLower.equals("i need help")
+                || rawTrimLower.equals("udhavi")
+                || rawTrimLower.equals("udhavi venum")
+                || rawTrimLower.equals("kaapathunga")
+                || rawTrimLower.equals("enaku help venum")
+                || rawTrimLower.equals("enaku help vennum")
+                || rawTrimLower.equals("call my family")
+                || rawTrimLower.equals("i am in danger")
+                || rawTrimLower.equals("danger")
+                || rawTrimLower.equals("save me");
+
+        if (isEmergencyAskTier) {
+            state.clearNonEmergencyPending();
+            state.pendingEmergency = new PendingEmergency(clock.millis(), true, null);
+            return new ChatResult("Do you want me to send an emergency alert? Say yes to confirm, Boss.", "jarvis_emergency_ask", 1.0);
+        }
+
+        boolean isDirectContactMessage = rawTrimLower.matches("(?i)^(?:message|text|msg|send\\s+(?:whatsapp|message|msg|text)?(?:\\s+to)?)\\s+(?!family\\b|all\\b|emergency\\b|sos\\b)\\w+\\s+.*");
+
+        boolean isExplicitSos = !isDirectContactMessage && (rawTrimLower.equals("sos")
+                || rawTrimLower.equals("emergency alert")
+                || rawTrimLower.equals("send sos")
+                || rawTrimLower.equals("send sos please")
+                || rawTrimLower.equals("send emergency alert")
+                || rawTrimLower.equals("emergency help")
+                || rawTrimLower.equals("emergency msg")
+                || rawTrimLower.equals("emergency message")
+                || (rawTrimLower.contains("sos") && (rawTrimLower.contains("send") || rawTrimLower.contains("alert") || rawTrimLower.contains("help") || rawTrimLower.contains("please")))
+                || (rawTrimLower.contains("emergency") && (rawTrimLower.contains("alert") || rawTrimLower.contains("help") || rawTrimLower.contains("msg") || rawTrimLower.contains("message") || rawTrimLower.contains("send")))
+                || (rawTrimLower.contains("help") && (rawTrimLower.contains("emergency") || rawTrimLower.contains("kudumbam"))));
+
+        if (isExplicitSos) {
+            ScheduledFuture<?> future = EMERGENCY_SCHEDULER.schedule(() -> {
+                try {
+                    SessionState s = getSessionState(currentSessionId);
+                    PendingEmergency pe = s.pendingEmergency;
+                    if (pe != null && !pe.awaitingConfirmation) {
+                        if (pe.resolved.compareAndSet(false, true)) {
+                            s.pendingEmergency = null;
+                            EmergencyManager.broadcastEmergency(null);
+                        }
+                    }
+                } catch (Throwable t) {
+                    System.err.println("[EMERGENCY_SCHEDULER] Error during auto-fire emergency: " + t.getMessage());
+                    chatbot.SecurityGuard.getInstance().logAudit("EMERGENCY AUTO-FIRE ERROR: " + t.getMessage());
+                }
+            }, 10, TimeUnit.SECONDS);
+
+            state.clearNonEmergencyPending();
+            state.pendingEmergency = new PendingEmergency(clock.millis(), false, future);
+            return new ChatResult("Attempting to alert your family in 10 seconds. This only works if your laptop is unlocked and WhatsApp is open, so call 112 now if this is serious, Boss. Say cancel to stop.", "jarvis_emergency_pending", 1.0);
+        }
+
+        // --- PIN STEP-UP AUTHENTICATION & WORKSTATION SCREEN WAKE ---
+        boolean isUnlockScreen = rawTrimLower.equals("unlock screen")
+                || rawTrimLower.equals("unlock the screen")
+                || rawTrimLower.equals("screen unlock");
+        if (isUnlockScreen) {
+            actions.wakeScreen();
+            return new ChatResult("Screen woken, Boss. I can't unlock Windows for you, please use Windows Hello or your PIN.", "jarvis_unlock", 1.0);
+        }
+
+        boolean isAuthorizeAccess = rawTrimLower.equals("authorize access")
+                || rawTrimLower.equals("authorize")
+                || rawTrimLower.equals("/allow")
+                || rawTrimLower.equals("/trust");
+        if (isAuthorizeAccess) {
+            state.clearNonEmergencyPending();
+            state.pendingPinAction = "authorize_access";
+            state.pendingPinTimestamp = clock.millis();
+            return new ChatResult("Please say your PIN to authorize access, Boss.", "jarvis_pin_challenge", 1.0);
+        }
+
+        boolean isExplicitPin = rawTrimLower.startsWith("unlock with pin ")
+                || rawTrimLower.startsWith("unlock with pin:")
+                || rawTrimLower.matches("^(?:pin|passcode)\\s*[:=]?\\s*\\d{4,8}$");
+
+        boolean isBareDigits = rawTrimLower.matches("^\\d{4,8}$");
+
+        if (isExplicitPin || (isBareDigits && state.pendingPinAction != null)) {
+            if (isVoiceOrigin) {
+                return new ChatResult("Please type your PIN, Boss. Voice PIN entry is disabled for security.", "jarvis_pin_voice_refused", 1.0);
+            }
+            String pinCandidate = rawTrimLower.replaceAll("\\D+", "");
+
+            if (!chatbot.system.PinStore.getInstance().hasPin()) {
+                return new ChatResult("No PIN is set up, Boss. Run SetPin.", "jarvis_pin_not_set", 1.0);
+            }
+
+            chatbot.system.PinLockoutTracker tracker = chatbot.system.PinLockoutTracker.getInstance();
+            if (tracker.isLocked()) {
+                return new ChatResult("System is locked due to multiple failed attempts. Please wait " + tracker.getRemainingLockoutMinutes() + " more minutes, Boss.", "jarvis_pin_locked", 1.0);
+            }
+
+            boolean verified = chatbot.system.PinStore.getInstance().verifyPin(pinCandidate.toCharArray());
+            if (!verified) {
+                tracker.recordFailure();
+                if (tracker.isLocked()) {
+                    return new ChatResult("System is locked due to multiple failed attempts. Please wait " + tracker.getRemainingLockoutMinutes() + " more minutes, Boss.", "jarvis_pin_locked", 1.0);
+                }
+                return new ChatResult("Incorrect PIN, Boss. Attempt " + tracker.getFailureCount() + " of 5.", "jarvis_pin_wrong", 1.0);
+            }
+
+            // PIN verified successfully
+            tracker.recordSuccess();
+
+            if (state.pendingPinAction != null) {
+                long elapsed = clock.millis() - state.pendingPinTimestamp;
+                String action = state.pendingPinAction;
+                state.pendingPinAction = null;
+                state.pendingPinTimestamp = 0L;
+
+                if (elapsed <= 30000L) {
+                    if ("authorize_access".equals(action)) {
+                        actions.authorizeAccess();
+                        return new ChatResult("Access authorized successfully, Boss.", "jarvis_authorize_access", 1.0);
+                    }
+                } else {
+                    return new ChatResult("PIN verification timed out, Boss.", "fallback", 0.0);
+                }
+            }
+
+            return new ChatResult("PIN verified, Boss.", "jarvis_pin_ok", 1.0);
+        }
+
         // 1. Process Natural Language Memory (Learn / Recall from Encrypted MemoryVault)
+        // Name Introductions -> Confirmation Flow
+        String candidateName = extractCandidateName(message);
+        if (candidateName != null) {
+            state.clearNonEmergencyPending();
+            state.pendingNameCandidate = candidateName;
+            return new ChatResult("Shall I remember your name as " + candidateName + ", Boss? Say yes to confirm.", "jarvis_memory_confirm", 1.0);
+        }
+
+        // Destructive Forget Everything -> Confirmation Flow
+        if (rawTrimLower.equals("forget everything") || rawTrimLower.equals("delete all memories")
+                || rawTrimLower.equals("clear memories") || rawTrimLower.equals("forget all")) {
+            state.clearNonEmergencyPending();
+            state.pendingForgetAllConfirmation = true;
+            return new ChatResult("Are you sure you want me to forget all memories, Boss? Say confirm to proceed.", "jarvis_memory_confirm", 1.0);
+        }
+
+        // Secret & PII filtering for Memory Commands
+        boolean isMemoryCommand = rawTrimLower.matches("(?i)^remember(?:\\s*[:=]|\\s+).*")
+                || rawTrimLower.startsWith("note that ")
+                || rawTrimLower.contains("nyabagam vachuko")
+                || rawTrimLower.contains("ninaivula vechuko")
+                || rawTrimLower.contains("ninaivula vechukko")
+                || rawTrimLower.contains("ninaivil vaithukol")
+                || rawTrimLower.contains("remember pannu");
+
+        if (isMemoryCommand) {
+            if (chatbot.system.SecretFilter.containsPii(message)) {
+                return new ChatResult("Use save contact for that, Boss.", "jarvis_memory_refused", 1.0);
+            }
+            if (chatbot.system.SecretFilter.containsSecret(message) || chatbot.system.SecretFilter.isSecurityInstruction(message)) {
+                return new ChatResult("I won't store passwords or card numbers, Boss.", "jarvis_memory_refused", 1.0);
+            }
+        }
+
         String memReply = MemoryVault.getInstance().processNaturalLanguageMemory(message);
         if (memReply != null) {
             return new ChatResult(memReply, "jarvis_memory", 1.0);
         }
 
         // 2. Process Security Approvals & Audit logs
-        String rawTrimLower = message.trim().toLowerCase();
 
         // Slot filling check
-        if ("timer".equals(this.pendingSlot)) {
+        if ("timer".equals(state.pendingSlot)) {
             java.util.OptionalInt dur = chatbot.system.DurationParser.parse(message);
-            this.pendingSlot = null;
+            state.pendingSlot = null;
             if (dur.isPresent()) {
                 int sec = dur.getAsInt();
                 String reply = actions.setTimer(sec, "Timer Alert");
@@ -339,7 +962,8 @@ public class ChatEngine {
             return new ChatResult("Stopped speaking, Boss.", "jarvis_speech_stop", 1.0);
         }
         if (rawTrimLower.equals("timer")) {
-            this.pendingSlot = "timer";
+            state.clearNonEmergencyPending();
+            state.pendingSlot = "timer";
             return new ChatResult("How long should I set the timer for, Boss?", "jarvis_timer_ask", 1.0);
         }
         if (rawTrimLower.equals("remind")) {
@@ -448,9 +1072,9 @@ public class ChatEngine {
             return new ChatResult(response, "jarvis_speech_stop", 1.0);
         }
 
-        if (rawTrimLower.equals("confirm") && this.pendingCloseAllTimestamp > 0L) {
-            long elapsed = clock.millis() - this.pendingCloseAllTimestamp;
-            this.pendingCloseAllTimestamp = 0L;
+        if (rawTrimLower.equals("confirm") && state.pendingCloseAllTimestamp > 0L) {
+            long elapsed = clock.millis() - state.pendingCloseAllTimestamp;
+            state.pendingCloseAllTimestamp = 0L;
             if (elapsed <= 10_000L) {
                 return new ChatResult(actions.closeAllApps(), "jarvis_close_all", 1.0);
             }
@@ -479,16 +1103,18 @@ public class ChatEngine {
 
         boolean isSecurityTokenCancel = rawTrimLower.matches("(?i)^(?:cancel|reject)\\s+sec_[0-9a-f]+$")
                 || ((rawTrimLower.equals("cancel") || rawTrimLower.equals("reject"))
-                    && !SecurityGuard.getInstance().getPendingActions().isEmpty());
+                    && SecurityGuard.getInstance().getPendingActions().stream().anyMatch(pa -> !pa.isExpired() && (pa.sessionId == null || pa.sessionId.equals(currentSessionId))));
         if (isSecurityTokenCancel) {
             String token = rawTrimLower.replaceAll("^(?i)(?:reject|cancel)\\s*", "").trim();
             boolean rejected = false;
             if (!token.isEmpty()) {
-                rejected = SecurityGuard.getInstance().rejectAction(token);
+                rejected = SecurityGuard.getInstance().rejectAction(token, currentSessionId);
             } else {
-                List<SecurityGuard.PendingAction> pending = SecurityGuard.getInstance().getPendingActions();
-                if (!pending.isEmpty()) {
-                    rejected = SecurityGuard.getInstance().rejectAction(pending.get(0).token);
+                for (SecurityGuard.PendingAction pa : SecurityGuard.getInstance().getPendingActions()) {
+                    if (!pa.isExpired() && (pa.sessionId == null || pa.sessionId.equals(currentSessionId))) {
+                        rejected = SecurityGuard.getInstance().rejectAction(pa.token, currentSessionId);
+                        if (rejected) break;
+                    }
                 }
             }
             if (rejected) {
@@ -496,6 +1122,11 @@ public class ChatEngine {
             } else {
                 return new ChatResult("No active pending action found to cancel, Sir.", "jarvis_security", 1.0);
             }
+        }
+
+        if (rawTrimLower.equals("yes") || rawTrimLower.equals("confirm")
+                || rawTrimLower.equals("cancel") || rawTrimLower.equals("reject")) {
+            return new ChatResult("Nothing pending, Boss.", "jarvis_nothing_pending", 1.0);
         }
 
         if (rawTrimLower.contains("security audit") || rawTrimLower.contains("security log") || rawTrimLower.contains("audit log")) {
@@ -508,17 +1139,17 @@ public class ChatEngine {
         }
 
         // PRIORITY ACTION 0-A: Contact Disambiguation Choice Resolution
-        if (pendingContactChoice != null) {
-            long elapsed = clock.millis() - pendingContactChoice.timestamp;
+        if (state.pendingContactChoice != null) {
+            long elapsed = clock.millis() - state.pendingContactChoice.timestamp;
             if (elapsed > 120000) {
-                pendingContactChoice = null; // Expired after 2 mins
+                state.pendingContactChoice = null; // Expired after 2 mins
             } else {
                 String trimmed = message.trim();
                 String lower = trimmed.toLowerCase();
 
                 // User cancels
                 if (lower.equals("cancel") || lower.equals("skip") || lower.equals("vendam") || lower.equals("no") || lower.equals("exit") || lower.equals("close")) {
-                    pendingContactChoice = null;
+                    state.pendingContactChoice = null;
                     return new ChatResult("Cancelled contact selection, Sir. WhatsApp message was not sent.", "jarvis_whatsapp_cancelled", 1.0);
                 }
 
@@ -542,8 +1173,8 @@ public class ChatEngine {
                         chosenIdx = 4;
                     } else {
                         // Check if user typed part of the contact name
-                        for (int i = 0; i < pendingContactChoice.choices.size(); i++) {
-                            String nameLower = pendingContactChoice.choices.get(i).name.toLowerCase();
+                        for (int i = 0; i < state.pendingContactChoice.choices.size(); i++) {
+                            String nameLower = state.pendingContactChoice.choices.get(i).name.toLowerCase();
                             if (nameLower.contains(lower) || lower.contains(nameLower)) {
                                 chosenIdx = i;
                                 break;
@@ -552,88 +1183,22 @@ public class ChatEngine {
                     }
                 }
 
-                if (chosenIdx >= 0 && chosenIdx < pendingContactChoice.choices.size()) {
-                    ContactBook.ContactEntry chosen = pendingContactChoice.choices.get(chosenIdx);
-                    String msgToSend = pendingContactChoice.message;
-                    pendingContactChoice = null;
+                if (chosenIdx >= 0 && chosenIdx < state.pendingContactChoice.choices.size()) {
+                    ContactBook.ContactEntry chosen = state.pendingContactChoice.choices.get(chosenIdx);
+                    String msgToSend = state.pendingContactChoice.message;
+                    state.pendingContactChoice = null;
 
                     actions.sendWhatsApp(chosen.phone, msgToSend);
                     return new ChatResult("Selected Option " + (chosenIdx + 1) + ": " + chosen.name + " (" + chosen.phone + "). Sending message on WhatsApp now, Sir!\nMessage: \"" + msgToSend + "\"", "jarvis_whatsapp", 1.0);
-                } else if (chosenIdx >= pendingContactChoice.choices.size()) {
-                    return new ChatResult("Please choose a valid option number between 1 and " + pendingContactChoice.choices.size() + " (or type 'cancel').", "jarvis_whatsapp_pending", 1.0);
+                } else if (chosenIdx >= state.pendingContactChoice.choices.size()) {
+                    return new ChatResult("Please choose a valid option number between 1 and " + state.pendingContactChoice.choices.size() + " (or type 'cancel').", "jarvis_whatsapp_pending", 1.0);
                 } else {
                     // If user didn't pick a valid option or issued a new command/query, clear pending state and continue execution
-                    pendingContactChoice = null;
+                    state.pendingContactChoice = null;
                 }
             }
         }
 
-        // PRIORITY ACTION 0-B: Pending WhatsApp Message Content Resolution
-        if (pendingMessage != null) {
-            long elapsed = clock.millis() - pendingMessage.timestamp;
-            if (elapsed > 120000) {
-                pendingMessage = null; // Expired after 2 mins
-            } else {
-                String trimmed = message.trim();
-                String lower = trimmed.toLowerCase();
-
-                // User cancels
-                if (lower.equals("cancel") || lower.equals("skip") || lower.equals("vendam") || lower.equals("no") || lower.equals("exit") || lower.equals("close")) {
-                    pendingMessage = null;
-                    return new ChatResult("Cancelled WhatsApp message, Sir.", "jarvis_whatsapp_cancelled", 1.0);
-                }
-
-                // If user repeats intent-only message without actual message content:
-                if (isIntentOnlyMessage(trimmed)) {
-                    return new ChatResult("கண்டிப்பா பாஸ்! " + pendingMessage.displayName + "-க்கு என்ன மெசேஜ் அனுப்பணும்? சொல்லுங்க, உடனே அனுப்பிடுறேன்!\n(Sure Sir! What message should I send to " + pendingMessage.displayName + "?)", "jarvis_whatsapp_awaiting_content", 1.0);
-                }
-
-                // If user issued an unrelated major system command or a new send/message command, abort pending message and execute new command
-                if (lower.startsWith("open ") || lower.startsWith("play ") || lower.startsWith("close ")
-                        || lower.startsWith("send ") || lower.startsWith("text ") || lower.startsWith("message ") || lower.startsWith("msg ")
-                        || lower.contains("youtube") || lower.contains("spotify") || lower.contains("volume")
-                        || lower.contains("emergency") || lower.contains("sos") || lower.contains("whatsapp")
-                        || (lower.contains("send") && (lower.contains("to ") || lower.contains("ku") || lower.contains("gu")))
-                        || lower.contains(" anupu") || lower.contains(" podu") || lower.contains(" sollu")) {
-                    pendingMessage = null;
-                } else {
-                    String target = pendingMessage.target;
-                    String displayName = pendingMessage.displayName;
-                    pendingMessage = null;
-
-                    String cleanMsg = cleanAndPoliteTransformMessage(trimmed, target);
-                    if (cleanMsg.isEmpty()) {
-                        cleanMsg = "Hi from Julie!";
-                    }
-
-                    // 0. Family Broadcast match
-                    if (isFamilyBroadcastTarget(target)) {
-                        String broadcastLog = EmergencyManager.broadcastFamilyMessage(cleanMsg);
-                        return new ChatResult(broadcastLog, "jarvis_whatsapp_family_broadcast", 1.0);
-                    }
-
-                    // Direct Emergency / Family Member match
-                    String emergencyPhone = EmergencyManager.findPhoneFor(target);
-                    if (emergencyPhone != null && !emergencyPhone.isBlank()) {
-                        return new ChatResult(actions.sendWhatsApp(emergencyPhone, cleanMsg), "jarvis_whatsapp", 1.0);
-                    }
-
-                    String rawPhoneOnly = target.replaceAll("[^0-9+]", "");
-                    if (rawPhoneOnly.length() >= 7) {
-                        return new ChatResult(actions.sendWhatsApp(rawPhoneOnly, cleanMsg), "jarvis_whatsapp", 1.0);
-                    }
-
-                    List<ContactBook.ContactEntry> matches = ContactBook.searchContacts(target, 5);
-                    if (matches.size() == 1) {
-                        ContactBook.ContactEntry single = matches.get(0);
-                        actions.sendWhatsApp(single.phone, cleanMsg);
-                        return new ChatResult("Sending WhatsApp message to " + single.name + " (" + single.phone + "): \"" + cleanMsg + "\", Sir!", "jarvis_whatsapp", 1.0);
-                    }
-
-                    return new ChatResult(actions.sendWhatsApp(target, cleanMsg), "jarvis_whatsapp", 1.0);
-                }
-            }
-        }
 
         // Query: Multiple Contacts with Same Name FAQ
         if (rawTrimLower.contains("ore name") || rawTrimLower.contains("same name")
@@ -679,55 +1244,76 @@ public class ChatEngine {
             return new ChatResult("Voice synthesis successfully calibrated to Male audio spectrum, Sir. All future speech will use this profile.", "jarvis_voice_male", 1.0);
         }
 
-        // PRIORITY ACTION 0.15: Language Switching (Tamil, Hindi, Malayalam, Kannada, English)
-        boolean isLangToTamil = rawTrimLower.contains("tamil la pesu") || rawTrimLower.contains("tamil pesu")
-                || rawTrimLower.contains("tamil ku maathu") || rawTrimLower.contains("tamil ku mathu")
-                || rawTrimLower.contains("switch to tamil") || rawTrimLower.contains("speak in tamil")
-                || rawTrimLower.contains("tamil voice") || rawTrimLower.contains("tamil language");
-        if (isLangToTamil) {
-            return new ChatResult("கண்டிப்பா பாஸ்! இனிமேல் நான் உங்களுடன் முழுமையாக தமிழிலேயே பேசுவேன். உங்களுக்கு என்ன உதவி வேணும்னு சொல்லுங்க!", "jarvis_lang_tamil", 1.0);
-        }
+        // PRIORITY ACTION 0.15: Language Switching (Tamil, Hindi, Malayalam, Kannada, English, Unsupported)
+        boolean isLanguageQuestion = rawTrimLower.startsWith("how do you say")
+                || rawTrimLower.startsWith("how to say")
+                || rawTrimLower.startsWith("what is")
+                || rawTrimLower.startsWith("meaning of");
 
-        boolean isLangToHindi = rawTrimLower.contains("hindi la pesu") || rawTrimLower.contains("hindi pesu")
-                || rawTrimLower.contains("hindi ku maathu") || rawTrimLower.contains("switch to hindi")
-                || rawTrimLower.contains("speak in hindi") || rawTrimLower.contains("hindi me bolo")
-                || rawTrimLower.contains("hindi me baat") || rawTrimLower.contains("hindi voice");
-        if (isLangToHindi) {
-            return new ChatResult("ज़रूर बॉस! अब से मैं आपसे पूरी तरह हिंदी में बात करूँगा। बताइए, मैं आपकी क्या सहायता कर सकता हूँ?", "jarvis_lang_hindi", 1.0);
-        }
+        if (!isLanguageQuestion) {
+            boolean isLangToTamil = rawTrimLower.contains("tamil la pesu") || rawTrimLower.contains("tamil pesu")
+                    || rawTrimLower.contains("tamil ku maathu") || rawTrimLower.contains("tamil ku mathu")
+                    || rawTrimLower.contains("switch to tamil") || rawTrimLower.contains("speak in tamil")
+                    || rawTrimLower.contains("talk in tamil") || rawTrimLower.contains("tamil voice") || rawTrimLower.contains("tamil language");
+            if (isLangToTamil) {
+                state.preferredLanguage = "ta";
+                return new ChatResult("கண்டிப்பா பாஸ்! இனிமேல் நான் உங்களுடன் முழுமையாக தமிழிலேயே பேசுவேன். உங்களுக்கு என்ன உதவி வேணும்னு சொல்லுங்க!", "jarvis_lang_tamil", 1.0);
+            }
 
-        boolean isLangToMalayalam = rawTrimLower.contains("malayalam la pesu") || rawTrimLower.contains("malayalam pesu")
-                || rawTrimLower.contains("switch to malayalam") || rawTrimLower.contains("speak in malayalam")
-                || rawTrimLower.contains("malayalam voice");
-        if (isLangToMalayalam) {
-            return new ChatResult("തീർച്ചയായും ബോസ്! ഇനി മുതൽ ഞാൻ നിങ്ങളോട് മലയാളത്തിൽ സംസാരിക്കും. എന്താണ് സഹായം വേണ്ടത്?", "jarvis_lang_malayalam", 1.0);
-        }
+            boolean isLangToHindi = rawTrimLower.contains("hindi mein bolo") || rawTrimLower.contains("hindi me bolo")
+                    || rawTrimLower.contains("hindi mein baat") || rawTrimLower.contains("hindi me baat")
+                    || rawTrimLower.contains("hindi la pesu") || rawTrimLower.contains("hindi pesu")
+                    || rawTrimLower.contains("hindi ku maathu") || rawTrimLower.contains("switch to hindi")
+                    || rawTrimLower.contains("speak in hindi") || rawTrimLower.contains("talk in hindi")
+                    || rawTrimLower.contains("hindi voice");
+            if (isLangToHindi) {
+                state.preferredLanguage = "hi";
+                return new ChatResult("ज़रूर बॉस! अब से मैं आपसे पूरी तरह हिंदी में बात करूँगा। बताइए, मैं आपकी क्या सहायता कर सकता हूँ?", "jarvis_lang_hindi", 1.0);
+            }
 
-        boolean isLangToKannada = rawTrimLower.contains("kannada la pesu") || rawTrimLower.contains("kannada pesu")
-                || rawTrimLower.contains("switch to kannada") || rawTrimLower.contains("speak in kannada")
-                || rawTrimLower.contains("kannada voice");
-        if (isLangToKannada) {
-            return new ChatResult("ಖಂಡಿತ ಬಾಸ್! ಇನ್ನು ಮುಂದೆ ನಾನು ನಿಮ್ಮೊಂದಿಗೆ ಕನ್ನಡದಲ್ಲಿ ಮಾತನಾಡುತ್ತೇನೆ. ನಿಮಗೆ ಏನು ಸಹಾಯ ಬೇಕು?", "jarvis_lang_kannada", 1.0);
-        }
+            boolean isLangToMalayalam = rawTrimLower.contains("malayalam la pesu") || rawTrimLower.contains("malayalam pesu")
+                    || rawTrimLower.contains("switch to malayalam") || rawTrimLower.contains("speak in malayalam")
+                    || rawTrimLower.contains("talk in malayalam") || rawTrimLower.contains("malayalam voice");
+            if (isLangToMalayalam) {
+                state.preferredLanguage = "ml";
+                return new ChatResult("തീർച്ചയായും ബോസ്! ഇനി മുതൽ ഞാൻ നിങ്ങളോട് മലയാളത്തിൽ സംസാരിക്കും. എന്താണ് സഹായം വേണ്ടത്?", "jarvis_lang_malayalam", 1.0);
+            }
 
-        boolean isLangToTanglish = rawTrimLower.contains("tanglish la pesu") || rawTrimLower.contains("tanglish pesu")
-                || rawTrimLower.contains("tanglish ku maathu") || rawTrimLower.contains("tanglish ku mathu")
-                || rawTrimLower.contains("switch to tanglish") || rawTrimLower.contains("speak in tanglish");
-        if (isLangToTanglish) {
-            return new ChatResult("Sari Boss! Inimel unga kitta Tanglish-la pesuren. Command sollunga, execute panniduvom!", "jarvis_lang_tanglish", 1.0);
-        }
+            boolean isLangToKannada = rawTrimLower.contains("talk in kannada") || rawTrimLower.contains("speak in kannada")
+                    || rawTrimLower.contains("kannada la pesu") || rawTrimLower.contains("kannada pesu")
+                    || rawTrimLower.contains("switch to kannada") || rawTrimLower.contains("kannada voice");
+            if (isLangToKannada) {
+                state.preferredLanguage = "kn";
+                return new ChatResult("ಖಂಡಿತ ಬಾಸ್! ಇನ್ನು ಮುಂದೆ ನಾನು ನಿಮ್ಮೊಂದಿಗೆ ಕನ್ನಡದಲ್ಲಿ ಮಾತನಾಡುತ್ತೇನೆ. ನಿಮಗೆ ಏನು ಸಹಾಯ ಬೇಕು?", "jarvis_lang_kannada", 1.0);
+            }
 
-        boolean isLangToEnglish = rawTrimLower.contains("english la pesu") || rawTrimLower.contains("english pesu")
-                || rawTrimLower.contains("english ku maathu") || rawTrimLower.contains("english ku mathu")
-                || rawTrimLower.contains("switch to english") || rawTrimLower.contains("speak in english")
-                || rawTrimLower.contains("speak me in english") || rawTrimLower.contains("speak inn english")
-                || rawTrimLower.contains("talk in english") || rawTrimLower.contains("talk to me in english")
-                || rawTrimLower.contains("speak english") || rawTrimLower.contains("change to english")
-                || rawTrimLower.matches("(?i).*\\b(speak|talk|switch|change)\\b.*(?:in |to |me in |inn )?english.*");
-        if (isLangToEnglish) {
-            return new ChatResult("Switching speech recognition and AI language to English, Sir. All systems will communicate in English.", "jarvis_lang_english", 1.0);
-        }
+            boolean isLangToTanglish = rawTrimLower.contains("tanglish la pesu") || rawTrimLower.contains("tanglish pesu")
+                    || rawTrimLower.contains("tanglish ku maathu") || rawTrimLower.contains("tanglish ku mathu")
+                    || rawTrimLower.contains("switch to tanglish") || rawTrimLower.contains("speak in tanglish")
+                    || rawTrimLower.contains("talk in tanglish");
+            if (isLangToTanglish) {
+                state.preferredLanguage = "ta_en";
+                return new ChatResult("Sari Boss! Inimel unga kitta Tanglish-la pesuren. Command sollunga, execute panniduvom!", "jarvis_lang_tanglish", 1.0);
+            }
 
+            boolean isLangToEnglish = rawTrimLower.contains("english la pesu") || rawTrimLower.contains("english pesu")
+                    || rawTrimLower.contains("english ku maathu") || rawTrimLower.contains("english ku mathu")
+                    || rawTrimLower.contains("switch to english") || rawTrimLower.contains("speak in english")
+                    || rawTrimLower.contains("speak me in english") || rawTrimLower.contains("speak inn english")
+                    || rawTrimLower.contains("talk in english") || rawTrimLower.contains("talk to me in english")
+                    || rawTrimLower.contains("speak english") || rawTrimLower.contains("change to english")
+                    || rawTrimLower.matches("(?i).*\\b(speak|talk|switch|change)\\b.*(?:in |to |me in |inn )?english.*");
+            if (isLangToEnglish) {
+                state.preferredLanguage = "en";
+                return new ChatResult("Switching speech recognition and AI language to English, Sir. All systems will communicate in English.", "jarvis_lang_english", 1.0);
+            }
+
+            boolean isLangUnsupported = rawTrimLower.matches("(?i).*\\b(telugu|french|german|spanish|chinese|japanese|russian|bengali|marathi|gujarati)\\b.*(?:la\\s+pesu|pesu|bolo|speak|talk|switch).*")
+                    || rawTrimLower.matches("(?i).*(?:speak\\s+in|talk\\s+in|switch\\s+to|change\\s+to)\\s+(?:telugu|french|german|spanish|chinese|japanese|russian|bengali|marathi|gujarati).*");
+            if (isLangUnsupported) {
+                return new ChatResult("I currently support Tamil, English, Hindi, Kannada, Malayalam, and Tanglish, Boss.", "jarvis_lang_unsupported", 1.0);
+            }
+        }
 
         // PRIORITY ACTION 0.2: Camera & Hand Gesture Controls (Tamil & English)
         boolean isCameraOpen = rawTrimLower.contains("open camera") || rawTrimLower.contains("camera open")
@@ -973,63 +1559,73 @@ public class ChatEngine {
             return new ChatResult(confirmReply, "jarvis_whatsapp", 1.0);
         }
 
-        // 0B. Full Broadcast SOS to All Family Members
-        boolean isEmergency = rawTrimLower.contains("emergency")
-                || rawTrimLower.contains("sos")
-                || rawTrimLower.contains("danger")
-                || rawTrimLower.equals("help me")
-                || rawTrimLower.equals("save me")
-                || rawTrimLower.matches(".*\\b(save me|help me please|please help me|emergency help)\\b.*")
-                || (rawTrimLower.contains("help") && (rawTrimLower.contains("emergency") || rawTrimLower.contains("kudumbam") || rawTrimLower.contains("save")))
-                || rawTrimLower.contains("family members gu emergency")
-                || rawTrimLower.contains("family members ku emergency")
-                || rawTrimLower.contains("family ku emergency")
-                || rawTrimLower.contains("emergency msg")
-                || rawTrimLower.contains("emergency message");
+// Emergency handled in priority section 0B above
 
-        if (isEmergency) {
-            String broadcastResult = EmergencyManager.broadcastEmergency(null);
-            return new ChatResult(broadcastResult, "jarvis_emergency", 1.0);
-        }
-
-        // Emergency Contacts Management Commands
-        // Pattern 1: Save Contact Name and/or Number (e.g. "en brother peru Arun", "my brother name Arun number 9876543210")
-        Matcher setNameMatcher = Pattern.compile("(?i)(?:set\\s+|save\\s+)?(?:ennoda\\s+|en\\s+|my\\s+)?(brother|bro|mom|amma|dad|appa|family|sister)\\s*(?:oda)?\\s*(?:peru|per|name)\\s*(?:is|=|:)?\\s*([a-zA-Z]+)(?:\\s*(?:and|,|number|phone|num)?\\s*([+0-9]{7,15}))?").matcher(rawTrimLower);
-        if (setNameMatcher.find()) {
-            String rel = setNameMatcher.group(1);
-            String name = setNameMatcher.group(2);
-            String ph = setNameMatcher.group(3);
-            EmergencyManager.setContactDetails(rel, name, ph);
-            String reply = "Saved " + rel.toUpperCase() + " (" + name + ")"
-                    + (ph != null ? " with phone " + ph : "")
-                    + " into Jarvis Family & Emergency Registry, Sir!";
-            return new ChatResult(reply, "jarvis_contact_saved", 1.0);
-        }
-
-        // Pattern 2: Save Contact Phone Number (e.g. "set brother number 9876543210")
-        Matcher setPhoneMatcher = Pattern.compile("(?i)(?:set\\s+|save\\s+)?(?:ennoda\\s+|en\\s+|my\\s+)?(brother|bro|mom|amma|dad|appa|family|sister)\\s*(?:oda)?\\s*(?:number|phone|contact|num)?\\s*(?:is|=|to|:)?\\s*([+0-9]{7,15})").matcher(rawTrimLower);
-        if (setPhoneMatcher.find()) {
-            String rel = setPhoneMatcher.group(1);
-            String ph = setPhoneMatcher.group(2);
-            EmergencyManager.setContactPhone(rel, ph);
-            return new ChatResult("Saved " + rel.toUpperCase() + " emergency contact number (" + ph + ") into Jarvis Emergency Registry, Sir!", "jarvis_contact_saved", 1.0);
-        }
-
-        // Pattern 3: Remove Contact / Family Member (e.g. "girlfriend ah remove pannu", "family list la irunthu girlfriend ah remove pannu", "delete deepa")
-        if (rawTrimLower.contains("remove") || rawTrimLower.contains("delete") || rawTrimLower.contains("thooku") || rawTrimLower.contains("erase") || rawTrimLower.contains("clear")) {
-            if (rawTrimLower.contains("girlfriend") || rawTrimLower.contains("girlfrind") || rawTrimLower.contains("girl friend") || rawTrimLower.contains("gf") || rawTrimLower.contains("deepa") || rawTrimLower.contains("paithiyagari") || rawTrimLower.contains("lover")) {
-                EmergencyManager.removeContact("girlfriend");
-                EmergencyManager.removeContact("deepa");
-                EmergencyManager.removeContact("paithiyagari");
-                return new ChatResult("Mannikavum Boss, Girlfriend (Deepa) ippo ungaloda family member list and emergency contacts registry la irunthu permanently remove panniten. Ungaloda family list la ippo strictly 5 members mattum thaan irukaanga: Appa (Rajaram), Annan (Dinesh), Vinith Kumar, Aravind, Gayathri Manni.", "jarvis_contact_removed", 1.0);
+        // CONTACT MANAGEMENT: Show Contacts
+        if (rawTrimLower.equals("show contacts") || rawTrimLower.equals("list contacts")
+                || rawTrimLower.equals("show all contacts") || rawTrimLower.equals("contacts show")) {
+            ContactBook.ensureLoaded();
+            List<ContactBook.ContactEntry> all = ContactBook.getAllContacts();
+            StringBuilder sb = new StringBuilder("Jarvis Contacts (" + all.size() + "):\n");
+            for (ContactBook.ContactEntry c : all) {
+                sb.append("- ").append(ContactBook.capitalize(c.name)).append(": ").append(ContactBook.maskPhone(c.phone)).append("\n");
             }
-            Matcher removeMatcher = Pattern.compile("(?i)(?:remove|delete|thooku)\\s+(?:contact\\s+)?([a-zA-Z0-9_+]+)").matcher(rawTrimLower);
-            if (removeMatcher.find()) {
-                String target = removeMatcher.group(1).trim();
-                boolean removed = EmergencyManager.removeContact(target);
-                if (removed) {
-                    return new ChatResult("Removed " + target + " from emergency contacts, Sir.", "jarvis_contact_removed", 1.0);
+            return new ChatResult(sb.toString().trim(), "jarvis_contacts_show", 1.0);
+        }
+
+        // CONTACT MANAGEMENT: Save Contact (e.g. "save contact tester 9876500000", "save contact dad 9876500001")
+        if (rawTrimLower.startsWith("save contact ") || rawTrimLower.startsWith("save contact:")) {
+            String rest = message.trim().replaceFirst("(?i)^save\\s+contact\\s*:?\\s*", "").trim();
+            int lastSpace = rest.lastIndexOf(' ');
+            if (lastSpace != -1) {
+                String rawName = rest.substring(0, lastSpace).trim();
+                String rawPhone = rest.substring(lastSpace + 1).trim();
+
+                String normName = ContactBook.validateAndNormalizeName(rawName);
+                String normPhone = ContactBook.validateAndNormalizePhone(rawPhone);
+
+                if (normName == null || normPhone == null) {
+                    return new ChatResult("Invalid contact details, Boss. Please provide a valid name and 10-digit phone number.", "jarvis_contact_invalid", 1.0);
                 }
+
+                if (EmergencyManager.isProtectedFamilyName(normName)) {
+                    return new ChatResult(ContactBook.capitalize(normName) + " already exists, Boss. Remove it first.", "jarvis_contact_exists", 1.0);
+                }
+
+                if (ContactBook.hasContact(normName)) {
+                    return new ChatResult(ContactBook.capitalize(normName) + " already exists, Boss. Remove it first.", "jarvis_contact_exists", 1.0);
+                }
+
+                state.clearNonEmergencyPending();
+                state.pendingSaveContact = new SessionState.PendingSaveContact(normName, normPhone, clock.millis());
+                return new ChatResult("Save '" + ContactBook.capitalize(normName) + "' as " + ContactBook.maskPhone(normPhone) + "? Say yes.", "jarvis_contact_confirm", 1.0);
+            } else {
+                return new ChatResult("Invalid contact details, Boss. Please provide a valid name and 10-digit phone number.", "jarvis_contact_invalid", 1.0);
+            }
+        }
+
+        // CONTACT MANAGEMENT: Remove Contact (e.g. "remove contact tester", "remove contact dad")
+        if (rawTrimLower.startsWith("remove contact ") || rawTrimLower.startsWith("delete contact ")) {
+            String rawName = message.trim().replaceFirst("(?i)^(?:remove|delete)\\s+contact\\s*:?\\s*", "").trim();
+            if (EmergencyManager.isProtectedFamilyName(rawName)) {
+                return new ChatResult(ContactBook.capitalize(rawName) + " is a protected emergency contact and cannot be removed, Boss.", "jarvis_contact_protected", 1.0);
+            }
+            if (!ContactBook.hasContact(rawName)) {
+                return new ChatResult("I couldn't find '" + rawName + "' in your contacts, Boss.", "jarvis_whatsapp_unknown_contact", 1.0);
+            }
+            state.clearNonEmergencyPending();
+            state.pendingRemoveContact = new SessionState.PendingRemoveContact(rawName, clock.millis());
+            return new ChatResult("Remove '" + ContactBook.capitalize(rawName) + "'? Say yes.", "jarvis_contact_confirm_remove", 1.0);
+        }
+
+        // CONTACT MANAGEMENT: Import Contacts
+        if (rawTrimLower.equals("import contacts") || rawTrimLower.equals("import contact")
+                || rawTrimLower.equals("sync contacts") || rawTrimLower.equals("scan contacts")) {
+            int imported = ContactBook.scanDesktopAndDownloads();
+            if (imported == 0) {
+                return new ChatResult("No contacts found to import on Desktop or Downloads, Boss.", "jarvis_contacts_import", 1.0);
+            } else {
+                return new ChatResult("Successfully imported " + imported + " contacts, Boss.", "jarvis_contacts_import", 1.0);
             }
         }
 
@@ -1079,203 +1675,131 @@ public class ChatEngine {
                 && !rawTrimLower.contains("message") && !rawTrimLower.contains("sollu") && !rawTrimLower.contains("text");
 
         // PRIORITY ACTION 1: WhatsApp / Direct Messaging (Tamil, Tanglish & English)
-        boolean isMsgCommand = !isWhatsAppAppLaunch && (rawTrimLower.contains("whatsapp")
-                || rawTrimLower.contains("message")
-                || rawTrimLower.contains("msg")
-                || rawTrimLower.contains("text pannu")
-                || rawTrimLower.contains("text anupu")
-                || (rawTrimLower.contains("send") && (rawTrimLower.contains("to ") || rawTrimLower.contains("ku") || rawTrimLower.contains("gu") || rawTrimLower.contains("message") || rawTrimLower.contains("msg") || rawTrimLower.contains("text")))
-                || rawTrimLower.contains("anupu")
-                || rawTrimLower.contains("kedu sollu")
-                || rawTrimLower.contains("kettu sollu")
-                || rawTrimLower.contains("kettu paaru")
-                || rawTrimLower.contains("மெசேஜ்")
-                || rawTrimLower.contains("அனுப்பு")
-                || rawTrimLower.contains("செய்தி"));
+        boolean isMsgQuestion = rawTrimLower.matches("(?i)^(?:what\\s+is|how\\s+to|meaning\\s+of|why\\s+is)\\s+.*whatsapp.*");
+        boolean isBareWhatsApp = rawTrimLower.equals("whatsapp");
 
-        if (isMsgCommand) {
-            String target = "";
+        if (!isMsgQuestion && !isBareWhatsApp) {
+            String target = null;
             String rawMsg = "";
 
-            String cleanedInput = rawTrimLower
-                    .replaceAll("(?i)^(?:jarvis\\s+|dei\\s+|please\\s+)+", "")
-                    .trim();
+            // Check family broadcast
+            Matcher famM = Pattern.compile("(?i)^(?:open\\s+whatsapp\\s+(?:and\\s+)?)?(?:message|msg|text|send\\s+(?:(?:a\\s+)?(?:whatsapp\\s+)?(?:message|msg|text)\\s+)?(?:to\\s+)?)\\s*(?:my\\s+family|family\\s+members|family|all\\s+family\\s+members)\\s*(.*)$").matcher(rawTrimLower);
+            if (famM.find()) {
+                target = "my family";
+                rawMsg = famM.group(1).trim().replaceAll("^(?:saying\\s+|that\\s+|:\\s*)+", "").trim();
+            }
 
-            // STEP 1: English Pattern with "to" (e.g. "send Hi message to my family members", "send Hi to my family members", "send a message to Mom saying I will be late")
-            Pattern sendToPattern = Pattern.compile("(?i)^(?:open\\s+whatsapp\\s+(?:and\\s+)?)?(?:whatsapp\\s+)?(?:send|text|message|msg)\\s+(.+?)\\s+to\\s+(.+)$");
-            Matcher stm = sendToPattern.matcher(cleanedInput);
-            if (stm.find()) {
-                String beforeTo = stm.group(1).trim();
-                String afterTo = stm.group(2).trim();
+            // Pattern 1: send [whatsapp|message|msg|text] to <target>[punctuation/quotes] [<msg>]
+            if (target == null) {
+                Matcher m1 = Pattern.compile("(?i)^(?:open\\s+whatsapp\\s+(?:and\\s+)?)?send\\s+(?:(?:a\\s+)?(?:whatsapp|message|msg|text)\\s+)?to\\s+([a-zA-Z0-9_]+)(.*)$").matcher(rawTrimLower);
+                if (m1.find()) {
+                    target = m1.group(1).trim();
+                    rawMsg = m1.group(2).trim();
+                }
+            }
 
-                boolean isBoilerplate = beforeTo.matches("(?i)^(?:a\\s+)?(?:whatsapp\\s+)?(?:message|msg|text)$")
-                        || beforeTo.matches("(?i)^(?:a\\s+)?whatsapp$")
-                        || beforeTo.isEmpty();
+            // Pattern 2: message|text|msg <target> [<msg>]
+            if (target == null) {
+                Matcher m2 = Pattern.compile("(?i)^(?:message|text|msg)\\s+([a-zA-Z0-9_]+)(.*)$").matcher(rawTrimLower);
+                if (m2.find()) {
+                    target = m2.group(1).trim();
+                    rawMsg = m2.group(2).trim();
+                }
+            }
 
-                if (isBoilerplate) {
-                    Matcher sayingM = Pattern.compile("(?i)^(.+?)(?:\\s+(?:saying|that)|\\s*:\\s*|\\s+that\\s+)(.+)$").matcher(afterTo);
-                    if (sayingM.find()) {
-                        target = sayingM.group(1).trim();
-                        rawMsg = sayingM.group(2).trim();
+            // Pattern 3: Tanglish: <target> ku whatsapp pannu <msg>
+            if (target == null) {
+                Matcher m3 = Pattern.compile("(?i)^([a-zA-Z0-9_]+)\\s*(?:kku|ku|ukku|gu)\\s+(?:whatsapp\\s+pannu|whatsapp\\s+anupu|whatsapp\\s+send\\s+pannu|message\\s+pannu|msg\\s+pannu|text\\s+pannu|anupu|send\\s+pannu)(?:\\s+(.*))?$").matcher(rawTrimLower);
+                if (m3.find()) {
+                    target = m3.group(1).trim();
+                    rawMsg = m3.group(2) != null ? m3.group(2).trim() : "";
+                }
+            }
+
+            if (target != null && !target.isEmpty()) {
+                if (actions.isScreenLocked()) {
+                    return new ChatResult("Laptop is locked, Boss, unlock first.", "jarvis_whatsapp_locked", 1.0);
+                }
+
+                // Reject unknown generic aliases
+                if (target.equalsIgnoreCase("nobody") || target.equalsIgnoreCase("everyone") || (target.equalsIgnoreCase("all") && !target.contains("family"))) {
+                    return new ChatResult("I couldn't find '" + target + "' in your contacts, Boss.", "jarvis_whatsapp_unknown_contact", 1.0);
+                }
+
+                // Reject raw digits
+                if (target.replaceAll("[^0-9]", "").length() >= 7 || target.matches(".*\\d{3,}.*")) {
+                    return new ChatResult("Direct phone numbers are not allowed, please use contact name, Boss.", "jarvis_whatsapp_unknown_contact", 1.0);
+                }
+
+                // Family broadcast
+                if (isFamilyBroadcastTarget(target)) {
+                    EmergencyManager.ensureLoaded();
+                    List<String> familyPhones = new ArrayList<>();
+                    for (EmergencyManager.Contact c : EmergencyManager.getContacts()) {
+                        if (c.phone != null && !c.phone.isBlank()) familyPhones.add(c.phone);
+                    }
+
+                    if (rawMsg.isBlank()) {
+                        state.clearNonEmergencyPending();
+                        state.pendingAwaitingContent = new PendingAwaitingContent(null, "all family members", clock.millis(), true, familyPhones);
+                        return new ChatResult("What message should I send to all family members?, Boss.", "jarvis_whatsapp_awaiting_content", 1.0);
                     } else {
-                        target = afterTo;
-                        rawMsg = "";
+                        state.clearNonEmergencyPending();
+                        state.pendingWhatsApp = new PendingWhatsApp(null, "all family members", rawMsg, clock.millis(), true, familyPhones);
+                        return new ChatResult("Send '" + rawMsg + "' to all family members? Say yes.", "jarvis_whatsapp_family_broadcast_confirm", 1.0);
+                    }
+                }
+
+                // Emergency / family contact alias
+                String mappedPhone = EmergencyManager.findPhoneFor(target);
+                if (mappedPhone != null && !mappedPhone.isBlank()) {
+                    String displayName = EmergencyManager.findNameForPhone(mappedPhone);
+                    if (displayName == null || displayName.isBlank()) displayName = target;
+
+                    if (rawMsg.isBlank()) {
+                        state.clearNonEmergencyPending();
+                        state.pendingAwaitingContent = new PendingAwaitingContent(mappedPhone, displayName, clock.millis());
+                        return new ChatResult("What message should I send to " + displayName + "?, Boss.", "jarvis_whatsapp_awaiting_content", 1.0);
+                    } else {
+                        state.clearNonEmergencyPending();
+                        state.pendingWhatsApp = new PendingWhatsApp(mappedPhone, displayName, rawMsg, clock.millis(), false, null);
+                        if (SecretFilter.containsSecret(rawMsg)) {
+                            return new ChatResult("Warning: message contains sensitive data. Send '" + SecretFilter.mask(rawMsg) + "' to " + displayName + " (" + maskNumber(mappedPhone) + ")? Say yes.", "jarvis_whatsapp_confirm", 1.0);
+                        }
+                        return new ChatResult("Send '" + rawMsg + "' to " + displayName + " (" + maskNumber(mappedPhone) + ")? Say yes.", "jarvis_whatsapp_confirm", 1.0);
+                    }
+                }
+
+                // ContactBook search
+                List<ContactBook.ContactEntry> matches = ContactBook.searchContacts(target, 5);
+                if (matches.isEmpty()) {
+                    return new ChatResult("I couldn't find '" + target + "' in your contacts, Boss.", "jarvis_whatsapp_unknown_contact", 1.0);
+                } else if (matches.size() == 1) {
+                    ContactBook.ContactEntry single = matches.get(0);
+                    if (rawMsg.isBlank()) {
+                        state.clearNonEmergencyPending();
+                        state.pendingAwaitingContent = new PendingAwaitingContent(single.phone, single.name, clock.millis());
+                        return new ChatResult("What message should I send to " + single.name + "?, Boss.", "jarvis_whatsapp_awaiting_content", 1.0);
+                    } else {
+                        state.clearNonEmergencyPending();
+                        state.pendingWhatsApp = new PendingWhatsApp(single.phone, single.name, rawMsg, clock.millis(), false, null);
+                        if (SecretFilter.containsSecret(rawMsg)) {
+                            return new ChatResult("Warning: message contains sensitive data. Send '" + SecretFilter.mask(rawMsg) + "' to " + single.name + " (" + maskNumber(single.phone) + ")? Say yes.", "jarvis_whatsapp_confirm", 1.0);
+                        }
+                        return new ChatResult("Send '" + rawMsg + "' to " + single.name + " (" + maskNumber(single.phone) + ")? Say yes.", "jarvis_whatsapp_confirm", 1.0);
                     }
                 } else {
-                    rawMsg = beforeTo.replaceAll("(?i)\\s+(?:message|msg|text)$", "").trim();
-                    target = afterTo;
-                }
-            }
-
-            // STEP 2: English Pattern: "send [target] a message saying [msg]" or "send [a] message to [target]"
-            if (target.isEmpty() || target.equalsIgnoreCase("whatsapp") || target.equalsIgnoreCase("open") || target.equalsIgnoreCase("panni")) {
-                Matcher em = Pattern.compile("(?i)(?:open\\s+whatsapp\\s+(?:and\\s+)?)?(?:send|text)\\s+(?:a\\s+)?(?:whatsapp\\s+)?(?:message\\s+|msg\\s+|text\\s+)?(?:to\\s+)?(?:my\\s+)?([a-zA-Z0-9_+\\u0B80-\\u0BFA\\s]+?)(?:(?:\\s+(?:saying|that)|\\s*:\\s*)(.*))?$").matcher(cleanedInput);
-                if (em.find()) {
-                    String candTarget = em.group(1).trim();
-                    if (!candTarget.equalsIgnoreCase("whatsapp") && !candTarget.equalsIgnoreCase("open") && !candTarget.equalsIgnoreCase("panni") && !candTarget.equalsIgnoreCase("message") && !candTarget.equalsIgnoreCase("msg")) {
-                        target = candTarget;
-                        rawMsg = em.group(2) != null ? em.group(2).trim() : "";
+                    state.clearNonEmergencyPending();
+                    state.pendingContactChoice = new PendingContactChoice(target, matches, rawMsg, clock.millis());
+                    StringBuilder sb = new StringBuilder("Found ").append(matches.size()).append(" contacts matching '").append(target).append("', Boss:\n");
+                    for (int i = 0; i < matches.size(); i++) {
+                        ContactBook.ContactEntry e = matches.get(i);
+                        sb.append(i + 1).append(". ").append(e.name).append(" (").append(maskNumber(e.phone)).append(")\n");
                     }
+                    sb.append("Which one would you like to send this message to? Say 1 or 2, or cancel.");
+                    return new ChatResult(sb.toString().trim(), "jarvis_whatsapp_choice", 1.0);
                 }
             }
-
-            // STEP 3: Tamil / Tanglish Pattern with 'ku'/'gu'
-            if (target.isEmpty() || target.equalsIgnoreCase("whatsapp") || target.equalsIgnoreCase("open") || target.equalsIgnoreCase("panni")) {
-                Matcher tm1 = Pattern.compile("(?i)(?:whatsapp\\s+open\\s+panni|open\\s+whatsapp|whatsapp\\s+la|whatsapp)?.*?(?:ennoda\\s+|en\\s+|my\\s+)?([a-zA-Z0-9_+\\u0B80-\\u0BFA\\s]+?)\\s*(?:kku|ku|ukku|gu|kitta|kita|kaga|க்கு|கு|வுக்கு|கிட்ட)\\s*(?:oru\\s+)?(.*?)(?:\\s*(?:nu|என்று|னு))?(?:\\s*(?:msg|message|text|மெசேஜ்|செய்தி))?\\s*(?:send\\s+pannu|send\\s+panna|send\\s+pannidu|anupu|anupuda|podu|sonnan|send|kedu\\s+sollu|kettu\\s+sollu|kedu|sollu|அனுப்பு|பண்ணு|போடு)?$").matcher(rawTrimLower);
-                if (tm1.find()) {
-                    String candTarget = tm1.group(1).trim();
-                    if (!candTarget.equalsIgnoreCase("whatsapp") && !candTarget.equalsIgnoreCase("open") && !candTarget.equalsIgnoreCase("panni")) {
-                        target = candTarget;
-                        rawMsg = tm1.group(2) != null ? tm1.group(2).trim() : "";
-                    }
-                }
-            }
-
-            // STEP 4: Tamil / Tanglish reversed pattern: "whatsapp open panni [msg] [brother ku] anupu"
-            if (target.isEmpty() || target.equalsIgnoreCase("whatsapp") || target.equalsIgnoreCase("open") || target.equalsIgnoreCase("panni")) {
-                Matcher tm2 = Pattern.compile("(?i)(?:oru\\s+)?(.*?)\\s*(?:nu\\s+|என்று\\s+)?(?:msg|message|text|மெசேஜ்)?\\s*(?:ennoda\\s+|en\\s+|my\\s+)?([a-zA-Z0-9_+\\u0B80-\\u0BFA\\s]+?)\\s*(?:kku|ku|ukku|gu|kitta|kita|க்கு|கு|வுக்கு|கிட்ட)\\s*(?:send\\s+pannu|anupu|podu|அனுப்பு)?$").matcher(rawTrimLower);
-                if (tm2.find()) {
-                    String candTarget = tm2.group(2).trim();
-                    if (!candTarget.equalsIgnoreCase("whatsapp") && !candTarget.equalsIgnoreCase("open") && !candTarget.equalsIgnoreCase("panni")) {
-                        target = candTarget;
-                        rawMsg = tm2.group(1).trim();
-                    }
-                }
-            }
-
-            // STEP 5: Known keys check (Family only: Dad, Brothers, Sister-in-law)
-            if (target.isEmpty() || target.equalsIgnoreCase("whatsapp") || target.equalsIgnoreCase("open") || target.equalsIgnoreCase("panni")) {
-                String[] knownKeys = {
-                    "family members", "family", "kudumbam", "ellarukum", "ellarukkum",
-                    "dinesh", "annan", "அண்ணன்", "தினேஷ்",
-                    "vinith", "வினீத்",
-                    "aravind", "அரவிந்த்",
-                    "gayathri", "manni", "மன்னி",
-                    "rajaram", "dad", "appa", "அப்பா",
-                    "mom", "amma", "அம்மா",
-                    "brother"
-                };
-
-                for (String key : knownKeys) {
-                    Pattern p = Pattern.compile("(?i)(?:^|\\s|,)(?:my\\s+|ennoda\\s+|en\\s+)?" + Pattern.quote(key) + "(?:\\s*(?:ku|kku|ukku|gu|kitta|kita|kaga))?(?:\\s|$)");
-                    if (p.matcher(rawTrimLower).find()) {
-                        target = key;
-                        Pattern stripPat = Pattern.compile("(?i)^(?:.*?)(?:" + Pattern.quote(key) + ")(?:\\s*(?:ku|kku|ukku|gu|kitta|kita|kaga))?\\s*");
-                        rawMsg = rawTrimLower.replaceFirst(stripPat.pattern(), "").trim();
-                        break;
-                    }
-                }
-            }
-
-            // Fallback token extraction if target is still empty
-            if (target.isEmpty() || target.equalsIgnoreCase("whatsapp") || target.equalsIgnoreCase("open") || target.equalsIgnoreCase("panni")) {
-                String cleaned = rawTrimLower
-                        .replaceAll("(?i)^(?:jarvis\\s+|dei\\s+)?(?:please\\s+)?(?:whatsapp\\s+open\\s+panni\\s+|open\\s+whatsapp\\s+(?:and\\s+)?|whatsapp\\s+la\\s+|whatsapp\\s+)?(?:send\\s+)?(?:message\\s+|msg\\s+)?(?:to\\s+)?(?:ennoda\\s+|en\\s+|my\\s+)?", "")
-                        .trim();
-                int spaceIdx = cleaned.indexOf(' ');
-                if (spaceIdx > 0) {
-                    target = cleaned.substring(0, spaceIdx).replaceAll("(?i)(?:kku|ku|ukku|gu)$", "").trim();
-                    rawMsg = cleaned.substring(spaceIdx + 1).trim();
-                } else {
-                    target = cleaned.replaceAll("(?i)(?:kku|ku|ukku|gu)$", "").trim();
-                    rawMsg = "";
-                }
-            }
-
-            // Target cleanup
-            target = target.replaceAll("(?i)^(?:my|ennoda|en|all|our)\\s+", "").trim();
-            target = target.replaceAll("(?i)(?:kku|ku|ukku|gu|kaga|kitta|kita|க்கு|கு|வுக்கு|கிட்ட)$", "").trim();
-            if (target.isEmpty()) {
-                target = "rajaram";
-            }
-
-            // 0. FAMILY BROADCAST HANDLER
-            if (isFamilyBroadcastTarget(target)) {
-                if (isIntentOnlyMessage(rawMsg)) {
-                    pendingMessage = new PendingMessage("family", "Family Members (அனைத்து குடும்பத்தினருக்கும்)", clock.millis());
-                    String promptUser = "கண்டிப்பா பாஸ்! Family members எல்லாருக்கும் என்ன மெசேஜ் அனுப்பணும்? சொல்லுங்க, உடனே அனுப்பிடுறேன்!\n(Sure Sir! What message should I send to all family members?)";
-                    return new ChatResult(promptUser, "jarvis_whatsapp_awaiting_content", 1.0);
-                }
-
-                String msgContent = cleanAndPoliteTransformMessage(rawMsg, "family");
-                if (msgContent.isEmpty()) {
-                    msgContent = "Hi from Julie!";
-                }
-                String broadcastLog = EmergencyManager.broadcastFamilyMessage(msgContent);
-                return new ChatResult(broadcastLog, "jarvis_whatsapp_family_broadcast", 1.0);
-            }
-
-            // Resolve target friendly display name and phone number
-            String mappedPhone = EmergencyManager.findPhoneFor(target);
-            String displayName = (mappedPhone != null) ? EmergencyManager.findNameForPhone(mappedPhone) : target;
-            if (displayName == null) displayName = target;
-
-            // Check if user ONLY expressed an intent without providing the message content
-            // e.g. "avaluku oru msg send pannanum" or "deepa ku message anupanum"
-            if (isIntentOnlyMessage(rawMsg)) {
-                pendingMessage = new PendingMessage(target, displayName, clock.millis());
-                String promptUser = "கண்டிப்பா பாஸ்! " + displayName + "-க்கு என்ன மெசேஜ் அனுப்பணும்? சொல்லுங்க, உடனே அனுப்பிடுறேன்!\n(Sure Sir! What message should I send to " + displayName + "?)";
-                return new ChatResult(promptUser, "jarvis_whatsapp_awaiting_content", 1.0);
-            }
-
-            // Clean message and apply polite indirect-to-direct conversions
-            String msgContent = cleanAndPoliteTransformMessage(rawMsg, target);
-            if (msgContent.isEmpty()) {
-                msgContent = "Hi from Julie!";
-            }
-
-            // 1. Direct Emergency / Family Member match (Deepa, Dinesh, Vinith, Aravind, Manni, Dad, Mom, etc.)
-            if (mappedPhone != null && !mappedPhone.isBlank()) {
-                return new ChatResult(actions.sendWhatsApp(mappedPhone, msgContent), "jarvis_whatsapp", 1.0);
-            }
-
-            // 2. Direct Phone Number check
-            String rawPhoneOnly = target.replaceAll("[^0-9+]", "");
-            if (rawPhoneOnly.length() >= 7) {
-                return new ChatResult(actions.sendWhatsApp(rawPhoneOnly, msgContent), "jarvis_whatsapp", 1.0);
-            }
-
-            // 3. Search Contacts in Phonebook
-            List<ContactBook.ContactEntry> matches = ContactBook.searchContacts(target, 5);
-            if (matches.size() == 1) {
-                ContactBook.ContactEntry single = matches.get(0);
-                actions.sendWhatsApp(single.phone, msgContent);
-                return new ChatResult("Sending WhatsApp message to " + single.name + " (" + single.phone + "): \"" + msgContent + "\", Sir!", "jarvis_whatsapp", 1.0);
-            } else if (matches.size() > 1) {
-                // Multiple contacts found! Ask user to choose which one
-                pendingContactChoice = new PendingContactChoice(target, matches, msgContent, clock.millis());
-                StringBuilder sb = new StringBuilder();
-                sb.append("Found ").append(matches.size()).append(" contacts matching '").append(target).append("', Sir!\n");
-                sb.append("Which one would you like to send this message to?\n\n");
-                for (int i = 0; i < matches.size(); i++) {
-                    ContactBook.ContactEntry entry = matches.get(i);
-                    sb.append(i + 1).append(". ").append(entry.name).append(" (").append(entry.phone).append(")\n");
-                }
-                sb.append("\nPlease reply with the number (1-").append(matches.size()).append(") or type 'cancel'.");
-                return new ChatResult(sb.toString(), "jarvis_whatsapp_choose", 1.0);
-            }
-
-            return new ChatResult(actions.sendWhatsApp(target, msgContent), "jarvis_whatsapp", 1.0);
         }
 
         // PRIORITY ACTION 1.9: Pause / Stop Media & Songs (English & Tamil)
@@ -1339,11 +1863,7 @@ if (isStopMedia) {
             return new ChatResult(actions.handleUnlockRequest(null), "jarvis_unlock", 1.0);
         }
 
-        // PRIORITY ACTION: PIN Entry (e.g. "0509", "pin 0509")
-        if (rawTrimLower.matches("^\\d{4,8}$") || rawTrimLower.matches("^(?:pin|password|passcode)\\s*[:=]?\\s*\\d{4,8}$")) {
-            String pinOnly = rawTrimLower.replaceAll("\\D+", "");
-            return new ChatResult(actions.handleUnlockRequest(pinOnly), "jarvis_unlock_pin", 1.0);
-        }
+// Legacy PIN Entry replaced by step-up PinStore logic above
 
         // PRIORITY ACTION: Lock Workstation (English & Tamil)
 boolean isLockCommand = DangerGuard.isExplicit("lock", message);
@@ -1422,7 +1942,7 @@ if (isRestartCommand) {
         }
 
         // PRIORITY ACTION: Authorize / Trust user access (silences surveillance)
-        boolean isAuthorizeAccess = rawTrimLower.contains("access pannikalam")
+        boolean isSurveillanceTrust = rawTrimLower.contains("access pannikalam")
                 || rawTrimLower.contains("use pannikalam")
                 || rawTrimLower.contains("access pannatum")
                 || rawTrimLower.contains("use pannatum")
@@ -1435,7 +1955,7 @@ if (isRestartCommand) {
                 || rawTrimLower.contains("surveillance off")
                 || rawTrimLower.equals("/allow")
                 || rawTrimLower.equals("/trust");
-        if (isAuthorizeAccess) {
+        if (isSurveillanceTrust) {
             return new ChatResult(actions.authorizeAccess(), "jarvis_authorize_access", 1.0);
         }
 
@@ -1624,7 +2144,8 @@ if (isRestartCommand) {
                 || rawTrimLower.equals("kill all")
                 || rawTrimLower.equals("terminate all"));
         if (isCloseAll) {
-            this.pendingCloseAllTimestamp = clock.millis();
+            state.clearNonEmergencyPending();
+            state.pendingCloseAllTimestamp = clock.millis();
             return new ChatResult("Close all apps? Unsaved work will be lost. Say 'confirm' to proceed.", "jarvis_close_all", 1.0);
         }
 
@@ -1711,6 +2232,10 @@ if (isRestartCommand) {
             return new ChatResult("Video edit planned: " + plan.outputFile.getName() + ", Boss.", "jarvis_video_edit", 1.0);
         }
 
+        if (rawTrimLower.startsWith("how do you say") || rawTrimLower.startsWith("how to say") || rawTrimLower.startsWith("how would you say")) {
+            return new ChatResult(fallbackResponse, "fallback", 0.0);
+        }
+
         String normalized = message.toLowerCase().replaceAll("[^a-z0-9\\s]", "").trim();
         if (normalized.isEmpty()) {
             return new ChatResult(fallbackResponse, "fallback", 0.0);
@@ -1743,6 +2268,17 @@ if (isRestartCommand) {
         int wordCount = Math.max(1, normalized.split("\\s+").length);
         double confidence = Math.min(1.0, bestScore / wordCount);
         confidence = Math.round(confidence * 100.0) / 100.0;
+
+        if ("greeting".equals(bestIntent.name)) {
+            if ("ta".equals(state.preferredLanguage)) {
+                return new ChatResult("Vanakkam Boss! Ungalukku eppadi udhava mudiyum?", "greeting", 1.0);
+            } else if ("hi".equals(state.preferredLanguage)) {
+                return new ChatResult("Namaste Boss! Main aapki kya madad kar sakta hoon?", "greeting", 1.0);
+            } else if ("kn".equals(state.preferredLanguage)) {
+                return new ChatResult("Namaskara Boss! Naanu nimage hege sahayamaadali?", "greeting", 1.0);
+            }
+        }
+
         return new ChatResult(formatDynamicResponse(bestIntent.pickResponse(), message), bestIntent.name, confidence);
     }
 

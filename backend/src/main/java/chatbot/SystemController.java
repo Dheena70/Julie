@@ -1696,6 +1696,17 @@ public class SystemController {
      * and automatically presses ENTER across multiple stages so the message is
      * dispatched autonomously instead of sitting typed in the compose box!
      */
+    /**
+     * Builds and URL-encodes a whatsapp://send protocol URI safely.
+     * Ensures spaces are %20 and special characters / newlines are encoded.
+     */
+    public static String buildWhatsAppUri(String cleanPhone, String message) {
+        if (cleanPhone == null) cleanPhone = "";
+        if (message == null) message = "";
+        String encodedMsg = URLEncoder.encode(message, StandardCharsets.UTF_8).replace("+", "%20");
+        return "whatsapp://send?phone=" + cleanPhone + "&text=" + encodedMsg;
+    }
+
     public static String sendWhatsApp(String target, String message) {
         if (message == null || message.isBlank()) {
             return "Please specify the message content to send, Sir.";
@@ -1725,10 +1736,9 @@ public class SystemController {
                 if (cleanPhone.length() >= 7) {
                     // Set clipboard text as immediate safety fallback
                     setClipboardText(cleanMessage);
-                    String encodedMsg = URLEncoder.encode(cleanMessage, StandardCharsets.UTF_8).replace("+", "%20");
 
                     // 1. Launch protocol URI directly via Windows Shell
-                    String protocolUri = "whatsapp://send?phone=" + cleanPhone + "&text=" + encodedMsg;
+                    String protocolUri = buildWhatsAppUri(cleanPhone, cleanMessage);
                     if (UriGuard.isAllowed(protocolUri)) {
                         ShellRunner.spawn(List.of("rundll32.exe", "url.dll,FileProtocolHandler", protocolUri));
                     }

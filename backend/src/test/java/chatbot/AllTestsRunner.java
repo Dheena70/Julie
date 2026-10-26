@@ -49,6 +49,16 @@ public class AllTestsRunner {
             "chatbot.TimeParserTest",
             "chatbot.TimerRegistryTest",
             "chatbot.VideoEditPlannerTest",
+            "chatbot.PendingSendTest",
+            "chatbot.PinLockoutTest",
+            "chatbot.PinStoreTest",
+            "chatbot.SecretFilterTest",
+            "chatbot.AiOutgoingMaskTest",
+            "chatbot.EmergencyRaceTest",
+            "chatbot.EmergencyPartialFailureTest",
+            "chatbot.WhatsAppEncoderTest",
+            "chatbot.SessionTtlTest",
+            "chatbot.PinLeakTest",
             "chatbot.GoldenExtraTest"
         };
 
@@ -98,6 +108,8 @@ public class AllTestsRunner {
         try {
             List<String> cmd = new ArrayList<>();
             cmd.add("java");
+            cmd.add("-Xms16m");
+            cmd.add("-Xmx256m");
             if (extraJvmArg != null && !extraJvmArg.isEmpty()) {
                 cmd.add(extraJvmArg);
             }

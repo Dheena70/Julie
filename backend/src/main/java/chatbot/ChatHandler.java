@@ -133,7 +133,9 @@ public class ChatHandler implements HttpHandler {
                 return;
             }
 
-            ChatEngine.ChatResult result = engine != null ? engine.getResponse(message) : new ChatEngine.ChatResult("Hello, Sir.", "greeting", 1.0);
+            boolean isVoiceInput = body.contains("\"clientSpoken\":true") || body.contains("\"clientSpoken\": true")
+                    || body.contains("\"isVoice\":true") || body.contains("\"isVoice\": true");
+            ChatEngine.ChatResult result = engine != null ? engine.getResponse(message, sessionId, isVoiceInput) : new ChatEngine.ChatResult("Hello, Sir.", "greeting", 1.0);
             String reply = result.reply;
             String intent = isWebcamRequest ? "vision_webcam" : (isVisionRequest ? "vision_screen" : result.intent);
 
@@ -394,7 +396,7 @@ public class ChatHandler implements HttpHandler {
                 return ReminderManager.getInstance().cancelAll();
             }
 
-            ChatEngine.ChatResult result = engine != null ? engine.getResponse(message) : new ChatEngine.ChatResult("Hello, Sir.", "greeting", 1.0);
+            ChatEngine.ChatResult result = engine != null ? engine.getResponse(message, sessionId) : new ChatEngine.ChatResult("Hello, Sir.", "greeting", 1.0);
             String reply = result.reply;
             String intent = result.intent;
 
@@ -426,12 +428,31 @@ public class ChatHandler implements HttpHandler {
     }
 
     public static void recordTurn(String sessionId, String userMessage, String botReply) {
+        String safeUser = chatbot.system.SecretFilter.mask(userMessage);
+        String safeBot = chatbot.system.SecretFilter.mask(botReply);
         Deque<AiClient.Turn> history = sessionHistory.computeIfAbsent(sessionId, k -> new ArrayDeque<>());
         synchronized (history) {
-            history.addLast(new AiClient.Turn("user", userMessage));
-            history.addLast(new AiClient.Turn("model", botReply));
+            history.addLast(new AiClient.Turn("user", safeUser));
+            history.addLast(new AiClient.Turn("model", safeBot));
             while (history.size() > MAX_HISTORY_TURNS) {
                 history.removeFirst();
+            }
+        }
+    }
+
+    public static List<AiClient.Turn> getHistory(String sessionId) {
+        Deque<AiClient.Turn> history = sessionHistory.get(sessionId);
+        if (history == null) return List.of();
+        synchronized (history) {
+            return List.copyOf(history);
+        }
+    }
+
+    public static void clearHistory(String sessionId) {
+        Deque<AiClient.Turn> history = sessionHistory.get(sessionId);
+        if (history != null) {
+            synchronized (history) {
+                history.clear();
             }
         }
     }
@@ -641,7 +662,24 @@ public class ChatHandler implements HttpHandler {
                 String[] waParts = param.split("\\|", 2);
                 String waTarget = waParts[0].trim();
                 String waMsg = waParts.length > 1 ? waParts[1].trim() : "";
-                executionResult = SystemController.sendWhatsApp(waTarget, waMsg);
+                if (waTarget.replaceAll("[^0-9]", "").length() >= 7 || waTarget.matches(".*\\d{3,}.*")) {
+                    executionResult = "Direct phone numbers are not permitted, Boss.";
+                    actionName = "Security Check Rejected";
+                    break;
+                }
+                String resolvedPhone = EmergencyManager.findPhoneFor(waTarget);
+                if (resolvedPhone == null || resolvedPhone.isBlank()) {
+                    List<ContactBook.ContactEntry> matches = ContactBook.searchContacts(waTarget, 2);
+                    if (matches.size() == 1) {
+                        resolvedPhone = matches.get(0).phone;
+                    }
+                }
+                if (resolvedPhone == null || resolvedPhone.isBlank()) {
+                    executionResult = "Unknown recipient '" + waTarget + "', Boss.";
+                    actionName = "Security Check Rejected";
+                    break;
+                }
+                executionResult = SystemController.sendWhatsApp(resolvedPhone, waMsg);
                 actionName = "WhatsApp Message Sent";
                 break;
             case "video_edit":
