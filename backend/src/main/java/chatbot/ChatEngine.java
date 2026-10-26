@@ -1,6 +1,10 @@
 package chatbot;
 
+import chatbot.chat.ChatContext;
 import chatbot.chat.ConversationState;
+import chatbot.chat.IntentHandler;
+import java.util.Collections;
+import java.util.Optional;
 import chatbot.chat.ConversationState.SessionState;
 import chatbot.chat.ConversationState.PendingEmergency;
 import chatbot.chat.ConversationState.PendingWhatsApp;
@@ -26,6 +30,7 @@ import chatbot.system.RealSystemActions;
 import java.time.Clock;
 import chatbot.system.DangerGuard;
 import chatbot.system.AppResolver;
+import java.util.Collections;
 import java.util.Optional;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -365,6 +370,18 @@ public class ChatEngine {
         return getResponse(message, sessionId, false);
     }
 
+    private final List<IntentHandler> handlers = new ArrayList<>();
+
+    public void registerHandler(IntentHandler handler) {
+        if (handler != null) {
+            this.handlers.add(handler);
+        }
+    }
+
+    public List<IntentHandler> getHandlers() {
+        return Collections.unmodifiableList(handlers);
+    }
+
     public ChatResult getResponse(String message, String sessionId, boolean isVoiceOrigin) {
         try {
             return getResponseInternal(message, sessionId, isVoiceOrigin);
@@ -375,6 +392,29 @@ public class ChatEngine {
     }
 
     private ChatResult getResponseInternal(String message, String sessionId, boolean isVoiceOrigin) {
+        final String currentSessionId = (sessionId != null && !sessionId.isBlank()) ? sessionId.trim() : "default";
+        SessionState state = getSessionState(currentSessionId);
+        ChatContext ctx = ChatContext.of(message, currentSessionId, isVoiceOrigin, state, clock, actions);
+
+        for (IntentHandler handler : handlers) {
+            Optional<ChatResult> res = handler.tryHandle(ctx);
+            if (res.isPresent()) {
+                return res.get();
+            }
+        }
+
+        return legacyGetResponse(message, sessionId, isVoiceOrigin);
+    }
+
+    public ChatResult legacyGetResponse(String message) {
+        return legacyGetResponse(message, "default", false);
+    }
+
+    public ChatResult legacyGetResponse(String message, String sessionId) {
+        return legacyGetResponse(message, sessionId, false);
+    }
+
+    public ChatResult legacyGetResponse(String message, String sessionId, boolean isVoiceOrigin) {
         final String currentSessionId = (sessionId != null && !sessionId.isBlank()) ? sessionId.trim() : "default";
         SessionState state = getSessionState(currentSessionId);
         // 0. Pending Emergency SOS Countdown and Confirmation

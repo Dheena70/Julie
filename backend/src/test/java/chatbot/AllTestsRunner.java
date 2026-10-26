@@ -60,6 +60,7 @@ public class AllTestsRunner {
             "chatbot.SessionTtlTest",
             "chatbot.PinLeakTest",
             "chatbot.PendingSosMatrixTest",
+            "chatbot.ChatEngineDifferentialTest",
             "chatbot.GoldenExtraTest"
         };
 

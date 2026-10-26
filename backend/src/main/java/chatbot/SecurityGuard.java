@@ -221,6 +221,13 @@ public class SecurityGuard {
         return true;
     }
 
+    public void resetForTest() {
+        pendingActions.clear();
+        synchronized (auditLogs) {
+            auditLogs.clear();
+        }
+    }
+
     public List<PendingAction> getPendingActions() {
         cleanExpiredActions();
         return new ArrayList<>(pendingActions.values());
