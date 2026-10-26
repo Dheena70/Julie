@@ -7,6 +7,9 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.Comparator;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -163,19 +166,153 @@ public class ChatEngine {
     }
 
     public static class SessionState {
+        public volatile long lastAccessedTime = 0L;
         public PendingEmergency pendingEmergency = null;
         public PendingWhatsApp pendingWhatsApp = null;
         public PendingAwaitingContent pendingAwaitingContent = null;
         public PendingContactChoice pendingContactChoice = null;
         public String pendingSlot = null;
         public long pendingCloseAllTimestamp = 0L;
+        public String pendingNameCandidate = null;
+        public boolean pendingForgetAllConfirmation = false;
+
+        public SessionState() {
+            this.lastAccessedTime = System.currentTimeMillis();
+        }
+
+        public SessionState(long timestamp) {
+            this.lastAccessedTime = timestamp;
+        }
+
+        public void clearNonEmergencyPending() {
+            this.pendingWhatsApp = null;
+            this.pendingAwaitingContent = null;
+            this.pendingContactChoice = null;
+            this.pendingSlot = null;
+            this.pendingCloseAllTimestamp = 0L;
+            this.pendingNameCandidate = null;
+            this.pendingForgetAllConfirmation = false;
+        }
     }
+
+    public static final long SESSION_IDLE_TTL_MS = 30 * 60 * 1000L; // 30 minutes
+    public static final int MAX_SESSIONS = 1000;
 
     private final java.util.concurrent.ConcurrentHashMap<String, SessionState> sessionStates = new java.util.concurrent.ConcurrentHashMap<>();
 
+    public synchronized void cleanupExpiredSessions() {
+        long now = clock.millis();
+        for (Map.Entry<String, SessionState> entry : sessionStates.entrySet()) {
+            String sid = entry.getKey();
+            SessionState s = entry.getValue();
+            if ("default".equals(sid)) continue;
+            if (s.pendingEmergency != null) continue; // NEVER evict active emergency
+            if (now - s.lastAccessedTime > SESSION_IDLE_TTL_MS) {
+                sessionStates.remove(sid);
+            }
+        }
+
+        if (sessionStates.size() > MAX_SESSIONS) {
+            List<Map.Entry<String, SessionState>> candidates = new ArrayList<>();
+            for (Map.Entry<String, SessionState> entry : sessionStates.entrySet()) {
+                if ("default".equals(entry.getKey())) continue;
+                if (entry.getValue().pendingEmergency != null) continue;
+                candidates.add(entry);
+            }
+            candidates.sort(Comparator.comparingLong(e -> e.getValue().lastAccessedTime));
+            int toRemove = sessionStates.size() - MAX_SESSIONS;
+            for (int i = 0; i < toRemove && i < candidates.size(); i++) {
+                sessionStates.remove(candidates.get(i).getKey());
+            }
+        }
+    }
+
     public SessionState getSessionState(String sessionId) {
+        cleanupExpiredSessions();
         String key = (sessionId != null && !sessionId.isBlank()) ? sessionId.trim() : "default";
-        return sessionStates.computeIfAbsent(key, k -> new SessionState());
+        SessionState s = sessionStates.computeIfAbsent(key, k -> new SessionState(clock.millis()));
+        s.lastAccessedTime = clock.millis();
+        return s;
+    }
+
+    public boolean hasSession(String sessionId) {
+        String key = (sessionId != null && !sessionId.isBlank()) ? sessionId.trim() : "default";
+        return sessionStates.containsKey(key);
+    }
+
+    public int getActiveSessionCount() {
+        return sessionStates.size();
+    }
+
+    public void clearAllSessions() {
+        sessionStates.clear();
+    }
+
+    private static final Set<String> STATE_WORDS = Set.of(
+        "hungry", "tired", "sick", "fine", "late", "busy", "bored", "sad", "happy",
+        "ready", "back", "here", "home", "sleepy", "ok", "good", "in", "out",
+        "working", "doing", "going", "leaving", "coming", "free", "alive", "safe",
+        "dead", "hurt", "injured", "lost", "stuck", "alone", "sorry", "exhausted",
+        "full", "angry", "annoyed", "excited", "confused", "scared", "afraid",
+        "worried", "proud", "jealous", "upset", "ill", "well", "great", "better", "bad"
+    );
+
+    public static String extractCandidateName(String rawMsg) {
+        if (rawMsg == null || rawMsg.isBlank()) return null;
+        String trim = rawMsg.trim();
+        String lower = trim.toLowerCase();
+
+        if (lower.startsWith("my name is ")) {
+            String candidate = trim.substring(11).trim();
+            if (isValidNameCandidate(candidate, false)) return candidate;
+            return null;
+        }
+        if (lower.startsWith("call me ")) {
+            String candidate = trim.substring(8).trim();
+            if (isValidNameCandidate(candidate, false)) return candidate;
+            return null;
+        }
+        if (lower.startsWith("en peyar ")) {
+            String candidate = trim.substring(9).trim();
+            if (isValidNameCandidate(candidate, false)) return candidate;
+            return null;
+        }
+        if (lower.startsWith("i am ") || lower.startsWith("i'm ")) {
+            String candidate = lower.startsWith("i am ") ? trim.substring(5).trim() : trim.substring(4).trim();
+            if (isValidNameCandidate(candidate, true)) return candidate;
+            return null;
+        }
+        return null;
+    }
+
+    private static boolean isValidNameCandidate(String candidate, boolean requireCapitalizedSingleWord) {
+        if (candidate == null || candidate.isBlank()) return false;
+        String clean = candidate.trim().replaceAll("[.,!?;:]+$", "").trim();
+        if (clean.isBlank()) return false;
+
+        if (clean.matches(".*\\d+.*")) return false;
+
+        String[] parts = clean.split("\\s+");
+        String firstWordLower = parts[0].toLowerCase();
+        if (STATE_WORDS.contains(firstWordLower)) return false;
+
+        if (parts.length > 1) {
+            String secondWordLower = parts[1].toLowerCase();
+            if (secondWordLower.equals("for") || secondWordLower.equals("in") || secondWordLower.equals("at")
+                    || secondWordLower.equals("on") || secondWordLower.equals("to") || secondWordLower.equals("with")) {
+                return false;
+            }
+        }
+
+        if (requireCapitalizedSingleWord) {
+            if (parts.length != 1) return false;
+            if (!Character.isUpperCase(clean.charAt(0))) return false;
+        } else {
+            if (!Character.isUpperCase(clean.charAt(0))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public static boolean isIntentOnlyMessage(String rawMsg) {
@@ -517,6 +654,36 @@ public class ChatEngine {
             }
         }
 
+        // Check pending Name Confirmation
+        if (state.pendingNameCandidate != null) {
+            if (rawTrimLower.equals("yes") || rawTrimLower.equals("confirm") || rawTrimLower.equals("store") || rawTrimLower.equals("save")) {
+                String confirmedName = state.pendingNameCandidate;
+                state.pendingNameCandidate = null;
+                MemoryVault.getInstance().remember("user_name", confirmedName);
+                return new ChatResult("Understood, Boss. I will remember your name as " + confirmedName + ".", "jarvis_memory", 1.0);
+            }
+            if (rawTrimLower.equals("no") || rawTrimLower.equals("cancel") || rawTrimLower.equals("reject")) {
+                state.pendingNameCandidate = null;
+                return new ChatResult("Cancelled, Boss.", "jarvis_memory", 1.0);
+            }
+            // Abort pending name confirmation on unrelated command
+            state.pendingNameCandidate = null;
+        }
+
+        // Check pending Forget Everything Confirmation
+        if (state.pendingForgetAllConfirmation) {
+            if (rawTrimLower.equals("confirm") || rawTrimLower.equals("yes")) {
+                state.pendingForgetAllConfirmation = false;
+                MemoryVault.getInstance().clear();
+                return new ChatResult("All memories have been cleared, Boss.", "jarvis_memory", 1.0);
+            }
+            if (rawTrimLower.equals("cancel") || rawTrimLower.equals("no") || rawTrimLower.equals("reject")) {
+                state.pendingForgetAllConfirmation = false;
+                return new ChatResult("Cancelled, Boss.", "jarvis_memory", 1.0);
+            }
+            state.pendingForgetAllConfirmation = false;
+        }
+
         if (rawTrimLower.equals("yes")) {
             return new ChatResult("Nothing pending, Boss.", "jarvis_nothing_pending", 1.0);
         }
@@ -554,6 +721,7 @@ public class ChatEngine {
                 || rawTrimLower.equals("save me");
 
         if (isEmergencyAskTier) {
+            state.clearNonEmergencyPending();
             state.pendingEmergency = new PendingEmergency(clock.millis(), true, null);
             return new ChatResult("Do you want me to send an emergency alert? Say yes to confirm, Boss.", "jarvis_emergency_ask", 1.0);
         }
@@ -589,11 +757,46 @@ public class ChatEngine {
                 }
             }, 10, TimeUnit.SECONDS);
 
+            state.clearNonEmergencyPending();
             state.pendingEmergency = new PendingEmergency(clock.millis(), false, future);
             return new ChatResult("Attempting to alert your family in 10 seconds. This only works if your laptop is unlocked and WhatsApp is open, so call 112 now if this is serious, Boss. Say cancel to stop.", "jarvis_emergency_pending", 1.0);
         }
 
         // 1. Process Natural Language Memory (Learn / Recall from Encrypted MemoryVault)
+        // Name Introductions -> Confirmation Flow
+        String candidateName = extractCandidateName(message);
+        if (candidateName != null) {
+            state.clearNonEmergencyPending();
+            state.pendingNameCandidate = candidateName;
+            return new ChatResult("Shall I remember your name as " + candidateName + ", Boss? Say yes to confirm.", "jarvis_memory_confirm", 1.0);
+        }
+
+        // Destructive Forget Everything -> Confirmation Flow
+        if (rawTrimLower.equals("forget everything") || rawTrimLower.equals("delete all memories")
+                || rawTrimLower.equals("clear memories") || rawTrimLower.equals("forget all")) {
+            state.clearNonEmergencyPending();
+            state.pendingForgetAllConfirmation = true;
+            return new ChatResult("Are you sure you want me to forget all memories, Boss? Say confirm to proceed.", "jarvis_memory_confirm", 1.0);
+        }
+
+        // Secret & PII filtering for Memory Commands
+        boolean isMemoryCommand = rawTrimLower.matches("(?i)^remember(?:\\s*[:=]|\\s+).*")
+                || rawTrimLower.startsWith("note that ")
+                || rawTrimLower.contains("nyabagam vachuko")
+                || rawTrimLower.contains("ninaivula vechuko")
+                || rawTrimLower.contains("ninaivula vechukko")
+                || rawTrimLower.contains("ninaivil vaithukol")
+                || rawTrimLower.contains("remember pannu");
+
+        if (isMemoryCommand) {
+            if (chatbot.system.SecretFilter.containsPii(message)) {
+                return new ChatResult("Use save contact for that, Boss.", "jarvis_memory_refused", 1.0);
+            }
+            if (chatbot.system.SecretFilter.containsSecret(message) || chatbot.system.SecretFilter.isSecurityInstruction(message)) {
+                return new ChatResult("I won't store passwords or card numbers, Boss.", "jarvis_memory_refused", 1.0);
+            }
+        }
+
         String memReply = MemoryVault.getInstance().processNaturalLanguageMemory(message);
         if (memReply != null) {
             return new ChatResult(memReply, "jarvis_memory", 1.0);
@@ -631,6 +834,7 @@ public class ChatEngine {
             return new ChatResult("Stopped speaking, Boss.", "jarvis_speech_stop", 1.0);
         }
         if (rawTrimLower.equals("timer")) {
+            state.clearNonEmergencyPending();
             state.pendingSlot = "timer";
             return new ChatResult("How long should I set the timer for, Boss?", "jarvis_timer_ask", 1.0);
         }
@@ -1360,9 +1564,11 @@ public class ChatEngine {
                     }
 
                     if (rawMsg.isBlank()) {
+                        state.clearNonEmergencyPending();
                         state.pendingAwaitingContent = new PendingAwaitingContent(null, "all family members", clock.millis(), true, familyPhones);
                         return new ChatResult("What message should I send to all family members?, Boss.", "jarvis_whatsapp_awaiting_content", 1.0);
                     } else {
+                        state.clearNonEmergencyPending();
                         state.pendingWhatsApp = new PendingWhatsApp(null, "all family members", rawMsg, clock.millis(), true, familyPhones);
                         return new ChatResult("Send '" + rawMsg + "' to all family members? Say yes.", "jarvis_whatsapp_family_broadcast_confirm", 1.0);
                     }
@@ -1375,9 +1581,11 @@ public class ChatEngine {
                     if (displayName == null || displayName.isBlank()) displayName = target;
 
                     if (rawMsg.isBlank()) {
+                        state.clearNonEmergencyPending();
                         state.pendingAwaitingContent = new PendingAwaitingContent(mappedPhone, displayName, clock.millis());
                         return new ChatResult("What message should I send to " + displayName + "?, Boss.", "jarvis_whatsapp_awaiting_content", 1.0);
                     } else {
+                        state.clearNonEmergencyPending();
                         state.pendingWhatsApp = new PendingWhatsApp(mappedPhone, displayName, rawMsg, clock.millis(), false, null);
                         if (SecretFilter.containsSecret(rawMsg)) {
                             return new ChatResult("Warning: message contains sensitive data. Send '" + SecretFilter.mask(rawMsg) + "' to " + displayName + " (" + maskNumber(mappedPhone) + ")? Say yes.", "jarvis_whatsapp_confirm", 1.0);
@@ -1393,9 +1601,11 @@ public class ChatEngine {
                 } else if (matches.size() == 1) {
                     ContactBook.ContactEntry single = matches.get(0);
                     if (rawMsg.isBlank()) {
+                        state.clearNonEmergencyPending();
                         state.pendingAwaitingContent = new PendingAwaitingContent(single.phone, single.name, clock.millis());
                         return new ChatResult("What message should I send to " + single.name + "?, Boss.", "jarvis_whatsapp_awaiting_content", 1.0);
                     } else {
+                        state.clearNonEmergencyPending();
                         state.pendingWhatsApp = new PendingWhatsApp(single.phone, single.name, rawMsg, clock.millis(), false, null);
                         if (SecretFilter.containsSecret(rawMsg)) {
                             return new ChatResult("Warning: message contains sensitive data. Send '" + SecretFilter.mask(rawMsg) + "' to " + single.name + " (" + maskNumber(single.phone) + ")? Say yes.", "jarvis_whatsapp_confirm", 1.0);
@@ -1403,6 +1613,7 @@ public class ChatEngine {
                         return new ChatResult("Send '" + rawMsg + "' to " + single.name + " (" + maskNumber(single.phone) + ")? Say yes.", "jarvis_whatsapp_confirm", 1.0);
                     }
                 } else {
+                    state.clearNonEmergencyPending();
                     state.pendingContactChoice = new PendingContactChoice(target, matches, rawMsg, clock.millis());
                     StringBuilder sb = new StringBuilder("Found ").append(matches.size()).append(" contacts matching '").append(target).append("', Boss:\n");
                     for (int i = 0; i < matches.size(); i++) {
@@ -1761,6 +1972,7 @@ if (isRestartCommand) {
                 || rawTrimLower.equals("kill all")
                 || rawTrimLower.equals("terminate all"));
         if (isCloseAll) {
+            state.clearNonEmergencyPending();
             state.pendingCloseAllTimestamp = clock.millis();
             return new ChatResult("Close all apps? Unsaved work will be lost. Say 'confirm' to proceed.", "jarvis_close_all", 1.0);
         }
