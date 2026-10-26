@@ -1063,7 +1063,7 @@ public class ChatEngine {
                     actions.sendWhatsApp(chosen.phone, msgToSend);
                     return new ChatResult("Selected Option " + (chosenIdx + 1) + ": " + chosen.name + " (" + chosen.phone + "). Sending message on WhatsApp now, Sir!\nMessage: \"" + msgToSend + "\"", "jarvis_whatsapp", 1.0);
                 } else if (chosenIdx >= state.pendingContactChoice.choices.size()) {
-                    return new ChatResult("Please choose a valid option number between 1 and " + state.pendingContactChoice.choices.size() + " (or type 'cancel').", "jarvis_whatsapp_pending", 1.0);
+                    return new ChatResult("Please choose a valid option number between 1 and " + state.pendingContactChoice.choices.size() + " (or type 'cancel').", "jarvis_whatsapp_choice", 1.0);
                 } else {
                     // If user didn't pick a valid option or issued a new command/query, clear pending state and continue execution
                     state.pendingContactChoice = null;

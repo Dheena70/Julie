@@ -180,6 +180,15 @@ public class SecurityAndMemoryTest {
             check("ChatEngine catches security audit query", "jarvis_security_audit", res2.intent);
             check("Audit trail returned in reply", true, res2.reply.contains("ZERO-TRUST SECURITY AUDIT TRAIL"));
 
+            // Test Security Action Approval and Rejection
+            SecurityGuard.getInstance().assessAction("delete_folder", "C:\\test_sec", "sec-sess");
+            ChatEngine.ChatResult resApprove = engine.getResponse("approve", "sec-sess");
+            check("ChatEngine catches security approval", "jarvis_security_approved", resApprove.intent);
+
+            SecurityGuard.getInstance().assessAction("delete_folder", "C:\\test_sec2", "sec-sess2");
+            ChatEngine.ChatResult resReject = engine.getResponse("reject", "sec-sess2");
+            check("ChatEngine catches security rejection", "jarvis_security_rejected", resReject.intent);
+
             // Test Clipboard Secret Redaction
             fake.clipboardText = "my api key is AIzaSyFAKEFAKEFAKEFAKEFAKEFAKEFAKE12345 and card 4111 2222 3333 4444";
             ChatEngine.ChatResult resClip = engine.getResponse("read clipboard");

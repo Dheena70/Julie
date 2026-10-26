@@ -108,7 +108,6 @@ jarvis_timer_invalid
 jarvis_ultron_close
 jarvis_ultron_open
 jarvis_unlock
-jarvis_unlock_pin
 jarvis_video_edit
 jarvis_video_edit_refused
 jarvis_vlc
@@ -119,17 +118,13 @@ jarvis_vol_up
 jarvis_whatsapp
 jarvis_whatsapp_awaiting_content
 jarvis_whatsapp_cancelled
-jarvis_whatsapp_choose
 jarvis_whatsapp_family_broadcast
-jarvis_whatsapp_pending
 jarvis_wifi_off
 jarvis_wifi_on
 jarvis_word
 jarvis_youtube
 joke
 mood
-screen_record_start
-screen_record_stop
 screen_wake
 system_sleep
 thanks
@@ -144,7 +139,6 @@ jarvis_whatsapp_expired
 jarvis_whatsapp_unknown_contact
 jarvis_whatsapp_family_broadcast_confirm
 jarvis_memory_refused
-jarvis_unlock_locked
 jarvis_contacts_show
 jarvis_lang_unsupported
 jarvis_whatsapp_locked

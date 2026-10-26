@@ -252,30 +252,30 @@ public class ArchitectureTest {
             }
         }
 
-        java.util.Map<String, String> EXCLUDED = java.util.Map.ofEntries(
-            java.util.Map.entry("jarvis_3d_model_arc_reactor", "Covered in GoldenBehaviorTest"),
-            java.util.Map.entry("jarvis_3d_model_humanoid", "Covered in GoldenBehaviorTest"),
-            java.util.Map.entry("jarvis_3d_model_user_face", "Covered in GoldenBehaviorTest"),
-            java.util.Map.entry("jarvis_active_window", "Covered in GoldenBehaviorTest"),
-            java.util.Map.entry("jarvis_agent_mindmap", "Covered in GoldenBehaviorTest"),
-            java.util.Map.entry("jarvis_calc", "Covered in GoldenBehaviorTest & AppResolverTest"),
-            java.util.Map.entry("jarvis_check_usage", "Covered in GoldenBehaviorTest"),
-            java.util.Map.entry("jarvis_clipboard_analysis", "Covered in GoldenBehaviorTest"),
-            java.util.Map.entry("jarvis_close_calc", "Covered in GoldenBehaviorTest & AppResolverTest"),
-            java.util.Map.entry("jarvis_contacts_faq", "Covered in GoldenBehaviorTest"),
-            java.util.Map.entry("jarvis_contacts_list", "Covered in GoldenBehaviorTest"),
-            java.util.Map.entry("jarvis_health_care", "Covered in GoldenBehaviorTest"),
-            java.util.Map.entry("jarvis_security_approved", "Covered in SecurityAndMemoryTest"),
-            java.util.Map.entry("jarvis_security_rejected", "Covered in SecurityAndMemoryTest"),
-            java.util.Map.entry("jarvis_system_health", "Covered in GoldenBehaviorTest"),
-            java.util.Map.entry("jarvis_unlock_pin", "Legacy intent superseded by jarvis_pin_ok"),
-            java.util.Map.entry("jarvis_whatsapp_choose", "Legacy intent superseded by jarvis_whatsapp_choice"),
-            java.util.Map.entry("jarvis_whatsapp_pending", "Disambiguation loop state covered in GoldenBehaviorTest"),
-            java.util.Map.entry("screen_record_start", "Covered in VideoEditPlannerTest"),
-            java.util.Map.entry("screen_record_stop", "Covered in VideoEditPlannerTest"),
-            java.util.Map.entry("jarvis_unlock_locked", "Legacy intent superseded by jarvis_pin_locked"),
-            java.util.Map.entry("jarvis_pin_voice_refused", "Covered in PinStoreTest / Voice origin test")
+        java.util.Map<String, String> EXCLUDED = java.util.Map.of(
+            "jarvis_security_approved", "SecurityAndMemoryTest",
+            "jarvis_security_rejected", "SecurityAndMemoryTest",
+            "jarvis_pin_voice_refused", "PinStoreTest"
         );
+
+        // Mechanical verification: every EXCLUDED label must name a test file that asserts it
+        for (java.util.Map.Entry<String, String> e : EXCLUDED.entrySet()) {
+            Path testPath = Paths.get("src", "test", "java", "chatbot", e.getValue() + ".java");
+            assertTrue("EXCLUDED label '" + e.getKey() + "' must be asserted in " + e.getValue() + ".java",
+                    Files.exists(testPath) && Files.readString(testPath).contains("\"" + e.getKey() + "\""));
+        }
+
+        // Ratchet: EmergencyManager.removeContact must have 0 callers across src/main to prevent bypass
+        long emRemoveCallers = javaFiles.stream()
+                .filter(p -> !p.getFileName().toString().equals("EmergencyManager.java"))
+                .filter(p -> {
+                    try {
+                        return Files.readString(p).contains("EmergencyManager.removeContact");
+                    } catch (IOException ex) {
+                        return false;
+                    }
+                }).count();
+        assertTrue("EmergencyManager.removeContact caller count must remain 0 to prevent bypass: " + emRemoveCallers, emRemoveCallers == 0);
 
         List<String> uncoveredLabels = new ArrayList<>();
         for (String expectedLabel : expectedLabels) {

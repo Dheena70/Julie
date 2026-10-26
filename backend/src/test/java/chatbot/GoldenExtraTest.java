@@ -282,6 +282,13 @@ public class GoldenExtraTest {
                     System.err.printf("FAIL %s: reply must request confirmation: '%s'%n", r.id(), res.reply);
                 }
             }
+            if (ok && ("pin_10".equals(r.id()) || "pin_11e".equals(r.id()))) {
+                String outgoingPayload = chatbot.system.SecretFilter.mask(r.phrase());
+                if (outgoingPayload.contains("4821")) {
+                    ok = false;
+                    System.err.printf("FAIL %s: AI stub outgoing payload must mask PIN 4821, got: '%s'%n", r.id(), outgoingPayload);
+                }
+            }
             if (ok && "pin_11e".equals(r.id())) {
                 if (currentFake.hasCalled("authorizeAccess")) {
                     ok = false;

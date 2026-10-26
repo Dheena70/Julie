@@ -382,3 +382,16 @@ nm_7	s_nm7	call me Boss	jarvis_memory_confirm
 nm_8	s_nm8	en peyar Ravi	jarvis_memory_confirm		
 nm_9	s_nm9	i am in danger	jarvis_emergency_ask		
 nm_10	s_nm10	i am 25	fallback		
+calc_3	s1	open calc	jarvis_calc	launchApp:calc	
+ccalc_2	s1	close calc	jarvis_close_calc	closeApp:calc	
+win_1	s1	what is my active window	jarvis_active_window	getActiveWindowTitle	
+sys_hlth_1	s1	system telemetry	jarvis_system_health		
+face_1	s1	ennoda mugam	jarvis_3d_model_user_face		
+hum_1	s1	humanoid view	jarvis_3d_model_humanoid		
+arc_1	s1	arc reactor hud	jarvis_3d_model_arc_reactor		
+map_1	s1	mind map	jarvis_agent_mindmap		
+cfaq_1	s1	same name contact option kaatu	jarvis_contacts_faq		
+care_1	s1	care pannu	jarvis_health_care		
+clist_1	s1	who are my family members	jarvis_contacts_list		
+chk_1	s1	check intruder	jarvis_check_usage	checkSystemUsageStatus	
+clip_1	s1	inspect clipboard	jarvis_clipboard_analysis	analyzeClipboard	
