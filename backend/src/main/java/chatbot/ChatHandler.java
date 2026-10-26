@@ -133,7 +133,7 @@ public class ChatHandler implements HttpHandler {
                 return;
             }
 
-            ChatEngine.ChatResult result = engine != null ? engine.getResponse(message) : new ChatEngine.ChatResult("Hello, Sir.", "greeting", 1.0);
+            ChatEngine.ChatResult result = engine != null ? engine.getResponse(message, sessionId) : new ChatEngine.ChatResult("Hello, Sir.", "greeting", 1.0);
             String reply = result.reply;
             String intent = isWebcamRequest ? "vision_webcam" : (isVisionRequest ? "vision_screen" : result.intent);
 
@@ -394,7 +394,7 @@ public class ChatHandler implements HttpHandler {
                 return ReminderManager.getInstance().cancelAll();
             }
 
-            ChatEngine.ChatResult result = engine != null ? engine.getResponse(message) : new ChatEngine.ChatResult("Hello, Sir.", "greeting", 1.0);
+            ChatEngine.ChatResult result = engine != null ? engine.getResponse(message, sessionId) : new ChatEngine.ChatResult("Hello, Sir.", "greeting", 1.0);
             String reply = result.reply;
             String intent = result.intent;
 

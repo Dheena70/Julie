@@ -55,6 +55,7 @@ public class AllTestsRunner {
             "chatbot.AiOutgoingMaskTest",
             "chatbot.EmergencyRaceTest",
             "chatbot.EmergencyPartialFailureTest",
+            "chatbot.WhatsAppEncoderTest",
             "chatbot.GoldenExtraTest"
         };
 

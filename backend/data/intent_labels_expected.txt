@@ -149,3 +149,4 @@ jarvis_contacts_show
 jarvis_lang_unsupported
 
 jarvis_whatsapp_locked
+jarvis_nothing_pending

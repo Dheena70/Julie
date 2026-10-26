@@ -104,7 +104,6 @@ public class ChatEngine {
         }
     }
 
-    private PendingEmergency pendingEmergency = null;
 
     public static class PendingWhatsApp {
         public final String targetPhone;
@@ -163,11 +162,21 @@ public class ChatEngine {
         }
     }
 
-    private PendingWhatsApp pendingWhatsApp = null;
-    private PendingAwaitingContent pendingAwaitingContent = null;
-    private PendingContactChoice pendingContactChoice = null;
+    public static class SessionState {
+        public PendingEmergency pendingEmergency = null;
+        public PendingWhatsApp pendingWhatsApp = null;
+        public PendingAwaitingContent pendingAwaitingContent = null;
+        public PendingContactChoice pendingContactChoice = null;
+        public String pendingSlot = null;
+        public long pendingCloseAllTimestamp = 0L;
+    }
 
-    private String pendingSlot = null;
+    private final java.util.concurrent.ConcurrentHashMap<String, SessionState> sessionStates = new java.util.concurrent.ConcurrentHashMap<>();
+
+    public SessionState getSessionState(String sessionId) {
+        String key = (sessionId != null && !sessionId.isBlank()) ? sessionId.trim() : "default";
+        return sessionStates.computeIfAbsent(key, k -> new SessionState());
+    }
 
     public static boolean isIntentOnlyMessage(String rawMsg) {
         if (rawMsg == null || rawMsg.isBlank()) return true;
@@ -268,7 +277,6 @@ public class ChatEngine {
 
     private final SystemActions actions;
     private final Clock clock;
-    private long pendingCloseAllTimestamp = 0L;
 
     public ChatEngine(String csvPath) throws IOException {
         this(csvPath, new RealSystemActions(), Clock.systemDefaultZone());
@@ -330,28 +338,34 @@ public class ChatEngine {
     }
 
     public ChatResult getResponse(String message) {
+        return getResponse(message, "default");
+    }
+
+    public ChatResult getResponse(String message, String sessionId) {
         try {
-            return getResponseInternal(message);
+            return getResponseInternal(message, sessionId);
         } catch (Exception e) {
             chatbot.SecurityGuard.getInstance().logAudit("UNHANDLED ENGINE ERROR: " + e.getClass().getSimpleName() + ": " + e.getMessage());
             return new ChatResult("An internal error occurred while processing your request, Boss.", "fallback", 0.0);
         }
     }
 
-    private ChatResult getResponseInternal(String message) {
+    private ChatResult getResponseInternal(String message, String sessionId) {
+        final String currentSessionId = (sessionId != null && !sessionId.isBlank()) ? sessionId.trim() : "default";
+        SessionState state = getSessionState(currentSessionId);
         // 0. Pending Emergency SOS Countdown and Confirmation
-        if (pendingEmergency != null) {
+        if (state.pendingEmergency != null) {
             String raw = (message != null) ? message.trim().toLowerCase() : "";
 
             // Check countdown auto-fire on simulated or elapsed time
-            if (!pendingEmergency.awaitingConfirmation) {
-                long elapsed = clock.millis() - pendingEmergency.timestamp;
+            if (!state.pendingEmergency.awaitingConfirmation) {
+                long elapsed = clock.millis() - state.pendingEmergency.timestamp;
                 if (elapsed >= 10000L) {
-                    if (pendingEmergency.resolved.compareAndSet(false, true)) {
-                        if (pendingEmergency.autoFireFuture != null) {
-                            pendingEmergency.autoFireFuture.cancel(false);
+                    if (state.pendingEmergency.resolved.compareAndSet(false, true)) {
+                        if (state.pendingEmergency.autoFireFuture != null) {
+                            state.pendingEmergency.autoFireFuture.cancel(false);
                         }
-                        pendingEmergency = null;
+                        state.pendingEmergency = null;
                         String broadcastResult = EmergencyManager.broadcastEmergency(null);
                         return new ChatResult(broadcastResult, "jarvis_emergency", 1.0);
                     }
@@ -361,36 +375,36 @@ public class ChatEngine {
             if (raw.equals("cancel") || raw.contains("cancel emergency")
                     || raw.contains("dont send") || raw.contains("do not send")
                     || raw.contains("stop")) {
-                if (pendingEmergency.resolved.compareAndSet(false, true)) {
-                    if (pendingEmergency.autoFireFuture != null) {
-                        pendingEmergency.autoFireFuture.cancel(false);
+                if (state.pendingEmergency.resolved.compareAndSet(false, true)) {
+                    if (state.pendingEmergency.autoFireFuture != null) {
+                        state.pendingEmergency.autoFireFuture.cancel(false);
                     }
-                    pendingEmergency = null;
+                    state.pendingEmergency = null;
                 }
                 return new ChatResult("Emergency alert cancelled, Boss.", "jarvis_emergency_cancelled", 1.0);
             }
 
-            if (pendingEmergency.awaitingConfirmation) {
-                long elapsed = clock.millis() - pendingEmergency.timestamp;
+            if (state.pendingEmergency.awaitingConfirmation) {
+                long elapsed = clock.millis() - state.pendingEmergency.timestamp;
                 if (raw.equals("yes") || raw.equals("confirm") || raw.equals("send") || raw.contains("send alert")) {
-                    if (pendingEmergency.resolved.compareAndSet(false, true)) {
-                        pendingEmergency = null;
+                    if (state.pendingEmergency.resolved.compareAndSet(false, true)) {
+                        state.pendingEmergency = null;
                         String broadcastResult = EmergencyManager.broadcastEmergency(null);
                         return new ChatResult(broadcastResult, "jarvis_emergency", 1.0);
                     }
                 }
                 if (elapsed >= 30000L) {
-                    pendingEmergency = null;
+                    state.pendingEmergency = null;
                     return new ChatResult("Emergency alert not sent, Boss.", "jarvis_emergency_cancelled", 1.0);
                 }
-                pendingEmergency = null;
+                state.pendingEmergency = null;
             } else {
                 if (raw.equals("yes") || raw.equals("confirm")) {
-                    if (pendingEmergency.resolved.compareAndSet(false, true)) {
-                        if (pendingEmergency.autoFireFuture != null) {
-                            pendingEmergency.autoFireFuture.cancel(false);
+                    if (state.pendingEmergency.resolved.compareAndSet(false, true)) {
+                        if (state.pendingEmergency.autoFireFuture != null) {
+                            state.pendingEmergency.autoFireFuture.cancel(false);
                         }
-                        pendingEmergency = null;
+                        state.pendingEmergency = null;
                         String broadcastResult = EmergencyManager.broadcastEmergency(null);
                         return new ChatResult(broadcastResult, "jarvis_emergency", 1.0);
                     }
@@ -406,65 +420,65 @@ public class ChatEngine {
         String rawTrimLower = message.trim().toLowerCase();
 
         // Check pending WhatsApp actions: Choice, Content, Confirmation
-        if (pendingContactChoice != null) {
-            long elapsed = clock.millis() - pendingContactChoice.timestamp;
+        if (state.pendingContactChoice != null) {
+            long elapsed = clock.millis() - state.pendingContactChoice.timestamp;
             if (elapsed > 30000L) {
-                pendingContactChoice = null;
+                state.pendingContactChoice = null;
                 return new ChatResult("Contact choice timed out, Boss.", "jarvis_whatsapp_expired", 1.0);
             }
             if (rawTrimLower.equals("cancel") || rawTrimLower.equals("stop")) {
-                pendingContactChoice = null;
+                state.pendingContactChoice = null;
                 return new ChatResult("Cancelled contact selection, Boss.", "jarvis_whatsapp_cancelled", 1.0);
             }
             if (rawTrimLower.matches("^\\d+$")) {
                 int chosenIdx = Integer.parseInt(rawTrimLower) - 1;
-                if (chosenIdx >= 0 && chosenIdx < pendingContactChoice.choices.size()) {
-                    ContactBook.ContactEntry chosen = pendingContactChoice.choices.get(chosenIdx);
-                    String msgToSend = pendingContactChoice.message;
-                    pendingContactChoice = null;
+                if (chosenIdx >= 0 && chosenIdx < state.pendingContactChoice.choices.size()) {
+                    ContactBook.ContactEntry chosen = state.pendingContactChoice.choices.get(chosenIdx);
+                    String msgToSend = state.pendingContactChoice.message;
+                    state.pendingContactChoice = null;
                     if (msgToSend == null || msgToSend.isBlank()) {
-                        pendingAwaitingContent = new PendingAwaitingContent(chosen.phone, chosen.name, clock.millis());
+                        state.pendingAwaitingContent = new PendingAwaitingContent(chosen.phone, chosen.name, clock.millis());
                         return new ChatResult("What message should I send to " + chosen.name + "?, Boss.", "jarvis_whatsapp_awaiting_content", 1.0);
                     } else {
-                        pendingWhatsApp = new PendingWhatsApp(chosen.phone, chosen.name, msgToSend, clock.millis(), false, null);
+                        state.pendingWhatsApp = new PendingWhatsApp(chosen.phone, chosen.name, msgToSend, clock.millis(), false, null);
                         return new ChatResult("Send '" + msgToSend + "' to " + chosen.name + " (" + maskNumber(chosen.phone) + ")? Say yes.", "jarvis_whatsapp_confirm", 1.0);
                     }
                 }
             }
-            pendingContactChoice.invalidAttempts++;
-            if (pendingContactChoice.invalidAttempts >= 2) {
-                pendingContactChoice = null;
+            state.pendingContactChoice.invalidAttempts++;
+            if (state.pendingContactChoice.invalidAttempts >= 2) {
+                state.pendingContactChoice = null;
                 return new ChatResult("Cancelled contact selection, Boss.", "jarvis_whatsapp_cancelled", 1.0);
             }
-            return new ChatResult("Please choose a valid option (1-" + pendingContactChoice.choices.size() + "), or say cancel, Boss.", "jarvis_whatsapp_choice", 1.0);
+            return new ChatResult("Please choose a valid option (1-" + state.pendingContactChoice.choices.size() + "), or say cancel, Boss.", "jarvis_whatsapp_choice", 1.0);
         }
 
         boolean isEmergencyPhrase = rawTrimLower.equals("sos") || rawTrimLower.contains("emergency")
                 || rawTrimLower.equals("help me") || rawTrimLower.equals("i am in danger") || rawTrimLower.equals("danger");
         if (isEmergencyPhrase) {
-            pendingContactChoice = null;
-            pendingAwaitingContent = null;
-            pendingWhatsApp = null;
+            state.pendingContactChoice = null;
+            state.pendingAwaitingContent = null;
+            state.pendingWhatsApp = null;
         }
 
-        if (pendingAwaitingContent != null) {
-            long elapsed = clock.millis() - pendingAwaitingContent.timestamp;
+        if (state.pendingAwaitingContent != null) {
+            long elapsed = clock.millis() - state.pendingAwaitingContent.timestamp;
             if (elapsed > 30000L) {
-                pendingAwaitingContent = null;
+                state.pendingAwaitingContent = null;
                 return new ChatResult("Message prompt timed out, Boss.", "jarvis_whatsapp_expired", 1.0);
             }
             if (rawTrimLower.equals("cancel") || rawTrimLower.equals("stop")) {
-                pendingAwaitingContent = null;
+                state.pendingAwaitingContent = null;
                 return new ChatResult("Cancelled WhatsApp message, Boss.", "jarvis_whatsapp_cancelled", 1.0);
             }
             String content = message.trim();
-            PendingAwaitingContent pac = pendingAwaitingContent;
-            pendingAwaitingContent = null;
+            PendingAwaitingContent pac = state.pendingAwaitingContent;
+            state.pendingAwaitingContent = null;
             if (pac.isBroadcast) {
-                pendingWhatsApp = new PendingWhatsApp(null, pac.displayName, content, clock.millis(), true, pac.broadcastTargets);
+                state.pendingWhatsApp = new PendingWhatsApp(null, pac.displayName, content, clock.millis(), true, pac.broadcastTargets);
                 return new ChatResult("Send '" + content + "' to all family members? Say yes.", "jarvis_whatsapp_family_broadcast_confirm", 1.0);
             } else {
-                pendingWhatsApp = new PendingWhatsApp(pac.targetPhone, pac.displayName, content, clock.millis(), false, null);
+                state.pendingWhatsApp = new PendingWhatsApp(pac.targetPhone, pac.displayName, content, clock.millis(), false, null);
                 if (SecretFilter.containsSecret(content)) {
                     return new ChatResult("Warning: message contains sensitive data. Send '" + SecretFilter.mask(content) + "' to " + pac.displayName + " (" + maskNumber(pac.targetPhone) + ")? Say yes.", "jarvis_whatsapp_confirm", 1.0);
                 }
@@ -472,19 +486,19 @@ public class ChatEngine {
             }
         }
 
-        if (pendingWhatsApp != null) {
-            long elapsed = clock.millis() - pendingWhatsApp.timestamp;
+        if (state.pendingWhatsApp != null) {
+            long elapsed = clock.millis() - state.pendingWhatsApp.timestamp;
             if (elapsed > 30000L) {
-                pendingWhatsApp = null;
+                state.pendingWhatsApp = null;
                 return new ChatResult("WhatsApp confirmation timed out, Boss.", "jarvis_whatsapp_expired", 1.0);
             }
             if (rawTrimLower.equals("cancel") || rawTrimLower.equals("stop")) {
-                pendingWhatsApp = null;
+                state.pendingWhatsApp = null;
                 return new ChatResult("Cancelled WhatsApp message, Boss.", "jarvis_whatsapp_cancelled", 1.0);
             }
             if (rawTrimLower.equals("yes") || rawTrimLower.equals("confirm") || rawTrimLower.equals("send")) {
-                PendingWhatsApp pwa = pendingWhatsApp;
-                pendingWhatsApp = null;
+                PendingWhatsApp pwa = state.pendingWhatsApp;
+                state.pendingWhatsApp = null;
                 if (actions.isScreenLocked()) {
                     return new ChatResult("Laptop is locked, Boss, unlock first.", "jarvis_whatsapp_locked", 1.0);
                 }
@@ -499,12 +513,12 @@ public class ChatEngine {
                 }
             } else {
                 // If another major command arrived while pending confirmation, abort pending confirmation
-                pendingWhatsApp = null;
+                state.pendingWhatsApp = null;
             }
         }
 
         if (rawTrimLower.equals("yes")) {
-            return new ChatResult("Nothing pending, Boss.", "fallback", 0.0);
+            return new ChatResult("Nothing pending, Boss.", "jarvis_nothing_pending", 1.0);
         }
 
         // 0B. Full Broadcast SOS to All Family Members & Distress Handling
@@ -540,7 +554,7 @@ public class ChatEngine {
                 || rawTrimLower.equals("save me");
 
         if (isEmergencyAskTier) {
-            pendingEmergency = new PendingEmergency(clock.millis(), true, null);
+            state.pendingEmergency = new PendingEmergency(clock.millis(), true, null);
             return new ChatResult("Do you want me to send an emergency alert? Say yes to confirm, Boss.", "jarvis_emergency_ask", 1.0);
         }
 
@@ -561,10 +575,11 @@ public class ChatEngine {
         if (isExplicitSos) {
             ScheduledFuture<?> future = EMERGENCY_SCHEDULER.schedule(() -> {
                 try {
-                    PendingEmergency pe = pendingEmergency;
+                    SessionState s = getSessionState(currentSessionId);
+                    PendingEmergency pe = s.pendingEmergency;
                     if (pe != null && !pe.awaitingConfirmation) {
                         if (pe.resolved.compareAndSet(false, true)) {
-                            pendingEmergency = null;
+                            s.pendingEmergency = null;
                             EmergencyManager.broadcastEmergency(null);
                         }
                     }
@@ -574,7 +589,7 @@ public class ChatEngine {
                 }
             }, 10, TimeUnit.SECONDS);
 
-            pendingEmergency = new PendingEmergency(clock.millis(), false, future);
+            state.pendingEmergency = new PendingEmergency(clock.millis(), false, future);
             return new ChatResult("Attempting to alert your family in 10 seconds. This only works if your laptop is unlocked and WhatsApp is open, so call 112 now if this is serious, Boss. Say cancel to stop.", "jarvis_emergency_pending", 1.0);
         }
 
@@ -587,9 +602,9 @@ public class ChatEngine {
         // 2. Process Security Approvals & Audit logs
 
         // Slot filling check
-        if ("timer".equals(this.pendingSlot)) {
+        if ("timer".equals(state.pendingSlot)) {
             java.util.OptionalInt dur = chatbot.system.DurationParser.parse(message);
-            this.pendingSlot = null;
+            state.pendingSlot = null;
             if (dur.isPresent()) {
                 int sec = dur.getAsInt();
                 String reply = actions.setTimer(sec, "Timer Alert");
@@ -616,7 +631,7 @@ public class ChatEngine {
             return new ChatResult("Stopped speaking, Boss.", "jarvis_speech_stop", 1.0);
         }
         if (rawTrimLower.equals("timer")) {
-            this.pendingSlot = "timer";
+            state.pendingSlot = "timer";
             return new ChatResult("How long should I set the timer for, Boss?", "jarvis_timer_ask", 1.0);
         }
         if (rawTrimLower.equals("remind")) {
@@ -725,9 +740,9 @@ public class ChatEngine {
             return new ChatResult(response, "jarvis_speech_stop", 1.0);
         }
 
-        if (rawTrimLower.equals("confirm") && this.pendingCloseAllTimestamp > 0L) {
-            long elapsed = clock.millis() - this.pendingCloseAllTimestamp;
-            this.pendingCloseAllTimestamp = 0L;
+        if (rawTrimLower.equals("confirm") && state.pendingCloseAllTimestamp > 0L) {
+            long elapsed = clock.millis() - state.pendingCloseAllTimestamp;
+            state.pendingCloseAllTimestamp = 0L;
             if (elapsed <= 10_000L) {
                 return new ChatResult(actions.closeAllApps(), "jarvis_close_all", 1.0);
             }
@@ -756,16 +771,18 @@ public class ChatEngine {
 
         boolean isSecurityTokenCancel = rawTrimLower.matches("(?i)^(?:cancel|reject)\\s+sec_[0-9a-f]+$")
                 || ((rawTrimLower.equals("cancel") || rawTrimLower.equals("reject"))
-                    && !SecurityGuard.getInstance().getPendingActions().isEmpty());
+                    && SecurityGuard.getInstance().getPendingActions().stream().anyMatch(pa -> !pa.isExpired() && (pa.sessionId == null || pa.sessionId.equals(currentSessionId))));
         if (isSecurityTokenCancel) {
             String token = rawTrimLower.replaceAll("^(?i)(?:reject|cancel)\\s*", "").trim();
             boolean rejected = false;
             if (!token.isEmpty()) {
-                rejected = SecurityGuard.getInstance().rejectAction(token);
+                rejected = SecurityGuard.getInstance().rejectAction(token, currentSessionId);
             } else {
-                List<SecurityGuard.PendingAction> pending = SecurityGuard.getInstance().getPendingActions();
-                if (!pending.isEmpty()) {
-                    rejected = SecurityGuard.getInstance().rejectAction(pending.get(0).token);
+                for (SecurityGuard.PendingAction pa : SecurityGuard.getInstance().getPendingActions()) {
+                    if (!pa.isExpired() && (pa.sessionId == null || pa.sessionId.equals(currentSessionId))) {
+                        rejected = SecurityGuard.getInstance().rejectAction(pa.token, currentSessionId);
+                        if (rejected) break;
+                    }
                 }
             }
             if (rejected) {
@@ -773,6 +790,11 @@ public class ChatEngine {
             } else {
                 return new ChatResult("No active pending action found to cancel, Sir.", "jarvis_security", 1.0);
             }
+        }
+
+        if (rawTrimLower.equals("yes") || rawTrimLower.equals("confirm")
+                || rawTrimLower.equals("cancel") || rawTrimLower.equals("reject")) {
+            return new ChatResult("Nothing pending, Boss.", "jarvis_nothing_pending", 1.0);
         }
 
         if (rawTrimLower.contains("security audit") || rawTrimLower.contains("security log") || rawTrimLower.contains("audit log")) {
@@ -785,17 +807,17 @@ public class ChatEngine {
         }
 
         // PRIORITY ACTION 0-A: Contact Disambiguation Choice Resolution
-        if (pendingContactChoice != null) {
-            long elapsed = clock.millis() - pendingContactChoice.timestamp;
+        if (state.pendingContactChoice != null) {
+            long elapsed = clock.millis() - state.pendingContactChoice.timestamp;
             if (elapsed > 120000) {
-                pendingContactChoice = null; // Expired after 2 mins
+                state.pendingContactChoice = null; // Expired after 2 mins
             } else {
                 String trimmed = message.trim();
                 String lower = trimmed.toLowerCase();
 
                 // User cancels
                 if (lower.equals("cancel") || lower.equals("skip") || lower.equals("vendam") || lower.equals("no") || lower.equals("exit") || lower.equals("close")) {
-                    pendingContactChoice = null;
+                    state.pendingContactChoice = null;
                     return new ChatResult("Cancelled contact selection, Sir. WhatsApp message was not sent.", "jarvis_whatsapp_cancelled", 1.0);
                 }
 
@@ -819,8 +841,8 @@ public class ChatEngine {
                         chosenIdx = 4;
                     } else {
                         // Check if user typed part of the contact name
-                        for (int i = 0; i < pendingContactChoice.choices.size(); i++) {
-                            String nameLower = pendingContactChoice.choices.get(i).name.toLowerCase();
+                        for (int i = 0; i < state.pendingContactChoice.choices.size(); i++) {
+                            String nameLower = state.pendingContactChoice.choices.get(i).name.toLowerCase();
                             if (nameLower.contains(lower) || lower.contains(nameLower)) {
                                 chosenIdx = i;
                                 break;
@@ -829,18 +851,18 @@ public class ChatEngine {
                     }
                 }
 
-                if (chosenIdx >= 0 && chosenIdx < pendingContactChoice.choices.size()) {
-                    ContactBook.ContactEntry chosen = pendingContactChoice.choices.get(chosenIdx);
-                    String msgToSend = pendingContactChoice.message;
-                    pendingContactChoice = null;
+                if (chosenIdx >= 0 && chosenIdx < state.pendingContactChoice.choices.size()) {
+                    ContactBook.ContactEntry chosen = state.pendingContactChoice.choices.get(chosenIdx);
+                    String msgToSend = state.pendingContactChoice.message;
+                    state.pendingContactChoice = null;
 
                     actions.sendWhatsApp(chosen.phone, msgToSend);
                     return new ChatResult("Selected Option " + (chosenIdx + 1) + ": " + chosen.name + " (" + chosen.phone + "). Sending message on WhatsApp now, Sir!\nMessage: \"" + msgToSend + "\"", "jarvis_whatsapp", 1.0);
-                } else if (chosenIdx >= pendingContactChoice.choices.size()) {
-                    return new ChatResult("Please choose a valid option number between 1 and " + pendingContactChoice.choices.size() + " (or type 'cancel').", "jarvis_whatsapp_pending", 1.0);
+                } else if (chosenIdx >= state.pendingContactChoice.choices.size()) {
+                    return new ChatResult("Please choose a valid option number between 1 and " + state.pendingContactChoice.choices.size() + " (or type 'cancel').", "jarvis_whatsapp_pending", 1.0);
                 } else {
                     // If user didn't pick a valid option or issued a new command/query, clear pending state and continue execution
-                    pendingContactChoice = null;
+                    state.pendingContactChoice = null;
                 }
             }
         }
@@ -1338,10 +1360,10 @@ public class ChatEngine {
                     }
 
                     if (rawMsg.isBlank()) {
-                        pendingAwaitingContent = new PendingAwaitingContent(null, "all family members", clock.millis(), true, familyPhones);
+                        state.pendingAwaitingContent = new PendingAwaitingContent(null, "all family members", clock.millis(), true, familyPhones);
                         return new ChatResult("What message should I send to all family members?, Boss.", "jarvis_whatsapp_awaiting_content", 1.0);
                     } else {
-                        pendingWhatsApp = new PendingWhatsApp(null, "all family members", rawMsg, clock.millis(), true, familyPhones);
+                        state.pendingWhatsApp = new PendingWhatsApp(null, "all family members", rawMsg, clock.millis(), true, familyPhones);
                         return new ChatResult("Send '" + rawMsg + "' to all family members? Say yes.", "jarvis_whatsapp_family_broadcast_confirm", 1.0);
                     }
                 }
@@ -1353,10 +1375,10 @@ public class ChatEngine {
                     if (displayName == null || displayName.isBlank()) displayName = target;
 
                     if (rawMsg.isBlank()) {
-                        pendingAwaitingContent = new PendingAwaitingContent(mappedPhone, displayName, clock.millis());
+                        state.pendingAwaitingContent = new PendingAwaitingContent(mappedPhone, displayName, clock.millis());
                         return new ChatResult("What message should I send to " + displayName + "?, Boss.", "jarvis_whatsapp_awaiting_content", 1.0);
                     } else {
-                        pendingWhatsApp = new PendingWhatsApp(mappedPhone, displayName, rawMsg, clock.millis(), false, null);
+                        state.pendingWhatsApp = new PendingWhatsApp(mappedPhone, displayName, rawMsg, clock.millis(), false, null);
                         if (SecretFilter.containsSecret(rawMsg)) {
                             return new ChatResult("Warning: message contains sensitive data. Send '" + SecretFilter.mask(rawMsg) + "' to " + displayName + " (" + maskNumber(mappedPhone) + ")? Say yes.", "jarvis_whatsapp_confirm", 1.0);
                         }
@@ -1371,17 +1393,17 @@ public class ChatEngine {
                 } else if (matches.size() == 1) {
                     ContactBook.ContactEntry single = matches.get(0);
                     if (rawMsg.isBlank()) {
-                        pendingAwaitingContent = new PendingAwaitingContent(single.phone, single.name, clock.millis());
+                        state.pendingAwaitingContent = new PendingAwaitingContent(single.phone, single.name, clock.millis());
                         return new ChatResult("What message should I send to " + single.name + "?, Boss.", "jarvis_whatsapp_awaiting_content", 1.0);
                     } else {
-                        pendingWhatsApp = new PendingWhatsApp(single.phone, single.name, rawMsg, clock.millis(), false, null);
+                        state.pendingWhatsApp = new PendingWhatsApp(single.phone, single.name, rawMsg, clock.millis(), false, null);
                         if (SecretFilter.containsSecret(rawMsg)) {
                             return new ChatResult("Warning: message contains sensitive data. Send '" + SecretFilter.mask(rawMsg) + "' to " + single.name + " (" + maskNumber(single.phone) + ")? Say yes.", "jarvis_whatsapp_confirm", 1.0);
                         }
                         return new ChatResult("Send '" + rawMsg + "' to " + single.name + " (" + maskNumber(single.phone) + ")? Say yes.", "jarvis_whatsapp_confirm", 1.0);
                     }
                 } else {
-                    pendingContactChoice = new PendingContactChoice(target, matches, rawMsg, clock.millis());
+                    state.pendingContactChoice = new PendingContactChoice(target, matches, rawMsg, clock.millis());
                     StringBuilder sb = new StringBuilder("Found ").append(matches.size()).append(" contacts matching '").append(target).append("', Boss:\n");
                     for (int i = 0; i < matches.size(); i++) {
                         ContactBook.ContactEntry e = matches.get(i);
@@ -1739,7 +1761,7 @@ if (isRestartCommand) {
                 || rawTrimLower.equals("kill all")
                 || rawTrimLower.equals("terminate all"));
         if (isCloseAll) {
-            this.pendingCloseAllTimestamp = clock.millis();
+            state.pendingCloseAllTimestamp = clock.millis();
             return new ChatResult("Close all apps? Unsaved work will be lost. Say 'confirm' to proceed.", "jarvis_close_all", 1.0);
         }
 

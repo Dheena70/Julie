@@ -43,6 +43,58 @@ public class GoldenExtraTest {
 
     static final MutableClock CLOCK = new MutableClock(Instant.parse("2026-10-25T10:00:00Z"), ZoneId.of("Asia/Kolkata"));
 
+    static class RouterActions implements chatbot.system.SystemActions {
+        FakeSystemActions target;
+        public void setTarget(FakeSystemActions target) { this.target = target; }
+        @Override public boolean isScreenLocked() { return target != null && target.isScreenLocked(); }
+        @Override public String shutdown(int seconds) { return target != null ? target.shutdown(seconds) : ""; }
+        @Override public String abortShutdown() { return target != null ? target.abortShutdown() : ""; }
+        @Override public String restart(int seconds) { return target != null ? target.restart(seconds) : ""; }
+        @Override public String lockWorkstation() { return target != null ? target.lockWorkstation() : ""; }
+        @Override public String handleUnlockRequest(String pin) { return target != null ? target.handleUnlockRequest(pin) : ""; }
+        @Override public String sleepSystem() { return target != null ? target.sleepSystem() : ""; }
+        @Override public String turnOffScreen() { return target != null ? target.turnOffScreen() : ""; }
+        @Override public String wakeScreen() { return target != null ? target.wakeScreen() : ""; }
+        @Override public String toggleDarkMode(String state) { return target != null ? target.toggleDarkMode(state) : ""; }
+        @Override public String toggleRadio(String radio, String state) { return target != null ? target.toggleRadio(radio, state) : ""; }
+        @Override public String changeVolume(String level) { return target != null ? target.changeVolume(level) : ""; }
+        @Override public String pauseMedia() { return target != null ? target.pauseMedia() : ""; }
+        @Override public boolean stopSpeaking() { return target != null && target.stopSpeaking(); }
+        @Override public String launchApp(String appName) { return target != null ? target.launchApp(appName) : ""; }
+        @Override public String closeApp(String appName) { return target != null ? target.closeApp(appName) : ""; }
+        @Override public String closeAllApps() { return target != null ? target.closeAllApps() : ""; }
+        @Override public String openFolder(String folderName) { return target != null ? target.openFolder(folderName) : ""; }
+        @Override public String openUrl(String url) { return target != null ? target.openUrl(url) : ""; }
+        @Override public String searchGoogle(String query) { return target != null ? target.searchGoogle(query) : ""; }
+        @Override public String searchYouTube(String query) { return target != null ? target.searchYouTube(query) : ""; }
+        @Override public String playYouTube(String query) { return target != null ? target.playYouTube(query) : ""; }
+        @Override public String playSpotify(String query) { return target != null ? target.playSpotify(query) : ""; }
+        @Override public String captureScreenshot(String targetParam) { return target != null ? target.captureScreenshot(targetParam) : ""; }
+        @Override public boolean isScreenRecording() { return target != null && target.isScreenRecording(); }
+        @Override public String startScreenRecording() { return target != null ? target.startScreenRecording() : ""; }
+        @Override public String stopScreenRecording() { return target != null ? target.stopScreenRecording() : ""; }
+        @Override public String simulateHotkey(String combo) { return target != null ? target.simulateHotkey(combo) : ""; }
+        @Override public String setTimer(int seconds, String reason) { return target != null ? target.setTimer(seconds, reason) : ""; }
+        @Override public String cancelTimer() { return target != null ? target.cancelTimer() : ""; }
+        @Override public String setAlarm(String timeStr, String label) { return target != null ? target.setAlarm(timeStr, label) : ""; }
+        @Override public String cancelAlarm() { return target != null ? target.cancelAlarm() : ""; }
+        @Override public String cancelReminder() { return target != null ? target.cancelReminder() : ""; }
+        @Override public String sendWhatsApp(String targetParam, String message) { return target != null ? target.sendWhatsApp(targetParam, message) : ""; }
+        @Override public String getBatteryStatus() { return target != null ? target.getBatteryStatus() : ""; }
+        @Override public String getDiskStatus() { return target != null ? target.getDiskStatus() : ""; }
+        @Override public String getSystemInfo() { return target != null ? target.getSystemInfo() : ""; }
+        @Override public String checkSystemUsageStatus() { return target != null ? target.checkSystemUsageStatus() : ""; }
+        @Override public String getActiveWindowTitle() { return target != null ? target.getActiveWindowTitle() : ""; }
+        @Override public String getOpenAppsSummary() { return target != null ? target.getOpenAppsSummary() : ""; }
+        @Override public String getClipboardText() { return target != null ? target.getClipboardText() : ""; }
+        @Override public String analyzeClipboard() { return target != null ? target.analyzeClipboard() : ""; }
+        @Override public String getCurrentContextSummary() { return target != null ? target.getCurrentContextSummary() : ""; }
+        @Override public String authorizeAccess() { return target != null ? target.authorizeAccess() : ""; }
+        @Override public String resumeSurveillance() { return target != null ? target.resumeSurveillance() : ""; }
+        @Override public String generateImage(String prompt) { return target != null ? target.generateImage(prompt) : ""; }
+        @Override public String executeVideoEdit(String prompt) { return target != null ? target.executeVideoEdit(prompt) : ""; }
+    }
+
     public static void main(String[] args) throws Exception {
         Path inputPath = Paths.get("src", "test", "resources", "golden_extra.tsv");
         if (!Files.exists(inputPath)) {
@@ -73,6 +125,10 @@ public class GoldenExtraTest {
         ContactBook.addContact("Ravi2", "919000000012");
         EmergencyManager.loadContacts();
 
+        RouterActions router = new RouterActions();
+        ChatEngine sharedEngine = new ChatEngine("data/intents.csv", router, CLOCK);
+        Map<String, FakeSystemActions> sessionFakes = new HashMap<>();
+
         for (Row r : rows) {
             if (r.id().startsWith("@advance") || r.phrase().startsWith("@advance")) {
                 String phrase = r.phrase().isBlank() ? r.id() : r.phrase();
@@ -86,48 +142,35 @@ public class GoldenExtraTest {
                 continue;
             }
 
+            FakeSystemActions currentFake = sessionFakes.computeIfAbsent(r.session(), s -> new FakeSystemActions());
+            router.setTarget(currentFake);
+            EmergencyManager.setNotifier((target, msg) -> currentFake.sendWhatsApp(target, msg));
+
             if (r.id().startsWith("@window") || r.phrase().startsWith("@window")) {
                 String phrase = r.phrase().isBlank() ? r.id() : r.phrase();
                 String title = phrase.replace("@window", "").trim();
-                Ctx c = sessions.computeIfAbsent(r.session(), s -> {
-                    try {
-                        FakeSystemActions f = new FakeSystemActions();
-                        return new Ctx(f, new ChatEngine("data/intents.csv", f, CLOCK));
-                    } catch (IOException e) {
-                        throw new RuntimeException(e);
-                    }
-                });
-                c.fake.activeWindowTitle = title;
+                currentFake.activeWindowTitle = title;
                 if (RECORD) {
                     recorded.add(String.join("\t", r.id(), r.session(), r.phrase(), "", "", ""));
                 }
                 continue;
             }
-            Ctx c = sessions.computeIfAbsent(r.session(), s -> {
-                try {
-                    FakeSystemActions f = new FakeSystemActions();
-                    return new Ctx(f, new ChatEngine("data/intents.csv", f, CLOCK));
-                } catch (IOException e) {
-                    throw new RuntimeException(e);
-                }
-            });
-            EmergencyManager.setNotifier((target, msg) -> c.fake.sendWhatsApp(target, msg));
 
-            c.fake.calls.clear();
+            currentFake.calls.clear();
             if ("wa_unlock_1".equals(r.id())) {
-                c.fake.screenLocked = true;
+                currentFake.screenLocked = true;
             }
             ChatEngine.ChatResult res;
             try {
-                res = c.engine.getResponse(r.phrase());
+                res = sharedEngine.getResponse(r.phrase(), r.session());
             } catch (Throwable t) {
                 res = new ChatEngine.ChatResult("CRASH: " + t.getClass().getSimpleName() + ": " + t.getMessage(), "crash", 0.0);
             } finally {
                 if ("wa_unlock_1".equals(r.id())) {
-                    c.fake.screenLocked = false;
+                    currentFake.screenLocked = false;
                 }
             }
-            String actualCalls = String.join(";", c.fake.calls);
+            String actualCalls = String.join(";", currentFake.calls);
 
             if (RECORD) {
                 recorded.add(String.join("\t", r.id(), r.session(), r.phrase(), res.intent, actualCalls, r.notes()));
@@ -137,12 +180,12 @@ public class GoldenExtraTest {
             boolean ok = r.intent().equals(res.intent) && r.calls().equals(actualCalls);
             if ("emg_1b".equals(r.id()) || "emg_auto_1b".equals(r.id()) || "st_2".equals(r.id())) {
                 ok = "jarvis_emergency".equals(res.intent)
-                        && c.fake.calls.size() == 5
-                        && c.fake.hasCalled("sendWhatsApp:919000000001:")
-                        && c.fake.hasCalled("sendWhatsApp:919000000002:")
-                        && c.fake.hasCalled("sendWhatsApp:919000000003:")
-                        && c.fake.hasCalled("sendWhatsApp:919000000004:")
-                        && c.fake.hasCalled("sendWhatsApp:919000000005:");
+                        && currentFake.calls.size() == 5
+                        && currentFake.hasCalled("sendWhatsApp:919000000001:")
+                        && currentFake.hasCalled("sendWhatsApp:919000000002:")
+                        && currentFake.hasCalled("sendWhatsApp:919000000003:")
+                        && currentFake.hasCalled("sendWhatsApp:919000000004:")
+                        && currentFake.hasCalled("sendWhatsApp:919000000005:");
             }
             if (ok && ("emg_1".equals(r.id()) || "emg_2".equals(r.id()) || r.id().startsWith("emg_pos_")
                     || "emg_auto_1".equals(r.id()) || "emg_auto_2".equals(r.id())

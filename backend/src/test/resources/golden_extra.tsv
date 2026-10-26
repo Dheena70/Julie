@@ -140,11 +140,11 @@ cchr_3	s_cchr3	close chrome tab	jarvis_close_tab	getActiveWindowTitle
 canti_1	s1	close antigravity	jarvis_close_antigravity		PROTECTED: Antigravity IDE is hosting the agent and cannot be terminated
 call_1	s_closeall	close all apps	jarvis_close_all
 call_1b	s_closeall	confirm	jarvis_close_all	closeAllApps
-call_1c	s_new	confirm	fallback
-call_1d_init	s_expire	close all apps	jarvis_close_all
+call_1c	s_new	confirm	jarvis_nothing_pending		
+call_1d_init	s_expire	close all apps	jarvis_close_all		
 @advance	s_expire	@advance 11s
-call_1d_confirm	s_expire	confirm	fallback
-call_2	s_tamil	ella apps um close pannu	jarvis_close_all
+call_1d_confirm	s_expire	confirm	jarvis_nothing_pending		
+call_2	s_tamil	ella apps um close pannu	jarvis_close_all		
 cthis_1	s1	close this	jarvis_close_this	getActiveWindowTitle;simulateHotkey:alt+f4
 cthis_2	s1	close this window	jarvis_close_this	getActiveWindowTitle;simulateHotkey:alt+f4
 cgen_1	s1	close	fallback
@@ -277,7 +277,7 @@ st_2	s_st	yes	jarvis_emergency	sendWhatsApp:919000000001:[EMERGENCY] URGENT SOS 
 st_3a	s_st3	emergency alert	jarvis_emergency_pending		
 st_3b	s_st3	message dad hi	jarvis_emergency_pending		DECISION: command refused while emergency pending
 st_4a	s_st4a	emergency alert	jarvis_emergency_pending		
-st_4b	s_st4b	yes	fallback		DECISION: cross session yes returns nothing pending
+st_4b	s_st4b	yes	jarvis_nothing_pending		DECISION: cross session yes returns nothing pending
 health_1	s1	i feel sick	fallback		
 health_2	s1	enaku udambu sari illa	fallback		
 wa_1	s1	send whatsapp to dad hi	jarvis_whatsapp_confirm		
@@ -302,10 +302,10 @@ wa_stale_2	s5	1	jarvis_whatsapp_expired
 wa_cancel_1	s6	message dad	jarvis_whatsapp_awaiting_content		
 wa_cancel_2	s6	cancel	jarvis_whatsapp_cancelled		
 wa_cross_1	s7	message dad	jarvis_whatsapp_awaiting_content		
-wa_cross_2	s8	yes	fallback		
+wa_cross_2	s8	yes	jarvis_nothing_pending		
 bcast_1	s9	message my family good morning	jarvis_whatsapp_family_broadcast_confirm		
 bcast_2	s9	yes	jarvis_whatsapp_family_broadcast	sendWhatsApp:919000000001:good morning;sendWhatsApp:919000000002:good morning;sendWhatsApp:919000000003:good morning;sendWhatsApp:919000000004:good morning;sendWhatsApp:919000000005:good morning	
-bcast_3	s10	yes	fallback		
+bcast_3	s10	yes	jarvis_nothing_pending		
 contacts_1	s1	show contacts	jarvis_contacts_show		
 contacts_2	s1	how many contacts	jarvis_contacts_count		
 contacts_3	s1	save contact tester 9876500000	jarvis_contact_saved		
@@ -330,4 +330,10 @@ wa_urgent_1	s11	message dad emergency	jarvis_whatsapp_confirm
 wa_unlock_1	s12	message dad hi	jarvis_whatsapp_locked		
 wa_dup_1	s13	message dad hi	jarvis_whatsapp_confirm		
 wa_dup_1b	s13	yes	jarvis_whatsapp	sendWhatsApp:919000000001:hi	
-wa_dup_1c	s13	yes	fallback		
+wa_dup_1c	s13	yes	jarvis_nothing_pending		
+iso_1	s_ui	message dad hi	jarvis_whatsapp_confirm		
+iso_2	s_tg	yes	jarvis_nothing_pending		
+iso_3	s_ui	yes	jarvis_whatsapp	sendWhatsApp:919000000001:hi	
+iso_4	s_ui	emergency alert	jarvis_emergency_pending		
+iso_5	s_tg	cancel	jarvis_nothing_pending		
+iso_6	s_ui	cancel	jarvis_emergency_cancelled		
