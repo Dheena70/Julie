@@ -47,6 +47,14 @@ import javax.imageio.ImageIO;
  * screenshot capture, file/note creation, and live hardware diagnostics.
  */
 public class SystemController {
+    public static volatile boolean TEST_TRIPWIRE = false;
+
+    public static void guardTest(String name) {
+        if (TEST_TRIPWIRE) {
+            throw new AssertionError("real SystemController call in test: " + name);
+        }
+    }
+
 
     // Hardware audio concurrency & state guards
     private static final java.util.concurrent.locks.ReentrantLock micLock = new java.util.concurrent.locks.ReentrantLock();
@@ -55,6 +63,7 @@ public class SystemController {
     private static final Object speechProcessLock = new Object();
 
     public static boolean isSpeaking() {
+        guardTest("isSpeaking");
         return isSpeakingState.get();
     }
 
@@ -64,6 +73,7 @@ public class SystemController {
      * @return true if an active speech process was terminated, false if none was running.
      */
     public static boolean stopSpeaking() {
+        guardTest("stopSpeaking");
         synchronized (speechProcessLock) {
             boolean stopped = false;
             if (currentSpeechProcess != null && currentSpeechProcess.isAlive()) {
@@ -201,6 +211,7 @@ public class SystemController {
 
     /** Launches a desktop application by name or alias from the closed allowlist. */
     public static String launchApp(String appName) {
+        guardTest("launchApp");
         if (appName == null || appName.isBlank()) {
             return "Application name cannot be empty.";
         }
@@ -239,6 +250,7 @@ public class SystemController {
 
     /** Opens an existing folder in Windows Explorer (Downloads, Desktop, Documents, etc.). */
     public static String openFolder(String folderName) {
+        guardTest("openFolder");
         String clean = (folderName == null ? "" : folderName.trim().toLowerCase());
         String path;
         String userHome = System.getProperty("user.home");
@@ -275,6 +287,7 @@ public class SystemController {
 
     /** Opens a URL in Google Chrome (or default browser) in a full interactive window. */
     public static String openUrl(String url) {
+        guardTest("openUrl");
         if (url == null || url.isBlank()) return "URL cannot be empty.";
         wakeScreen();
         String candidate = url.trim();
@@ -310,6 +323,7 @@ public class SystemController {
 
     /** Searches Google for a query. */
     public static String searchGoogle(String query) {
+        guardTest("searchGoogle");
         if (query == null || query.isBlank()) return "Please specify what you want to search.";
         String encoded = URLEncoder.encode(query.trim(), StandardCharsets.UTF_8);
         return openUrl("https://www.google.com/search?q=" + encoded);
@@ -321,6 +335,7 @@ public class SystemController {
      * with autoplay=1 so the user doesn't have to manually click anything!
      */
     public static String playYouTube(String query) {
+        guardTest("playYouTube");
         if (query == null || query.isBlank()) {
             return openUrl("https://www.youtube.com");
         }
@@ -408,11 +423,13 @@ public class SystemController {
 
     /** Searches or plays a query on YouTube. Directly autoplays the video! */
     public static String searchYouTube(String query) {
+        guardTest("searchYouTube");
         return playYouTube(query);
     }
 
     /** Launches any URL or Windows URI protocol scheme (spotify, whatsapp, ms-settings, ms-clock, http, https, etc.) */
     public static void launchProtocolUri(String uri) {
+        guardTest("launchProtocolUri");
         if (uri == null || uri.isBlank()) return;
         if (!UriGuard.isAllowed(uri)) {
             System.err.println("[UriGuard] Blocked unauthorized protocol URI: " + uri);
@@ -443,6 +460,7 @@ public class SystemController {
      * pressing Enter to start playing the music automatically!
      */
     public static String playSpotify(String query) {
+        guardTest("playSpotify");
         if (query == null || query.isBlank()) {
             launchApp("spotify");
             return "Opened Spotify for you, Sir! ";
@@ -491,6 +509,7 @@ public class SystemController {
      * direction: "up", "down", or "mute"
      */
     public static String changeVolume(String direction) {
+        guardTest("changeVolume");
         int keyCode;
         int count = 4; // Each tap is ~2% volume
         String actionName;
@@ -527,6 +546,7 @@ public class SystemController {
      * Simulates Windows VK_MEDIA_PLAY_PAUSE (0xB3) and VK_MEDIA_STOP (0xB2) via user32.dll keybd_event.
      */
     public static String pauseMedia() {
+        guardTest("pauseMedia");
         String ps = "Add-Type -MemberDefinition '[DllImport(\"user32.dll\")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, IntPtr dwExtraInfo);' -Name Win32MediaUtil -Namespace Win32 -ErrorAction SilentlyContinue;\n"
                 + "try {\n"
                 + "  [Win32.Win32MediaUtil]::keybd_event(0xB3, 0, 1, [IntPtr]::Zero);\n"
@@ -541,6 +561,7 @@ public class SystemController {
 
     /** Reads battery percentage on Windows. */
     public static String getBatteryStatus() {
+        guardTest("getBatteryStatus");
         ShellRunner.Result r = ShellRunner.powershell("Write-Output ((Get-CimInstance Win32_Battery).EstimatedChargeRemaining.ToString() + '%')", Duration.ofSeconds(4));
         if (r.exitCode() == 0 && !r.output().isBlank()) {
             return "Battery is at " + r.output().trim() + ".";
@@ -550,6 +571,7 @@ public class SystemController {
 
     /** Returns power diagnostics including percentage and online/offline (charging) status. */
     public static String getPowerDiagnostics() {
+        guardTest("getPowerDiagnostics");
         ShellRunner.Result r = ShellRunner.powershell("Add-Type -AssemblyName System.Windows.Forms; $p = [System.Windows.Forms.SystemInformation]::PowerStatus; Write-Output \"Percent: $([int]($p.BatteryLifePercent * 100))%, Status: $($p.PowerLineStatus)\"", Duration.ofSeconds(4));
         if (r.exitCode() == 0 && !r.output().isBlank()) {
             return r.output().trim();
@@ -559,6 +581,7 @@ public class SystemController {
 
     /** Returns free and total disk space on the primary drive. */
     public static String getDiskStatus() {
+        guardTest("getDiskStatus");
         File drive = new File("C:\\");
         long freeBytes = drive.getFreeSpace();
         long totalBytes = drive.getTotalSpace();
@@ -571,6 +594,7 @@ public class SystemController {
 
     /** Returns quick system statistics (RAM and CPU cores). */
     public static String getSystemInfo() {
+        guardTest("getSystemInfo");
         int cores = Runtime.getRuntime().availableProcessors();
         long maxMemory = Runtime.getRuntime().maxMemory() / (1024 * 1024);
         long freeMemory = Runtime.getRuntime().freeMemory() / (1024 * 1024);
@@ -646,6 +670,7 @@ public class SystemController {
      * saves it to the Desktop, and opens it.
      */
     public static String captureScreenshot(String target) {
+        guardTest("captureScreenshot");
         try {
             String cleanTarget = (target != null) ? target.trim().toLowerCase() : "";
             String targetLabel = "Screen";
@@ -740,6 +765,7 @@ public class SystemController {
 
     /** Captures a full-screen screenshot, saves it to Pictures\Screenshots, and opens it. */
     public static String captureScreenshot() {
+        guardTest("captureScreenshot");
         return captureScreenshot(null);
     }
 
@@ -751,6 +777,7 @@ public class SystemController {
      * Output is stored in C:\Users\ELCOT\Videos\Captures.
      */
     public static String startScreenRecording() {
+        guardTest("startScreenRecording");
         try {
             File tempDir = new File("C:\\Users\\ELCOT\\Desktop\\JARVIS\\backend\\temp");
             if (!tempDir.exists()) tempDir.mkdirs();
@@ -801,6 +828,7 @@ public class SystemController {
      * Stops the active screen recording and finalizes the MP4 video.
      */
     public static String stopScreenRecording() {
+        guardTest("stopScreenRecording");
         try {
             File tempDir = new File("C:\\Users\\ELCOT\\Desktop\\JARVIS\\backend\\temp");
             File statusFile = new File(tempDir, "recording_status.txt");
@@ -848,6 +876,7 @@ public class SystemController {
     }
 
     public static File getLastRecordedVideoFile() {
+        guardTest("getLastRecordedVideoFile");
         try {
             File tempDir = new File("C:\\Users\\ELCOT\\Desktop\\JARVIS\\backend\\temp");
             File statusFile = new File(tempDir, "recording_status.txt");
@@ -871,6 +900,7 @@ public class SystemController {
 
     /** Captures a full-screen screenshot and returns the File object without opening it (for Telegram/mobile). */
     public static File captureScreenshotFile() {
+        guardTest("captureScreenshotFile");
         try {
             File tempDir = new File("C:\\Users\\ELCOT\\Desktop\\JARVIS\\backend\\temp");
             if (!tempDir.exists()) {
@@ -914,6 +944,7 @@ public class SystemController {
      * Used for Vision analysis (no file is saved to Desktop).
      */
     public static String captureScreenshotAsBase64() {
+        guardTest("captureScreenshotAsBase64");
         try {
             File file = captureScreenshotFile();
             if (file != null && file.exists() && file.length() > 5000) {
@@ -941,6 +972,7 @@ public class SystemController {
      * Uses ffmpeg (recommended) or falls back gracefully.
      */
     public static String captureWebcamAsBase64() {
+        guardTest("captureWebcamAsBase64");
         try {
             String tempFile = System.getProperty("java.io.tmpdir") + "jarvis_webcam_" + System.currentTimeMillis() + ".jpg";
 
@@ -1038,6 +1070,7 @@ public class SystemController {
 
     /** Creates a quick text note on the Desktop and opens it in Notepad. */
     public static String createDesktopNote(String title, String content) {
+        guardTest("createDesktopNote");
         try {
             String timeStamp = new SimpleDateFormat("yyyyMMdd_HHmmss").format(new Date());
             Path desktop = Paths.get(System.getProperty("user.home"), "Desktop").toAbsolutePath().normalize();
@@ -1071,6 +1104,7 @@ public class SystemController {
 
     /** Creates a new folder on the Desktop. */
     public static String createDesktopFolder(String folderName) {
+        guardTest("createDesktopFolder");
         if (folderName == null || folderName.isBlank()) return "Please specify a folder name.";
         String clean = folderName.trim();
         for (char c : clean.toCharArray()) {
@@ -1099,12 +1133,14 @@ public class SystemController {
 
     /** Locks the Windows workstation. */
     public static String lockWorkstation() {
+        guardTest("lockWorkstation");
         boolean ok = ShellRunner.spawn(List.of("rundll32.exe", "user32.dll,LockWorkStation"));
         return ok ? "Locking your workstation now, Sir." : "Could not lock screen.";
     }
 
     /** Unlocks or wakes the workstation screen and gives actionable instructions for remote usage. */
     public static String handleUnlockRequest(String pin) {
+        guardTest("handleUnlockRequest");
         wakeScreen();
         if (pin != null && !pin.isBlank()) {
             return "Laptop screen has been awakened, Boss.\n\n"
@@ -1122,6 +1158,7 @@ public class SystemController {
 
     /** Shuts down the Windows machine with an optional grace period in seconds. */
     public static String shutdown(int seconds) {
+        guardTest("shutdown");
         int t = Math.max(0, seconds);
         ShellRunner.spawn(List.of("shutdown.exe", "/s", "/t", String.valueOf(t), "/c", "Jarvis remote shutdown initiated by Boss"));
         return "Initiating system shutdown in " + t + " seconds, Boss. Say 'cancel shutdown' if you wish to abort.";
@@ -1129,12 +1166,14 @@ public class SystemController {
 
     /** Aborts an ongoing scheduled Windows shutdown. */
     public static String abortShutdown() {
+        guardTest("abortShutdown");
         ShellRunner.spawn(List.of("shutdown.exe", "/a"));
         return "System shutdown has been successfully cancelled, Boss.";
     }
 
     /** Restarts the Windows machine cleanly. */
     public static String restart(int seconds) {
+        guardTest("restart");
         int t = Math.max(2, seconds);
         ShellRunner.spawn(List.of("shutdown.exe", "/r", "/t", String.valueOf(t), "/f", "/c", "Jarvis remote restart initiated by Boss"));
         return "Restarting system now, Boss. System will reboot in " + t + " seconds. Say 'cancel shutdown' if you wish to abort.";
@@ -1142,6 +1181,7 @@ public class SystemController {
 
     /** Puts the Windows machine into System Sleep / Standby mode. */
     public static String sleepSystem() {
+        guardTest("sleepSystem");
         Thread.startVirtualThread(() -> {
             try {
                 Thread.sleep(1500);
@@ -1156,6 +1196,7 @@ public class SystemController {
      * Checks if someone is currently using the laptop (idle time, active window, live camera & screen capture).
      */
     public static String checkSystemUsageStatus() {
+        guardTest("checkSystemUsageStatus");
         try {
             File resFile = new File("C:\\Users\\ELCOT\\Desktop\\JARVIS\\backend\\temp\\check_result.txt");
             if (resFile.exists()) {
@@ -1183,6 +1224,7 @@ public class SystemController {
      * Authorizes current user access and silences surveillance alerts.
      */
     public static String authorizeAccess() {
+        guardTest("authorizeAccess");
         try {
             File flag = new File("C:\\Users\\ELCOT\\Desktop\\JARVIS\\backend\\temp\\authorized_access.flag");
             if (!flag.getParentFile().exists()) flag.getParentFile().mkdirs();
@@ -1197,6 +1239,7 @@ public class SystemController {
      * Resumes strict surveillance and sensitive file monitoring.
      */
     public static String resumeSurveillance() {
+        guardTest("resumeSurveillance");
         try {
             File flag = new File("C:\\Users\\ELCOT\\Desktop\\JARVIS\\backend\\temp\\authorized_access.flag");
             if (flag.exists()) {
@@ -1216,6 +1259,7 @@ public class SystemController {
      * Direct execution of PowerShell commands without secondary security check (for approved actions and internal use).
      */
     public static String executePowerShellDirect(String script) {
+        guardTest("executePowerShellDirect");
         if (script == null || script.isBlank()) return "Empty command.";
 
         // Security Guardrails: Protect critical OS paths and formats
@@ -1237,6 +1281,7 @@ public class SystemController {
      * Executes arbitrary PowerShell commands with mandatory SecurityGuard risk assessment gate.
      */
     public static String executePowerShell(String script) {
+        guardTest("executePowerShell");
         if (script == null || script.isBlank()) return "Empty command.";
 
         // Security Guardrails: Protect critical OS paths and formats
@@ -1259,6 +1304,7 @@ public class SystemController {
      * Prevents all string escaping, quote nesting, and line break issues on Windows.
      */
     public static String executePowerShellEncoded(String script) {
+        guardTest("executePowerShellEncoded");
         if (script == null || script.isBlank()) return "Empty command.";
         String fullScript = "$ProgressPreference = 'SilentlyContinue'; $WarningPreference = 'SilentlyContinue'; $InformationPreference = 'SilentlyContinue';\n" + script;
         ShellRunner.Result r = ShellRunner.powershellEncoded(fullScript, Duration.ofSeconds(15));
@@ -1273,6 +1319,7 @@ public class SystemController {
      * Returns a short status message.
      */
     public static String speak(String text) {
+        guardTest("speak");
         if (text == null || text.isBlank()) {
             return "Nothing to speak.";
         }
@@ -1364,6 +1411,7 @@ public class SystemController {
      * @param timeoutSeconds How many seconds to listen (recommended 5â€“8)
      */
     public static String listenOnce(int timeoutSeconds) {
+        guardTest("listenOnce");
         if (!micLock.tryLock()) {
             System.err.println("[SystemController] Microphone is currently in use. Blocking concurrent audio capture.");
             return "ERROR: Microphone in use";
@@ -1406,6 +1454,7 @@ public class SystemController {
 
     /** Simulates keyboard hotkeys like Win+D (show desktop) or Alt+Tab. */
     public static String simulateHotkey(String combo) {
+        guardTest("simulateHotkey");
         if (combo == null) return "Invalid hotkey.";
         try {
             Robot robot = new Robot();
@@ -1440,6 +1489,7 @@ public class SystemController {
      * Uses Windows Runtime Radio Management API.
      */
     public static String toggleRadio(String radioKind, String targetState) {
+        guardTest("toggleRadio");
         if (radioKind == null) return "Invalid device.";
         String cleanKind = radioKind.trim().toLowerCase();
         String expectedKind = cleanKind.contains("blue") ? "Bluetooth" : "WiFi";
@@ -1478,6 +1528,7 @@ public class SystemController {
      * Preserves core system & backend processes (java JARVIS server, JarvisSecuritySentinel, python wake listener, Windows shell).
      */
     public static String closeAllApps() {
+        guardTest("closeAllApps");
         String script =
             "$ProgressPreference = 'SilentlyContinue';\n"
             + "$targets = @('chrome', 'msedge', 'spotify', 'vlc', 'notepad', 'calc', 'CalculatorApp', 'WhatsApp', 'WINWORD', 'EXCEL', 'POWERPNT', 'Telegram', 'Unigram', 'SnippingTool', 'Code', 'Antigravity', 'Filmora', 'Canva', 'AnyDesk', 'Solitaire', 'AngryBirds', 'BeachBuggy');\n"
@@ -1529,6 +1580,7 @@ public class SystemController {
 
     /** Directly closes a running application by name or alias and verifies termination. */
     public static String closeApp(String appName) {
+        guardTest("closeApp");
         if (appName == null || appName.isBlank()) return "Please specify an application to close, Boss.";
         String clean = appName.trim().toLowerCase();
 
@@ -1597,6 +1649,7 @@ public class SystemController {
 
     /** Directly toggles Windows Dark Mode ON or OFF. */
     public static String toggleDarkMode(String state) {
+        guardTest("toggleDarkMode");
         boolean on = state == null || state.equalsIgnoreCase("on") || state.equalsIgnoreCase("enable") || state.equalsIgnoreCase("dark");
         int val = on ? 0 : 1; // 0 = Dark mode, 1 = Light mode
         String psCmd = "Set-ItemProperty -Path HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize -Name AppsUseLightTheme -Value " + val + "; "
@@ -1607,6 +1660,7 @@ public class SystemController {
 
     /** Directly turns off the monitor display (sleep screen). */
     public static String turnOffScreen() {
+        guardTest("turnOffScreen");
         String psCmd = "(Add-Type '[DllImport(\"user32.dll\")]public static extern int SendMessage(int hWnd, int hMsg, int wParam, int lParam);' -Name a -Passthru)::SendMessage(-1,0x0112,0xF170,2)";
         ShellRunner.powershell(psCmd, Duration.ofSeconds(3));
         return "Display turned off, Sir.";
@@ -1614,6 +1668,7 @@ public class SystemController {
 
     /** Awakens and turns ON the monitor display from sleep or screen-off state. */
     public static String wakeScreen() {
+        guardTest("wakeScreen");
         try {
             java.awt.Robot robot = new java.awt.Robot();
             robot.keyPress(java.awt.event.KeyEvent.VK_SHIFT);
@@ -1637,6 +1692,7 @@ public class SystemController {
 
     /** Sets a countdown timer with background chime and visual popup alert. */
     public static String setTimer(int seconds, String label) {
+        guardTest("setTimer");
         if (seconds <= 0) seconds = 60;
         String cleanLabel = (label == null || label.isBlank()) ? "Timer Alert" : label.trim();
         final int sec = seconds;
@@ -1652,6 +1708,7 @@ public class SystemController {
 
     /** Opens Windows Clock / Alarm app for the user. */
     public static String setAlarm(String timeStr, String label) {
+        guardTest("setAlarm");
         String cleanLabel = (label == null || label.isBlank()) ? "Alarm" : label.trim();
         try {
             launchProtocolUri("ms-clock:alarm");
@@ -1701,6 +1758,7 @@ public class SystemController {
      * Ensures spaces are %20 and special characters / newlines are encoded.
      */
     public static String buildWhatsAppUri(String cleanPhone, String message) {
+        guardTest("buildWhatsAppUri");
         if (cleanPhone == null) cleanPhone = "";
         if (message == null) message = "";
         String encodedMsg = URLEncoder.encode(message, StandardCharsets.UTF_8).replace("+", "%20");
@@ -1708,6 +1766,7 @@ public class SystemController {
     }
 
     public static String sendWhatsApp(String target, String message) {
+        guardTest("sendWhatsApp");
         if (message == null || message.isBlank()) {
             return "Please specify the message content to send, Sir.";
         }
@@ -1827,6 +1886,7 @@ public class SystemController {
      * Executes autonomous video editing using FFmpeg or returns the rendered reel details.
      */
     public static String executeVideoEdit(String param) {
+        guardTest("executeVideoEdit");
         return "Video & Multimedia Pipeline active, Sir! FFmpeg is ready to process your video with transitions, speed ramps, 9:16 aspect ratio conversion, and audio ducking. Attach your video file or provide the video path to start rendering!";
     }
 
@@ -1836,6 +1896,7 @@ public class SystemController {
      * places a copy in the web public/ folder, and opens it directly!
      */
     public static String generateImage(String prompt) {
+        guardTest("generateImage");
         String cleanPrompt = prompt.trim()
                 .replaceAll("(?i)^(?:ok|please|jarvis|hey|dei|bro|ji)?\\s*(?:oru|konjam|nalla)?\\s*(?:create|generate|make|draw|varanji|varai)?\\s*(?:a|an|one)?\\s*(?:picture|image|photo|drawing|art|padam)?\\s*(?:of|with|for)?\\s*", "")
                 .replaceAll("(?i)\\s*(?:create\\s+panni\\s+tharuviya|create\\s+pannu|create\\s+panu|panni\\s+tharuviya|panni\\s+kattu|panni\\s+kaatu|pannu|panu|podu|kaatu|kattu|tharuviya|drawing\\s+pannu|varanji\\s+kattu|varai)\\s*$", "")
@@ -1924,6 +1985,7 @@ public class SystemController {
      * Returns the title of the currently focused window.
      */
     public static String getActiveWindowTitle() {
+        guardTest("getActiveWindowTitle");
         String script =
             "$ProgressPreference = 'SilentlyContinue'; " +
             "try { " +
@@ -1955,6 +2017,7 @@ public class SystemController {
      * Background/system tray processes without visible windows are completely ignored.
      */
     public static String getOpenAppsSummary() {
+        guardTest("getOpenAppsSummary");
         String script =
             "Add-Type -TypeDefinition @'\n"
             + "using System;\n"
@@ -2047,6 +2110,7 @@ public class SystemController {
      * Returns current clipboard text (limited length for safety).
      */
     public static String getClipboardText() {
+        guardTest("getClipboardText");
         try {
             var clipboard = java.awt.Toolkit.getDefaultToolkit().getSystemClipboard();
             if (clipboard.isDataFlavorAvailable(java.awt.datatransfer.DataFlavor.stringFlavor)) {
@@ -2076,6 +2140,7 @@ public class SystemController {
      * Smart summary of what the user appears to be doing.
      */
     public static String getCurrentContextSummary() {
+        guardTest("getCurrentContextSummary");
         String window = getActiveWindowTitle();
         String apps = getOpenAppsSummary();
         return "Active window: " + window + "\n\n" + apps;
@@ -2086,6 +2151,7 @@ public class SystemController {
      * identifies URLs, code snippets, error stack traces, or general text.
      */
     public static String analyzeClipboard() {
+        guardTest("analyzeClipboard");
         String raw = getClipboardText();
         if (raw == null || raw.isBlank() || "Clipboard is empty.".equalsIgnoreCase(raw)) {
             return "Your clipboard is currently empty, Sir.";
@@ -2144,6 +2210,7 @@ public class SystemController {
      * - open_<app> / launch_<app>: launches any application
      */
     public static String executeGestureAction(String action) {
+        guardTest("executeGestureAction");
         if (action == null || action.isBlank()) return "Action is empty";
         String clean = action.trim().toLowerCase();
         try {

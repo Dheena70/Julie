@@ -436,9 +436,11 @@ public class ChatEngine {
                 }
             }
 
-            if (raw.equals("cancel") || raw.contains("cancel emergency")
-                    || raw.contains("dont send") || raw.contains("do not send")
-                    || raw.contains("stop")) {
+            boolean isCancel = raw.equals("cancel") || raw.contains("cancel emergency")
+                    || raw.contains("dont send") || raw.contains("don't send") || raw.contains("do not send")
+                    || raw.contains("never send")
+                    || raw.equals("stop") || raw.equals("no") || raw.equals("dont") || raw.equals("don't");
+            if (isCancel) {
                 if (state.pendingEmergency.resolved.compareAndSet(false, true)) {
                     if (state.pendingEmergency.autoFireFuture != null) {
                         state.pendingEmergency.autoFireFuture.cancel(false);

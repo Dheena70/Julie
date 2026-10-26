@@ -191,10 +191,10 @@ rem_3	s1	my reminders	jarvis_reminder_list
 rem_4	s1	reminders kaattu	jarvis_reminder_list		
 rem_neg_1	s1	remind me	fallback		
 rem_neg_2	s1	remind me in 0 minutes	jarvis_reminder_invalid		
-brief_1	s1	morning briefing	jarvis_daily_briefing		
-brief_2	s1	daily briefing kudu	jarvis_daily_briefing		
-sess_1	s1	session report	jarvis_session_report		
-sess_2	s1	screen time evlo	jarvis_session_report		
+brief_1	s1	morning briefing	jarvis_daily_briefing	getBatteryStatus;getActiveWindowTitle	
+brief_2	s1	daily briefing kudu	jarvis_daily_briefing	getBatteryStatus;getActiveWindowTitle	
+sess_1	s1	session report	jarvis_session_report	getActiveWindowTitle;getOpenAppsSummary;getBatteryStatus	
+sess_2	s1	screen time evlo	jarvis_session_report	getActiveWindowTitle;getOpenAppsSummary;getBatteryStatus	
 shot_1	s1	take screenshot	jarvis_screenshot	captureScreenshot:null	
 shot_2	s1	screenshot edu	jarvis_screenshot	captureScreenshot:null	
 shot_3	s1	screenshot of chrome	jarvis_screenshot	captureScreenshot:chrome	
@@ -278,6 +278,30 @@ emg_auto_2	s_auto2	emergency alert	jarvis_emergency_pending
 emg_auto_2b	s_auto2	cancel	jarvis_emergency_cancelled		
 @advance 20s	s_auto2	@advance 20s			
 emg_auto_2c	s_auto2		fallback		DECISION: cancelled timer does not fire
+sos_idem_1	s_idem	sos	jarvis_emergency_pending		DECISION: distress triggers 10s pending countdown
+sos_idem_2	s_idem	sos	jarvis_emergency_pending		DECISION: repeated distress while pending is idempotent, no second timer
+sos_idem_3	s_idem	emergency alert	jarvis_emergency_pending		DECISION: alternate distress within window is also idempotent
+@advance 11s	s_idem	@advance 11s			
+sos_idem_4	s_idem		jarvis_emergency	sendWhatsApp:919000000001:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000002:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000003:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000004:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000005:[EMERGENCY] URGENT SOS ALERT:	DECISION: exactly 5 sends, no duplicate timer execution
+sos_c1_a	s_c1	sos	jarvis_emergency_pending		DECISION: emergency pending
+sos_c1_b	s_c1	cancel	jarvis_emergency_cancelled		DECISION: cancel phrase cancels pending emergency
+@advance 11s	s_c1	@advance 11s			
+sos_c1_c	s_c1		fallback		DECISION: cancelled timer does not fire
+sos_c2_a	s_c2	sos	jarvis_emergency_pending		DECISION: emergency pending
+sos_c2_b	s_c2	stop	jarvis_emergency_cancelled		DECISION: stop phrase cancels pending emergency
+@advance 11s	s_c2	@advance 11s			
+sos_c2_c	s_c2		fallback		DECISION: cancelled timer does not fire
+sos_c3_a	s_c3	sos	jarvis_emergency_pending		DECISION: emergency pending
+sos_c3_b	s_c3	dont send emergency alert	jarvis_emergency_cancelled		DECISION: negation phrase while pending cancels instead of fallback
+@advance 11s	s_c3	@advance 11s			
+sos_c3_c	s_c3		fallback		DECISION: cancelled timer does not fire
+sos_c4_a	s_c4	sos	jarvis_emergency_pending		DECISION: emergency pending
+sos_c4_b	s_c4	no	jarvis_emergency_cancelled		DECISION: no cancels pending emergency
+@advance 11s	s_c4	@advance 11s			
+sos_c4_c	s_c4		fallback		DECISION: cancelled timer does not fire
+sos_c5_a	s_c5	sos	jarvis_emergency_pending		DECISION: emergency pending
+@advance 11s	s_c5	@advance 11s			
+sos_c5_b	s_c5		jarvis_emergency	sendWhatsApp:919000000001:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000002:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000003:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000004:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000005:[EMERGENCY] URGENT SOS ALERT:	DECISION: uncancelled emergency fires exactly once
 emg_ask_1	s_ask1	help me	jarvis_emergency_ask		DECISION: under-block distress phrases route to ask tier
 emg_ask_2	s_ask2	udhavi	jarvis_emergency_ask		DECISION: under-block distress phrases route to ask tier
 emg_ask_3	s_ask3	udhavi venum	jarvis_emergency_ask		DECISION: under-block distress phrases route to ask tier

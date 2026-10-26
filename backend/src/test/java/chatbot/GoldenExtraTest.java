@@ -114,6 +114,7 @@ public class GoldenExtraTest {
         ProactiveManager.getInstance().setClock(CLOCK);
         EmergencyManager.setClock(CLOCK);
 
+        SystemController.TEST_TRIPWIRE = true;
         System.setProperty("jarvis.test", "true");
         java.nio.file.Path tempDir = Files.createTempDirectory("golden_extra_g6_");
         String emgJson = "[\n"
@@ -150,6 +151,8 @@ public class GoldenExtraTest {
         chatbot.system.PinLockoutTracker.getInstance().reset();
 
         RouterActions router = new RouterActions();
+        ReminderManager.getInstance().setSystemActions(router);
+        ProactiveManager.getInstance().setSystemActions(router);
         ChatEngine sharedEngine = new ChatEngine("data/intents.csv", router, CLOCK);
         Map<String, FakeSystemActions> sessionFakes = new HashMap<>();
 
@@ -211,7 +214,7 @@ public class GoldenExtraTest {
             }
 
             boolean ok = r.intent().equals(res.intent) && r.calls().equals(actualCalls);
-            if ("emg_1b".equals(r.id()) || "emg_auto_1b".equals(r.id()) || "st_2".equals(r.id())) {
+            if ("emg_1b".equals(r.id()) || "emg_auto_1b".equals(r.id()) || "st_2".equals(r.id()) || "sos_idem_4".equals(r.id()) || "sos_c5_b".equals(r.id())) {
                 ok = "jarvis_emergency".equals(res.intent)
                         && currentFake.calls.size() == 5
                         && currentFake.hasCalled("sendWhatsApp:919000000001:")
@@ -220,12 +223,18 @@ public class GoldenExtraTest {
                         && currentFake.hasCalled("sendWhatsApp:919000000004:")
                         && currentFake.hasCalled("sendWhatsApp:919000000005:");
             }
-            if (ok && ("emg_1".equals(r.id()) || "emg_2".equals(r.id()) || r.id().startsWith("emg_pos_")
+            if (ok && ("emg_1".equals(r.id()) || "emg_2".equals(r.id()) || r.id().startsWith("emg_pos_") || "sos_idem_1".equals(r.id()) || "sos_c1_a".equals(r.id()) || "sos_c2_a".equals(r.id()) || "sos_c3_a".equals(r.id()) || "sos_c4_a".equals(r.id()) || "sos_c5_a".equals(r.id())
                     || "emg_auto_1".equals(r.id()) || "emg_auto_2".equals(r.id())
                     || "st_1b".equals(r.id()) || "st_3a".equals(r.id()) || "st_4a".equals(r.id()))) {
                 if (res.reply == null || !res.reply.toLowerCase().contains("10 second") || !res.reply.toLowerCase().contains("cancel") || !res.reply.contains("112")) {
                     ok = false;
                     System.err.printf("FAIL %s: reply must mention 10 seconds, cancel, and 112: '%s'%n", r.id(), res.reply);
+                }
+            }
+            if (ok && ("sos_idem_2".equals(r.id()) || "sos_idem_3".equals(r.id()))) {
+                if (res.reply == null || !res.reply.toLowerCase().contains("pending")) {
+                    ok = false;
+                    System.err.printf("FAIL %s: reply must mention alert is pending: '%s'%n", r.id(), res.reply);
                 }
             }
             if (ok && "st_3b".equals(r.id())) {

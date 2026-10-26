@@ -37,6 +37,11 @@ public class ReminderManager {
     }
 
     private volatile Clock clock = Clock.systemDefaultZone();
+    private volatile chatbot.system.SystemActions actions = null;
+
+    public void setSystemActions(chatbot.system.SystemActions actions) {
+        this.actions = actions;
+    }
 
     public void setClock(Clock clock) {
         this.clock = clock != null ? clock : Clock.systemDefaultZone();
@@ -156,7 +161,9 @@ public class ReminderManager {
         // 1. Speak on laptop
         try {
             String spoken = "Sir, this is your reminder. " + task;
-            SystemController.speak(spoken);
+            if (actions == null) {
+                SystemController.speak(spoken);
+            }
         } catch (Exception e) {
             System.err.println("[Reminder] Speak failed: " + e.getMessage());
         }

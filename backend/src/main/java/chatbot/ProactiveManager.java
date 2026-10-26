@@ -37,6 +37,11 @@ public class ProactiveManager {
     private final AtomicLong lastBatteryWarning = new AtomicLong(0);
 
     private volatile Clock clock = Clock.systemDefaultZone();
+    private volatile chatbot.system.SystemActions actions = null;
+
+    public void setSystemActions(chatbot.system.SystemActions actions) {
+        this.actions = actions;
+    }
 
     public void setClock(Clock clock) {
         this.clock = clock != null ? clock : Clock.systemDefaultZone();
@@ -159,13 +164,13 @@ public class ProactiveManager {
             brief.append("Vanakkam Boss, naan Julie. Here is your executive briefing. ");
 
             // Battery
-            String battery = SystemController.getBatteryStatus();
+            String battery = actions != null ? actions.getBatteryStatus() : SystemController.getBatteryStatus();
             if (battery != null && !battery.isBlank()) {
                 brief.append(battery).append(". ");
             }
 
             // Active context
-            String activeWindow = SystemController.getActiveWindowTitle();
+            String activeWindow = actions != null ? actions.getActiveWindowTitle() : SystemController.getActiveWindowTitle();
             if (activeWindow != null && !activeWindow.isBlank()) {
                 brief.append("Active focus: ").append(activeWindow).append(". ");
             }
@@ -499,9 +504,9 @@ public class ProactiveManager {
         long mins = totalMins % 60;
         String durStr = (hours > 0 ? hours + " hour(s) and " : "") + mins + " minute(s)";
 
-        String activeWindow = SystemController.getActiveWindowTitle();
-        String apps = SystemController.getOpenAppsSummary();
-        String battery = SystemController.getBatteryStatus();
+        String activeWindow = actions != null ? actions.getActiveWindowTitle() : SystemController.getActiveWindowTitle();
+        String apps = actions != null ? actions.getOpenAppsSummary() : SystemController.getOpenAppsSummary();
+        String battery = actions != null ? actions.getBatteryStatus() : SystemController.getBatteryStatus();
 
         StringBuilder sb = new StringBuilder();
         sb.append("Current Work Session Report, Sir:\n");
@@ -523,7 +528,9 @@ public class ProactiveManager {
     private void speakSafely(String text) {
         try {
             System.out.println("[Proactive] Spoke: \"" + text + "\"");
-            SystemController.speak(text);
+            if (actions == null) {
+                SystemController.speak(text);
+            }
         } catch (Exception e) {
             System.err.println("[Proactive] Speak failed: " + e.getMessage());
         }

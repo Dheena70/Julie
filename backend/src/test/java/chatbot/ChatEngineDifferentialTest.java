@@ -1,5 +1,7 @@
 package chatbot;
 
+import chatbot.chat.ConversationState;
+
 import chatbot.ContactBook;
 import chatbot.EmergencyManager;
 import chatbot.MemoryVault;
@@ -89,17 +91,17 @@ public class ChatEngineDifferentialTest {
         @Override public String executeVideoEdit(String prompt) { return target != null ? target.executeVideoEdit(prompt) : ""; }
     }
 
-    private static void resetAll(Path tempDir, String prefix, FakeSystemActions fake, ChatEngine engine) throws Exception {
+    private static void resetAll(Path tempDir, String prefix, FakeSystemActions fake, ConversationState convState) throws Exception {
         CLOCK.setInstant(Instant.parse("2026-10-26T10:00:00Z"));
 
-        if (engine != null) {
-            for (var entry : engine.getConversationState().getSessionStates().entrySet()) {
+        if (convState != null) {
+            for (var entry : convState.getSessionStates().entrySet()) {
                 var s = entry.getValue();
                 if (s.pendingEmergency != null && s.pendingEmergency.autoFireFuture != null) {
                     s.pendingEmergency.autoFireFuture.cancel(false);
                 }
             }
-            engine.getConversationState().clearAllSessions();
+            convState.clearAllSessions();
         }
 
         if (fake != null) {
@@ -111,6 +113,10 @@ public class ChatEngineDifferentialTest {
 
         ReminderManager.getInstance().cancelAll();
         ReminderManager.getInstance().setClock(CLOCK);
+        ReminderManager.getInstance().setSystemActions(fake);
+
+        ProactiveManager.getInstance().setClock(CLOCK);
+        ProactiveManager.getInstance().setSystemActions(fake);
 
         Path vaultFile = tempDir.resolve("vault_" + prefix + ".enc");
         MemoryVault.getInstance().setVaultFile(vaultFile.toFile());
@@ -154,10 +160,12 @@ public class ChatEngineDifferentialTest {
         int passed = 0;
         int failed = 0;
 
+        SystemController.TEST_TRIPWIRE = true;
         Path tempDir = Files.createTempDirectory("differential_test_");
         RouterActions router = new RouterActions();
         FakeSystemActions fake = new FakeSystemActions();
         router.setTarget(fake);
+        LegacyChatEngineOracle oracle = new LegacyChatEngineOracle("data/intents.csv", router, CLOCK);
         ChatEngine engine = new ChatEngine("data/intents.csv", router, CLOCK);
 
         // 1. Single Phrase Variants from data/intents.csv
@@ -167,12 +175,12 @@ public class ChatEngineDifferentialTest {
         int varIdx = 0;
         for (String phrase : variants) {
             varIdx++;
-            resetAll(tempDir, "var_leg_" + varIdx, fake, engine);
+            resetAll(tempDir, "var_leg_" + varIdx, fake, oracle.getConversationState());
             EmergencyManager.setNotifier((target, msg) -> fake.sendWhatsApp(target, msg));
-            ChatEngine.ChatResult resLegacy = engine.legacyGetResponse(phrase, "diff_var", false);
+            ChatEngine.ChatResult resLegacy = oracle.getResponse(phrase, "diff_var", false);
             List<String> callsLegacy = new ArrayList<>(fake.calls);
 
-            resetAll(tempDir, "var_fresh_" + varIdx, fake, engine);
+            resetAll(tempDir, "var_fresh_" + varIdx, fake, engine.getConversationState());
             EmergencyManager.setNotifier((target, msg) -> fake.sendWhatsApp(target, msg));
             ChatEngine.ChatResult resFresh = engine.getResponse(phrase, "diff_var", false);
             List<String> callsFresh = new ArrayList<>(fake.calls);
@@ -203,7 +211,7 @@ public class ChatEngineDifferentialTest {
             List<Row> sessionRows = entry.getValue();
 
             // Run on legacy
-            resetAll(tempDir, "ses_leg_" + sid, fake, engine);
+            resetAll(tempDir, "ses_leg_" + sid, fake, oracle.getConversationState());
             EmergencyManager.setNotifier((target, msg) -> fake.sendWhatsApp(target, msg));
             List<ChatEngine.ChatResult> legacyResults = new ArrayList<>();
             List<List<String>> legacyCalls = new ArrayList<>();
@@ -220,7 +228,7 @@ public class ChatEngineDifferentialTest {
                     continue;
                 }
                 fake.calls.clear();
-                ChatEngine.ChatResult res = engine.legacyGetResponse(r.phrase(), sid, false);
+                ChatEngine.ChatResult res = oracle.getResponse(r.phrase(), sid, false);
                 legacyResults.add(res);
                 legacyCalls.add(new ArrayList<>(fake.calls));
             }
@@ -228,7 +236,7 @@ public class ChatEngineDifferentialTest {
             List<ContactBook.ContactEntry> legacyContacts = new ArrayList<>(ContactBook.getAllContacts());
 
             // Run on fresh pipeline
-            resetAll(tempDir, "ses_fresh_" + sid, fake, engine);
+            resetAll(tempDir, "ses_fresh_" + sid, fake, engine.getConversationState());
             EmergencyManager.setNotifier((target, msg) -> fake.sendWhatsApp(target, msg));
             List<ChatEngine.ChatResult> freshResults = new ArrayList<>();
             List<List<String>> freshCalls = new ArrayList<>();
@@ -266,7 +274,7 @@ public class ChatEngineDifferentialTest {
                     boolean intentMatch = leg.intent.equals(fresh.intent);
                     boolean callsMatch = legC.equals(freshC);
                     boolean replyMatch = leg.reply.equals(fresh.reply);
-                    if (!replyMatch && Set.of("greeting", "goodbye", "thanks", "joke", "mood", "capabilities", "jarvis_daily_briefing", "jarvis_session_report").contains(leg.intent)) {
+                    if (!replyMatch && Set.of("greeting", "goodbye", "thanks", "joke", "mood", "capabilities").contains(leg.intent)) {
                         replyMatch = !leg.reply.isBlank() && !fresh.reply.isBlank();
                     }
 
@@ -314,11 +322,11 @@ public class ChatEngineDifferentialTest {
         for (String edge : edgeCases) {
             for (boolean voice : voiceOrigins) {
                 edgeIdx++;
-                resetAll(tempDir, "edge_leg_" + edgeIdx, fake, engine);
-                ChatEngine.ChatResult resLeg = engine.legacyGetResponse(edge, "diff_edge", voice);
+                resetAll(tempDir, "edge_leg_" + edgeIdx, fake, oracle.getConversationState());
+                ChatEngine.ChatResult resLeg = oracle.getResponse(edge, "diff_edge", voice);
                 List<String> callsLeg = new ArrayList<>(fake.calls);
 
-                resetAll(tempDir, "edge_fresh_" + edgeIdx, fake, engine);
+                resetAll(tempDir, "edge_fresh_" + edgeIdx, fake, engine.getConversationState());
                 ChatEngine.ChatResult resFresh = engine.getResponse(edge, "diff_edge", voice);
                 List<String> callsFresh = new ArrayList<>(fake.calls);
 
