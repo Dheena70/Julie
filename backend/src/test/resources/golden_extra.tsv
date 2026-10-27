@@ -310,6 +310,27 @@ sos_c7_a	s_c7	sos	jarvis_emergency_pending		DECISION: voice origin emergency pen
 sos_c7_b	s_c7	cancel	jarvis_emergency_cancelled		DECISION: explicit cancel cancels even with voice origin (voice)
 @advance 11s	s_c7	@advance 11s			
 sos_c7_c	s_c7		fallback		DECISION: cancelled timer does not fire (voice)
+sos_c8_a	s_c8	sos	jarvis_emergency_pending		DECISION: emergency pending
+sos_c8_b	s_c8	cancel pannu	jarvis_emergency_cancelled		DECISION: tanglish cancel pannu cancels emergency
+@advance 11s	s_c8	@advance 11s			
+sos_c8_c	s_c8		fallback		DECISION: cancelled timer does not fire
+sos_c9_a	s_c9	sos	jarvis_emergency_pending		DECISION: emergency pending
+sos_c9_b	s_c9	alert cancel pannu	jarvis_emergency_cancelled		DECISION: tanglish alert cancel pannu cancels emergency
+@advance 11s	s_c9	@advance 11s			
+sos_c9_c	s_c9		fallback		DECISION: cancelled timer does not fire
+sos_c10_a	s_c10	sos	jarvis_emergency_pending		DECISION: emergency pending
+sos_c10_b	s_c10	cancel pannunga	jarvis_emergency_cancelled		DECISION: tanglish cancel pannunga cancels emergency
+@advance 11s	s_c10	@advance 11s			
+sos_c10_c	s_c10		fallback		DECISION: cancelled timer does not fire
+sos_c11_a	s_c11	sos	jarvis_emergency_pending		DECISION: emergency pending
+sos_c11_b	s_c11	cancel the message to dad	jarvis_emergency_pending		DECISION: cancel with non-emergency target does not cancel emergency
+@advance 11s	s_c11	@advance 11s			
+sos_c11_c	s_c11		jarvis_emergency	sendWhatsApp:919000000001:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000002:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000003:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000004:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000005:[EMERGENCY] URGENT SOS ALERT:	DECISION: uncancelled emergency fires exactly once
+ask_1	s_ask	emergency	jarvis_emergency_ask		DECISION: bare emergency enters ask tier
+ask_2	s_ask	no	jarvis_emergency_cancelled		DECISION: no in ask tier declines and clears pending
+ask_3	s_ask	yes	jarvis_nothing_pending		DECISION: subsequent yes has nothing pending
+ask_4_a	s_ask4	emergency	jarvis_emergency_ask		DECISION: emergency enters ask tier
+ask_4_b	s_ask4	stop	jarvis_emergency_cancelled		DECISION: stop in ask tier declines
 emg_ask_1	s_ask1	help me	jarvis_emergency_ask		DECISION: under-block distress phrases route to ask tier
 emg_ask_2	s_ask2	udhavi	jarvis_emergency_ask		DECISION: under-block distress phrases route to ask tier
 emg_ask_3	s_ask3	udhavi venum	jarvis_emergency_ask		DECISION: under-block distress phrases route to ask tier

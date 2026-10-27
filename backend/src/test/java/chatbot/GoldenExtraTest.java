@@ -216,7 +216,7 @@ public class GoldenExtraTest {
             }
 
             boolean ok = r.intent().equals(res.intent) && r.calls().equals(actualCalls);
-            if ("emg_1b".equals(r.id()) || "emg_auto_1b".equals(r.id()) || "st_2".equals(r.id()) || "sos_idem_4".equals(r.id()) || "sos_c2_c".equals(r.id()) || "sos_c4_c".equals(r.id()) || "sos_c5_b".equals(r.id()) || "sos_c6_c".equals(r.id())) {
+            if ("emg_1b".equals(r.id()) || "emg_auto_1b".equals(r.id()) || "st_2".equals(r.id()) || "sos_idem_4".equals(r.id()) || "sos_c2_c".equals(r.id()) || "sos_c4_c".equals(r.id()) || "sos_c5_b".equals(r.id()) || "sos_c6_c".equals(r.id()) || "sos_c11_c".equals(r.id())) {
                 ok = "jarvis_emergency".equals(res.intent)
                         && currentFake.calls.size() == 5
                         && currentFake.hasCalled("sendWhatsApp:919000000001:")
@@ -225,7 +225,7 @@ public class GoldenExtraTest {
                         && currentFake.hasCalled("sendWhatsApp:919000000004:")
                         && currentFake.hasCalled("sendWhatsApp:919000000005:");
             }
-            if (ok && ("emg_1".equals(r.id()) || "emg_2".equals(r.id()) || r.id().startsWith("emg_pos_") || "sos_idem_1".equals(r.id()) || "sos_c1_a".equals(r.id()) || "sos_c2_a".equals(r.id()) || "sos_c3_a".equals(r.id()) || "sos_c4_a".equals(r.id()) || "sos_c5_a".equals(r.id()) || "sos_c6_a".equals(r.id()) || "sos_c7_a".equals(r.id())
+            if (ok && ("emg_1".equals(r.id()) || "emg_2".equals(r.id()) || r.id().startsWith("emg_pos_") || "sos_idem_1".equals(r.id()) || (r.id().startsWith("sos_c") && r.id().endsWith("_a"))
                     || "emg_auto_1".equals(r.id()) || "emg_auto_2".equals(r.id())
                     || "st_1b".equals(r.id()) || "st_3a".equals(r.id()) || "st_4a".equals(r.id()))) {
                 if (res.reply == null || !res.reply.toLowerCase().contains("10 second") || !res.reply.toLowerCase().contains("cancel") || !res.reply.contains("112")) {
@@ -233,7 +233,7 @@ public class GoldenExtraTest {
                     System.err.printf("FAIL %s: reply must mention 10 seconds, cancel, and 112: '%s'%n", r.id(), res.reply);
                 }
             }
-            if (ok && ("sos_idem_2".equals(r.id()) || "sos_idem_3".equals(r.id()) || "sos_c2_b".equals(r.id()) || "sos_c4_b".equals(r.id()) || "sos_c6_b".equals(r.id()))) {
+            if (ok && ("sos_idem_2".equals(r.id()) || "sos_idem_3".equals(r.id()) || "sos_c2_b".equals(r.id()) || "sos_c4_b".equals(r.id()) || "sos_c6_b".equals(r.id()) || "sos_c11_b".equals(r.id()))) {
                 if (res.reply == null || !res.reply.toLowerCase().contains("cancel")) {
                     ok = false;
                     System.err.printf("FAIL %s: reply must instruct user to say cancel: '%s'%n", r.id(), res.reply);
