@@ -388,6 +388,9 @@ public class ChatEngine {
     }
 
     public ChatResult getResponse(String message, String sessionId, boolean isVoiceOrigin) {
+        if (message == null || message.isBlank()) {
+            return new ChatResult(fallbackResponse, "fallback", 0.0);
+        }
         try {
             return getResponseInternal(message, sessionId, isVoiceOrigin);
         } catch (Exception e) {
@@ -408,18 +411,18 @@ public class ChatEngine {
             }
         }
 
-        return legacyGetResponse(message, sessionId, isVoiceOrigin);
+        return remainingChain(message, sessionId, isVoiceOrigin);
     }
 
-    public ChatResult legacyGetResponse(String message) {
-        return legacyGetResponse(message, "default", false);
+    public ChatResult remainingChain(String message) {
+        return remainingChain(message, "default", false);
     }
 
-    public ChatResult legacyGetResponse(String message, String sessionId) {
-        return legacyGetResponse(message, sessionId, false);
+    public ChatResult remainingChain(String message, String sessionId) {
+        return remainingChain(message, sessionId, false);
     }
 
-    public ChatResult legacyGetResponse(String message, String sessionId, boolean isVoiceOrigin) {
+    public ChatResult remainingChain(String message, String sessionId, boolean isVoiceOrigin) {
         final String currentSessionId = (sessionId != null && !sessionId.isBlank()) ? sessionId.trim() : "default";
         SessionState state = getSessionState(currentSessionId);
 
