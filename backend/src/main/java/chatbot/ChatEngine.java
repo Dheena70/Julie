@@ -83,17 +83,6 @@ public class ChatEngine {
     private final List<Intent> intents = new ArrayList<>();
     private String fallbackResponse = "Sorry, I didn't understand that.";
 
-    /** Pending contact selection state for WhatsApp recipient disambiguation. */
-    private static final ScheduledExecutorService EMERGENCY_SCHEDULER = Executors.newScheduledThreadPool(1, r -> {
-        Thread t = new Thread(r, "jarvis-emergency-scheduler");
-        t.setDaemon(true);
-        t.setUncaughtExceptionHandler((th, ex) -> {
-            System.err.println("[EMERGENCY_SCHEDULER] Uncaught exception in thread " + th.getName() + ": " + ex.getMessage());
-            chatbot.SecurityGuard.getInstance().logAudit("EMERGENCY SCHEDULER UNCAUGHT: " + ex.getMessage());
-        });
-        return t;
-    });
-
     public static String maskNumber(String phone) {
         if (phone == null || phone.isEmpty()) return "+91 *****0001";
         String digits = phone.replaceAll("[^0-9]", "");
@@ -103,7 +92,7 @@ public class ChatEngine {
     }
 
     public static void shutdownEmergencyScheduler() {
-        EMERGENCY_SCHEDULER.shutdownNow();
+        chatbot.chat.EmergencyCountdown.shutdown();
     }
 
     public static final long SESSION_IDLE_TTL_MS = ConversationState.SESSION_IDLE_TTL_MS;
@@ -320,6 +309,7 @@ public class ChatEngine {
 
     private void registerDefaultHandlers() {
         registerHandler(new chatbot.chat.PendingEmergencyHandler());
+        registerHandler(new chatbot.chat.EmergencyDistressHandler(fallbackResponse));
     }
 
     private void loadIntents(String csvPath) throws IOException {
@@ -388,9 +378,6 @@ public class ChatEngine {
     }
 
     public ChatResult getResponse(String message, String sessionId, boolean isVoiceOrigin) {
-        if (message == null || message.isBlank()) {
-            return new ChatResult(fallbackResponse, "fallback", 0.0);
-        }
         try {
             return getResponseInternal(message, sessionId, isVoiceOrigin);
         } catch (Exception e) {
@@ -409,6 +396,10 @@ public class ChatEngine {
             if (res.isPresent()) {
                 return res.get();
             }
+        }
+
+        if (message == null || message.isBlank()) {
+            return new ChatResult(fallbackResponse, "fallback", 0.0);
         }
 
         return remainingChain(message, sessionId, isVoiceOrigin);
@@ -431,81 +422,6 @@ public class ChatEngine {
         }
 
         String rawTrimLower = message.trim().toLowerCase();
-
-        // 0B. Full Broadcast SOS to All Family Members & Distress Handling
-        boolean isEmergencyQuestionOrCompound =
-                (rawTrimLower.contains("emergency") || rawTrimLower.contains("sos"))
-                && (rawTrimLower.contains("what is") || rawTrimLower.contains("how to") || rawTrimLower.contains("meaning of")
-                || rawTrimLower.contains("number") || rawTrimLower.contains("exit")
-                || rawTrimLower.contains("meeting") || rawTrimLower.contains("state of")
-                || rawTrimLower.contains("dont send") || rawTrimLower.contains("don't send") || rawTrimLower.contains("do not send")
-                || rawTrimLower.contains("never send"));
-
-        if (isEmergencyQuestionOrCompound) {
-            return new ChatResult(fallbackResponse, "fallback", 0.0);
-        }
-
-        if (rawTrimLower.equals("help")) {
-            return new ChatResult(fallbackResponse, "fallback", 0.0);
-        }
-
-        boolean isEmergencyAskTier = rawTrimLower.equals("emergency")
-                || rawTrimLower.equals("help me")
-                || rawTrimLower.equals("help me please")
-                || rawTrimLower.equals("please help me")
-                || rawTrimLower.equals("i need help")
-                || rawTrimLower.equals("udhavi")
-                || rawTrimLower.equals("udhavi venum")
-                || rawTrimLower.equals("kaapathunga")
-                || rawTrimLower.equals("enaku help venum")
-                || rawTrimLower.equals("enaku help vennum")
-                || rawTrimLower.equals("call my family")
-                || rawTrimLower.equals("i am in danger")
-                || rawTrimLower.equals("danger")
-                || rawTrimLower.equals("save me");
-
-        if (isEmergencyAskTier) {
-            state.clearNonEmergencyPending();
-            state.pendingEmergency = new PendingEmergency(clock.millis(), true, null);
-            return new ChatResult("Do you want me to send an emergency alert? Say yes to confirm, Boss.", "jarvis_emergency_ask", 1.0);
-        }
-
-        boolean isDirectContactMessage = rawTrimLower.matches("(?i)^(?:message|text|msg|send\\s+(?:whatsapp|message|msg|text)?(?:\\s+to)?)\\s+(?!family\\b|all\\b|emergency\\b|sos\\b)\\w+\\s+.*");
-
-        boolean isExplicitSos = !isDirectContactMessage && (rawTrimLower.equals("sos")
-                || rawTrimLower.equals("emergency alert")
-                || rawTrimLower.equals("send sos")
-                || rawTrimLower.equals("send sos please")
-                || rawTrimLower.equals("send emergency alert")
-                || rawTrimLower.equals("emergency help")
-                || rawTrimLower.equals("emergency msg")
-                || rawTrimLower.equals("emergency message")
-                || (rawTrimLower.contains("sos") && (rawTrimLower.contains("send") || rawTrimLower.contains("alert") || rawTrimLower.contains("help") || rawTrimLower.contains("please")))
-                || (rawTrimLower.contains("emergency") && (rawTrimLower.contains("alert") || rawTrimLower.contains("help") || rawTrimLower.contains("msg") || rawTrimLower.contains("message") || rawTrimLower.contains("send")))
-                || (rawTrimLower.contains("help") && (rawTrimLower.contains("emergency") || rawTrimLower.contains("kudumbam"))));
-
-        if (isExplicitSos) {
-            ScheduledFuture<?> future = EMERGENCY_SCHEDULER.schedule(() -> {
-                try {
-                    SessionState s = getSessionState(currentSessionId);
-                    PendingEmergency pe = s.pendingEmergency;
-                    if (pe != null && !pe.awaitingConfirmation) {
-                        if (pe.resolved.compareAndSet(false, true)) {
-                            s.pendingEmergency = null;
-                            EmergencyManager.broadcastEmergency(null);
-                        }
-                    }
-                } catch (Throwable t) {
-                    System.err.println("[EMERGENCY_SCHEDULER] Error during auto-fire emergency: " + t.getMessage());
-                    chatbot.SecurityGuard.getInstance().logAudit("EMERGENCY AUTO-FIRE ERROR: " + t.getMessage());
-                }
-            }, 10, TimeUnit.SECONDS);
-
-            state.clearNonEmergencyPending();
-            state.pendingEmergency = new PendingEmergency(clock.millis(), false, future);
-            return new ChatResult("Attempting to alert your family in 10 seconds. This only works if your laptop is unlocked and WhatsApp is open, so call 112 now if this is serious, Boss. Say cancel to stop.", "jarvis_emergency_pending", 1.0);
-        }
-
 
         // Check pending WhatsApp actions: Choice, Content, Confirmation
         if (state.pendingContactChoice != null) {

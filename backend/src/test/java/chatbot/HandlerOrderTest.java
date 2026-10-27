@@ -23,6 +23,12 @@ public class HandlerOrderTest {
             System.exit(1);
         }
 
+        if (names.size() < 2 || !"EmergencyDistressHandler".equals(names.get(1))) {
+            System.err.println("Second handler must be EmergencyDistressHandler, got: " + (names.size() > 1 ? names.get(1) : "none"));
+            System.out.println("0 passed, 1 failed");
+            System.exit(1);
+        }
+
         System.out.println("HandlerOrderTest: 1 passed, 0 failed");
     }
 }

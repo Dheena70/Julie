@@ -235,7 +235,10 @@ public class ArchitectureTest {
         // 14. Emergency SOS Priority Rule: Emergency handling must precede MemoryVault in ChatEngine.java
         Path cePath = Paths.get("src", "main", "java", "chatbot", "ChatEngine.java");
         String ceSrc = Files.readString(cePath);
-        int emgIdx = ceSrc.indexOf("Full Broadcast SOS to All Family Members");
+        int emgIdx = ceSrc.indexOf("EmergencyDistressHandler");
+        if (emgIdx == -1) {
+            emgIdx = ceSrc.indexOf("Full Broadcast SOS to All Family Members");
+        }
         int memIdx = ceSrc.indexOf("MemoryVault.getInstance().processNaturalLanguageMemory");
         int pendingIdx = ceSrc.indexOf("state.pendingContactChoice != null");
         assertTrue("Emergency handling must precede pending states and MemoryVault in ChatEngine.java",
