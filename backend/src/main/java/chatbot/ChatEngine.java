@@ -310,6 +310,9 @@ public class ChatEngine {
     private void registerDefaultHandlers() {
         registerHandler(new chatbot.chat.PendingEmergencyHandler());
         registerHandler(new chatbot.chat.EmergencyDistressHandler(fallbackResponse));
+        registerHandler(new chatbot.chat.PendingContactChoiceHandler());
+        registerHandler(new chatbot.chat.PendingAwaitingContentHandler());
+        registerHandler(new chatbot.chat.PendingWhatsAppConfirmHandler());
     }
 
     private void loadIntents(String csvPath) throws IOException {
@@ -422,96 +425,6 @@ public class ChatEngine {
         }
 
         String rawTrimLower = message.trim().toLowerCase();
-
-        // Check pending WhatsApp actions: Choice, Content, Confirmation
-        if (state.pendingContactChoice != null) {
-            long elapsed = clock.millis() - state.pendingContactChoice.timestamp;
-            if (elapsed > 30000L) {
-                state.pendingContactChoice = null;
-                return new ChatResult("Contact choice timed out, Boss.", "jarvis_whatsapp_expired", 1.0);
-            }
-            if (rawTrimLower.equals("cancel") || rawTrimLower.equals("stop")) {
-                state.pendingContactChoice = null;
-                return new ChatResult("Cancelled contact selection, Boss.", "jarvis_whatsapp_cancelled", 1.0);
-            }
-            if (rawTrimLower.matches("^\\d+$")) {
-                int chosenIdx = Integer.parseInt(rawTrimLower) - 1;
-                if (chosenIdx >= 0 && chosenIdx < state.pendingContactChoice.choices.size()) {
-                    ContactBook.ContactEntry chosen = state.pendingContactChoice.choices.get(chosenIdx);
-                    String msgToSend = state.pendingContactChoice.message;
-                    state.pendingContactChoice = null;
-                    if (msgToSend == null || msgToSend.isBlank()) {
-                        state.pendingAwaitingContent = new PendingAwaitingContent(chosen.phone, chosen.name, clock.millis());
-                        return new ChatResult("What message should I send to " + chosen.name + "?, Boss.", "jarvis_whatsapp_awaiting_content", 1.0);
-                    } else {
-                        state.pendingWhatsApp = new PendingWhatsApp(chosen.phone, chosen.name, msgToSend, clock.millis(), false, null);
-                        return new ChatResult("Send '" + msgToSend + "' to " + chosen.name + " (" + maskNumber(chosen.phone) + ")? Say yes.", "jarvis_whatsapp_confirm", 1.0);
-                    }
-                }
-            }
-            state.pendingContactChoice.invalidAttempts++;
-            if (state.pendingContactChoice.invalidAttempts >= 2) {
-                state.pendingContactChoice = null;
-                return new ChatResult("Cancelled contact selection, Boss.", "jarvis_whatsapp_cancelled", 1.0);
-            }
-            return new ChatResult("Please choose a valid option (1-" + state.pendingContactChoice.choices.size() + "), or say cancel, Boss.", "jarvis_whatsapp_choice", 1.0);
-        }
-
-        if (state.pendingAwaitingContent != null) {
-            long elapsed = clock.millis() - state.pendingAwaitingContent.timestamp;
-            if (elapsed > 30000L) {
-                state.pendingAwaitingContent = null;
-                return new ChatResult("Message prompt timed out, Boss.", "jarvis_whatsapp_expired", 1.0);
-            }
-            if (rawTrimLower.equals("cancel") || rawTrimLower.equals("stop")) {
-                state.pendingAwaitingContent = null;
-                return new ChatResult("Cancelled WhatsApp message, Boss.", "jarvis_whatsapp_cancelled", 1.0);
-            }
-            String content = message.trim();
-            PendingAwaitingContent pac = state.pendingAwaitingContent;
-            state.pendingAwaitingContent = null;
-            if (pac.isBroadcast) {
-                state.pendingWhatsApp = new PendingWhatsApp(null, pac.displayName, content, clock.millis(), true, pac.broadcastTargets);
-                return new ChatResult("Send '" + content + "' to all family members? Say yes.", "jarvis_whatsapp_family_broadcast_confirm", 1.0);
-            } else {
-                state.pendingWhatsApp = new PendingWhatsApp(pac.targetPhone, pac.displayName, content, clock.millis(), false, null);
-                if (SecretFilter.containsSecret(content)) {
-                    return new ChatResult("Warning: message contains sensitive data. Send '" + SecretFilter.mask(content) + "' to " + pac.displayName + " (" + maskNumber(pac.targetPhone) + ")? Say yes.", "jarvis_whatsapp_confirm", 1.0);
-                }
-                return new ChatResult("Send '" + content + "' to " + pac.displayName + " (" + maskNumber(pac.targetPhone) + ")? Say yes.", "jarvis_whatsapp_confirm", 1.0);
-            }
-        }
-
-        if (state.pendingWhatsApp != null) {
-            long elapsed = clock.millis() - state.pendingWhatsApp.timestamp;
-            if (elapsed > 30000L) {
-                state.pendingWhatsApp = null;
-                return new ChatResult("WhatsApp confirmation timed out, Boss.", "jarvis_whatsapp_expired", 1.0);
-            }
-            if (rawTrimLower.equals("cancel") || rawTrimLower.equals("stop")) {
-                state.pendingWhatsApp = null;
-                return new ChatResult("Cancelled WhatsApp message, Boss.", "jarvis_whatsapp_cancelled", 1.0);
-            }
-            if (rawTrimLower.equals("yes") || rawTrimLower.equals("confirm") || rawTrimLower.equals("send")) {
-                PendingWhatsApp pwa = state.pendingWhatsApp;
-                state.pendingWhatsApp = null;
-                if (actions.isScreenLocked()) {
-                    return new ChatResult("Laptop is locked, Boss, unlock first.", "jarvis_whatsapp_locked", 1.0);
-                }
-                if (pwa.isBroadcast) {
-                    for (String t : pwa.broadcastTargets) {
-                        actions.sendWhatsApp(t, pwa.text);
-                    }
-                    return new ChatResult("Broadcast sent to all family members, Boss.", "jarvis_whatsapp_family_broadcast", 1.0);
-                } else {
-                    actions.sendWhatsApp(pwa.targetPhone, pwa.text);
-                    return new ChatResult("Sending WhatsApp message to " + pwa.displayName + ": \"" + pwa.text + "\", Boss.", "jarvis_whatsapp", 1.0);
-                }
-            } else {
-                // If another major command arrived while pending confirmation, abort pending confirmation
-                state.pendingWhatsApp = null;
-            }
-        }
 
         // Check pending Name Confirmation
         if (state.pendingNameCandidate != null) {

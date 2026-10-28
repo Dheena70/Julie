@@ -216,7 +216,7 @@ public class GoldenExtraTest {
             }
 
             boolean ok = r.intent().equals(res.intent) && r.calls().equals(actualCalls);
-            if ("emg_1b".equals(r.id()) || "emg_auto_1b".equals(r.id()) || "st_2".equals(r.id()) || "sos_idem_4".equals(r.id()) || "sos_c2_c".equals(r.id()) || "sos_c4_c".equals(r.id()) || "sos_c5_b".equals(r.id()) || "sos_c6_c".equals(r.id()) || "sos_c11_c".equals(r.id())) {
+            if ("emg_1b".equals(r.id()) || "emg_auto_1b".equals(r.id()) || "st_2".equals(r.id()) || "sos_idem_4".equals(r.id()) || "sos_c2_c".equals(r.id()) || "sos_c4_c".equals(r.id()) || "sos_c5_b".equals(r.id()) || "sos_c6_c".equals(r.id()) || "sos_c11_c".equals(r.id()) || "sos_blk_3".equals(r.id())) {
                 ok = "jarvis_emergency".equals(res.intent)
                         && currentFake.calls.size() == 5
                         && currentFake.hasCalled("sendWhatsApp:919000000001:")

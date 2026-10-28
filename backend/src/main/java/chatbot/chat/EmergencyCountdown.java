@@ -4,6 +4,7 @@ import chatbot.EmergencyManager;
 import chatbot.SecurityGuard;
 import chatbot.chat.ConversationState.PendingEmergency;
 import chatbot.chat.ConversationState.SessionState;
+import chatbot.system.SystemActions;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -22,20 +23,38 @@ public class EmergencyCountdown {
     });
 
     public static ScheduledFuture<?> scheduleAutoFire(SessionState state, long delaySeconds) {
+        return scheduleAutoFire(state, delaySeconds, TimeUnit.SECONDS, null);
+    }
+
+    public static ScheduledFuture<?> scheduleAutoFire(SessionState state, long delaySeconds, SystemActions actions) {
+        return scheduleAutoFire(state, delaySeconds, TimeUnit.SECONDS, actions);
+    }
+
+    public static ScheduledFuture<?> scheduleAutoFire(SessionState state, long delay, TimeUnit unit, SystemActions actions) {
         return SCHEDULER.schedule(() -> {
             try {
                 PendingEmergency pe = state.pendingEmergency;
                 if (pe != null && !pe.awaitingConfirmation) {
                     if (pe.resolved.compareAndSet(false, true)) {
                         state.pendingEmergency = null;
-                        EmergencyManager.broadcastEmergency(null);
+                        String broadcastResult = EmergencyManager.broadcastEmergency(null);
+                        if (actions != null) {
+                            if (broadcastResult != null && broadcastResult.contains("Alert failed for")) {
+                                actions.speak("Alert failed, call 112 now, Boss.");
+                            } else {
+                                actions.speak("Alert attempted for emergency contacts, call 112 to verify, Boss.");
+                            }
+                        }
                     }
                 }
             } catch (Throwable t) {
                 System.err.println("[EMERGENCY_SCHEDULER] Error during auto-fire emergency: " + t.getMessage());
                 SecurityGuard.getInstance().logAudit("EMERGENCY AUTO-FIRE ERROR: " + t.getMessage());
+                if (actions != null) {
+                    actions.speak("Alert failed, call 112 now, Boss.");
+                }
             }
-        }, delaySeconds, TimeUnit.SECONDS);
+        }, delay, unit);
     }
 
     public static void shutdown() {

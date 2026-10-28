@@ -87,7 +87,7 @@ public class ConversationState {
 
     public static class SessionState {
         public volatile long lastAccessedTime = 0L;
-        public PendingEmergency pendingEmergency = null;
+        public volatile PendingEmergency pendingEmergency = null;
         public PendingWhatsApp pendingWhatsApp = null;
         public PendingAwaitingContent pendingAwaitingContent = null;
         public PendingContactChoice pendingContactChoice = null;

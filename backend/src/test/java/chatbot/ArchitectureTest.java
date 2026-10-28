@@ -72,8 +72,8 @@ public class ArchitectureTest {
             int ceLines = chatEngineContent.split("\r?\n").length;
             Path chPath = mainJavaDir.resolve(Paths.get("chatbot", "ChatHandler.java"));
             int chLines = Files.exists(chPath) ? Files.readString(chPath).split("\r?\n").length : 0;
-            assertTrue("ChatEngine.java zero SystemController refs & line ratchet (ce=" + ceLines + "<=2400, ch=" + chLines + "<=750)",
-                    !chatEngineContent.contains("SystemController") && ceLines <= 2400 && chLines <= 750);
+            assertTrue("ChatEngine.java zero SystemController refs & line ratchet (ce=" + ceLines + "<=2230, ch=" + chLines + "<=750)",
+                    !chatEngineContent.contains("SystemController") && ceLines <= 2230 && chLines <= 750);
         } else {
             assertTrue("ChatEngine.java exists", false);
         }
@@ -240,9 +240,40 @@ public class ArchitectureTest {
             emgIdx = ceSrc.indexOf("Full Broadcast SOS to All Family Members");
         }
         int memIdx = ceSrc.indexOf("MemoryVault.getInstance().processNaturalLanguageMemory");
-        int pendingIdx = ceSrc.indexOf("state.pendingContactChoice != null");
+        int pendingIdx = ceSrc.indexOf("PendingContactChoiceHandler");
+        if (pendingIdx == -1) {
+            pendingIdx = ceSrc.indexOf("state.pendingContactChoice != null");
+        }
         assertTrue("Emergency handling must precede pending states and MemoryVault in ChatEngine.java",
                 emgIdx != -1 && pendingIdx != -1 && memIdx != -1 && emgIdx < pendingIdx && emgIdx < memIdx);
+
+        // 15. Mechanical Oracle Edit Rule: Commits touching LegacyChatEngineOracle.java must start with 'fix:'
+        try {
+            Process gitProc = new ProcessBuilder("git", "log", "--format=%s", "--", "src/test/java/chatbot/LegacyChatEngineOracle.java")
+                    .redirectErrorStream(true)
+                    .start();
+            List<String> oracleCommits = new ArrayList<>();
+            try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(gitProc.getInputStream()))) {
+                String line;
+                while ((line = r.readLine()) != null) {
+                    if (!line.isBlank()) oracleCommits.add(line.trim());
+                }
+            }
+            gitProc.waitFor();
+            List<String> invalidOracleCommits = new ArrayList<>();
+            // Ignore the very first introductory commit (last in log list) and historical f5f1fb5
+            for (int i = 0; i < oracleCommits.size() - 1; i++) {
+                String msg = oracleCommits.get(i);
+                if (msg.contains("extract PendingEmergencyHandler")) continue; // historical legacy
+                if (!msg.startsWith("fix:")) {
+                    invalidOracleCommits.add(msg);
+                }
+            }
+            assertTrue("All non-legacy commits touching LegacyChatEngineOracle.java must start with 'fix:': " + invalidOracleCommits,
+                    invalidOracleCommits.isEmpty());
+        } catch (Exception e) {
+            System.err.println("Note: git log check for Oracle skipped: " + e.getMessage());
+        }
 
         
         // 16. Intent Label Coverage Guard: All expected labels must be covered in golden_extra.tsv or EXCLUDED with reason

@@ -54,6 +54,9 @@ public class PendingEmergencyHandler implements IntentHandler {
                 if (state.pendingEmergency.resolved.compareAndSet(false, true)) {
                     state.pendingEmergency = null;
                     String broadcastResult = EmergencyManager.broadcastEmergency(null);
+                    if (ctx.actions() != null) {
+                        ctx.actions().speak("Alert attempted for emergency contacts, call 112 to verify, Boss.");
+                    }
                     return Optional.of(new ChatResult(broadcastResult, "jarvis_emergency", 1.0));
                 }
             }
@@ -80,6 +83,9 @@ public class PendingEmergencyHandler implements IntentHandler {
                     }
                     state.pendingEmergency = null;
                     String broadcastResult = EmergencyManager.broadcastEmergency(null);
+                    if (ctx.actions() != null) {
+                        ctx.actions().speak("Alert attempted for emergency contacts, call 112 to verify, Boss.");
+                    }
                     return Optional.of(new ChatResult(broadcastResult, "jarvis_emergency", 1.0));
                 }
             }
@@ -101,6 +107,9 @@ public class PendingEmergencyHandler implements IntentHandler {
                     }
                     state.pendingEmergency = null;
                     String broadcastResult = EmergencyManager.broadcastEmergency(null);
+                    if (ctx.actions() != null) {
+                        ctx.actions().speak("Alert attempted for emergency contacts, call 112 to verify, Boss.");
+                    }
                     return Optional.of(new ChatResult(broadcastResult, "jarvis_emergency", 1.0));
                 }
             }

@@ -448,3 +448,7 @@ care_1	s1	care pannu	jarvis_health_care
 clist_1	s1	who are my family members	jarvis_contacts_list		
 chk_1	s1	check intruder	jarvis_check_usage	checkSystemUsageStatus	
 clip_1	s1	inspect clipboard	jarvis_clipboard_analysis	analyzeClipboard	
+sos_blk_1	s_blk	sos	jarvis_emergency_pending		DECISION: explicit sos starts 10s countdown
+sos_blk_2	s_blk		jarvis_emergency_pending		DECISION: blank input during pending countdown returns pending with zero calls
+@advance 11s	s_blk	@advance 11s			
+sos_blk_3	s_blk		jarvis_emergency	sendWhatsApp:919000000001:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000002:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000003:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000004:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000005:[EMERGENCY] URGENT SOS ALERT:	DECISION: advance beyond 10s triggers auto-fire broadcast
