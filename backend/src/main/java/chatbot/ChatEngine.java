@@ -313,6 +313,12 @@ public class ChatEngine {
         registerHandler(new chatbot.chat.PendingContactChoiceHandler());
         registerHandler(new chatbot.chat.PendingAwaitingContentHandler());
         registerHandler(new chatbot.chat.PendingWhatsAppConfirmHandler());
+        registerHandler(new chatbot.chat.PendingNameConfirmHandler());
+        registerHandler(new chatbot.chat.PendingForgetAllConfirmHandler());
+        registerHandler(new chatbot.chat.PendingContactSaveHandler());
+        registerHandler(new chatbot.chat.PendingContactRemoveHandler());
+        registerHandler(new chatbot.chat.PendingSlotHandler());
+        registerHandler(new chatbot.chat.StrayConfirmationHandler());
     }
 
     private void loadIntents(String csvPath) throws IOException {
@@ -425,81 +431,6 @@ public class ChatEngine {
         }
 
         String rawTrimLower = message.trim().toLowerCase();
-
-        // Check pending Name Confirmation
-        if (state.pendingNameCandidate != null) {
-            if (rawTrimLower.equals("yes") || rawTrimLower.equals("confirm") || rawTrimLower.equals("store") || rawTrimLower.equals("save")) {
-                String confirmedName = state.pendingNameCandidate;
-                state.pendingNameCandidate = null;
-                MemoryVault.getInstance().remember("user_name", confirmedName);
-                return new ChatResult("Understood, Boss. I will remember your name as " + confirmedName + ".", "jarvis_memory", 1.0);
-            }
-            if (rawTrimLower.equals("no") || rawTrimLower.equals("cancel") || rawTrimLower.equals("reject")) {
-                state.pendingNameCandidate = null;
-                return new ChatResult("Cancelled, Boss.", "jarvis_memory", 1.0);
-            }
-            // Abort pending name confirmation on unrelated command
-            state.pendingNameCandidate = null;
-        }
-
-        // Check pending Forget Everything Confirmation
-        if (state.pendingForgetAllConfirmation) {
-            if (rawTrimLower.equals("confirm") || rawTrimLower.equals("yes")) {
-                state.pendingForgetAllConfirmation = false;
-                MemoryVault.getInstance().clear();
-                return new ChatResult("All memories have been cleared, Boss.", "jarvis_memory", 1.0);
-            }
-            if (rawTrimLower.equals("cancel") || rawTrimLower.equals("no") || rawTrimLower.equals("reject")) {
-                state.pendingForgetAllConfirmation = false;
-                return new ChatResult("Cancelled, Boss.", "jarvis_memory", 1.0);
-            }
-            state.pendingForgetAllConfirmation = false;
-        }
-
-        // Check pending Save Contact Confirmation
-        if (state.pendingSaveContact != null) {
-            long elapsed = clock.millis() - state.pendingSaveContact.timestamp();
-            if (elapsed > 30000L) {
-                state.pendingSaveContact = null;
-                return new ChatResult("Contact save timed out, Boss.", "fallback", 0.0);
-            }
-            if (rawTrimLower.equals("yes") || rawTrimLower.equals("confirm") || rawTrimLower.equals("save") || rawTrimLower.equals("store")) {
-                SessionState.PendingSaveContact psc = state.pendingSaveContact;
-                state.pendingSaveContact = null;
-                ContactBook.addContact(psc.name(), psc.phone());
-                ContactBook.save();
-                return new ChatResult("Contact '" + ContactBook.capitalize(psc.name()) + "' saved successfully, Boss.", "jarvis_contact_saved", 1.0);
-            }
-            if (rawTrimLower.equals("no") || rawTrimLower.equals("cancel") || rawTrimLower.equals("reject")) {
-                state.pendingSaveContact = null;
-                return new ChatResult("Cancelled, Boss.", "fallback", 0.0);
-            }
-            state.pendingSaveContact = null;
-        }
-
-        // Check pending Remove Contact Confirmation
-        if (state.pendingRemoveContact != null) {
-            long elapsed = clock.millis() - state.pendingRemoveContact.timestamp();
-            if (elapsed > 30000L) {
-                state.pendingRemoveContact = null;
-                return new ChatResult("Contact remove timed out, Boss.", "fallback", 0.0);
-            }
-            if (rawTrimLower.equals("yes") || rawTrimLower.equals("confirm") || rawTrimLower.equals("remove") || rawTrimLower.equals("delete")) {
-                SessionState.PendingRemoveContact prc = state.pendingRemoveContact;
-                state.pendingRemoveContact = null;
-                ContactBook.removeContact(prc.name());
-                return new ChatResult("Contact '" + ContactBook.capitalize(prc.name()) + "' removed, Boss.", "jarvis_contact_removed", 1.0);
-            }
-            if (rawTrimLower.equals("no") || rawTrimLower.equals("cancel") || rawTrimLower.equals("reject")) {
-                state.pendingRemoveContact = null;
-                return new ChatResult("Cancelled, Boss.", "fallback", 0.0);
-            }
-            state.pendingRemoveContact = null;
-        }
-
-        if (rawTrimLower.equals("yes")) {
-            return new ChatResult("Nothing pending, Boss.", "jarvis_nothing_pending", 1.0);
-        }
 
         // --- PIN STEP-UP AUTHENTICATION & WORKSTATION SCREEN WAKE ---
         boolean isUnlockScreen = rawTrimLower.equals("unlock screen")
@@ -614,17 +545,6 @@ public class ChatEngine {
         }
 
         // 2. Process Security Approvals & Audit logs
-
-        // Slot filling check
-        if ("timer".equals(state.pendingSlot)) {
-            java.util.OptionalInt dur = chatbot.system.DurationParser.parse(message);
-            state.pendingSlot = null;
-            if (dur.isPresent()) {
-                int sec = dur.getAsInt();
-                String reply = actions.setTimer(sec, "Timer Alert");
-                return new ChatResult(reply, "jarvis_timer", 1.0);
-            }
-        }
 
         // CANCEL COMMANDS
         if (rawTrimLower.contains("cancel")) {

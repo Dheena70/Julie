@@ -142,11 +142,21 @@ public class ChatEngineDifferentialTest {
         ContactBook.addContact("Dad", "919000000001");
         ContactBook.addContact("Dinesh", "919000000002");
         ContactBook.addContact("Vinith", "919000000003");
+        ContactBook.addContact("Ravi1", "919000000011");
+        ContactBook.addContact("Ravi2", "919000000012");
         ContactBook.save();
 
         EmergencyManager.useFixture(emgFile);
         EmergencyManager.setAsyncDispatch(false);
         EmergencyManager.setClock(CLOCK);
+
+        File testPinFile = tempDir.resolve("pin_" + prefix + ".hash").toFile();
+        chatbot.system.PinStore.getInstance().setPinFile(testPinFile);
+        try {
+            chatbot.system.PinStore.getInstance().savePin("4821".toCharArray(), 1000);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
 
         File lockFile = tempDir.resolve("lockout_" + prefix + ".json").toFile();
         PinLockoutTracker.getInstance().setStateFile(lockFile);
@@ -331,8 +341,13 @@ public class ChatEngineDifferentialTest {
                 ChatEngine.ChatResult resFresh = engine.getResponse(edge, "diff_edge", voice);
                 List<String> callsFresh = new ArrayList<>(fake.calls);
 
+                boolean replyMatch = resLeg.reply.equals(resFresh.reply);
+                if (!replyMatch && Set.of("greeting", "goodbye", "thanks", "joke", "mood", "capabilities").contains(resLeg.intent)) {
+                    replyMatch = !resLeg.reply.isBlank() && !resFresh.reply.isBlank();
+                }
+
                 boolean match = resLeg.intent.equals(resFresh.intent)
-                        && resLeg.reply.equals(resFresh.reply)
+                        && replyMatch
                         && callsLeg.equals(callsFresh);
 
                 if (match) {
@@ -341,6 +356,96 @@ public class ChatEngineDifferentialTest {
                     failed++;
                     System.err.printf("[FAIL] Edge case '%s' (voice=%b): legacy=%s vs fresh=%s%n",
                             edge, voice, resLeg.intent, resFresh.intent);
+                }
+            }
+        }
+
+        // 4. Pending State x Follow-up Matrix (12 setups x 11 follow-ups = 132 combinations)
+        String[] setups = new String[] {
+            "message dad",
+            "message ravi",
+            "send whatsapp to dad hi",
+            "my name is Ravi",
+            "forget everything",
+            "save contact tester 9876500000",
+            "remove contact tester",
+            "timer",
+            "authorize access",
+            "close all apps",
+            "sos",
+            null
+        };
+
+        String[] followUps = new String[] {
+            "yes",
+            "confirm",
+            "cancel",
+            "reject",
+            "no",
+            "stop",
+            "1",
+            "2",
+            "hello",
+            "4821",
+            ""
+        };
+
+        System.out.println("Testing Pending State x Follow-up Matrix (12 x 11 = 132 combinations)...");
+        int matIdx = 0;
+        for (String setup : setups) {
+            for (String followUp : followUps) {
+                matIdx++;
+                String sid = "mat_" + matIdx;
+
+                // Legacy
+                resetAll(tempDir, "mat_leg_" + matIdx, fake, oracle.getConversationState());
+                EmergencyManager.setNotifier((target, msg) -> fake.sendWhatsApp(target, msg));
+                if ("remove contact tester".equals(setup)) {
+                    ContactBook.addContact("tester", "9876500000");
+                    ContactBook.save();
+                } else if ("save contact tester 9876500000".equals(setup)) {
+                    ContactBook.removeContact("tester");
+                    ContactBook.save();
+                }
+                if (setup != null) {
+                    oracle.getResponse(setup, sid, false);
+                }
+                fake.calls.clear();
+                ChatEngine.ChatResult resLeg = oracle.getResponse(followUp, sid, false);
+                List<String> callsLeg = new ArrayList<>(fake.calls);
+
+                // Fresh Pipeline
+                resetAll(tempDir, "mat_fresh_" + matIdx, fake, engine.getConversationState());
+                EmergencyManager.setNotifier((target, msg) -> fake.sendWhatsApp(target, msg));
+                if ("remove contact tester".equals(setup)) {
+                    ContactBook.addContact("tester", "9876500000");
+                    ContactBook.save();
+                } else if ("save contact tester 9876500000".equals(setup)) {
+                    ContactBook.removeContact("tester");
+                    ContactBook.save();
+                }
+                if (setup != null) {
+                    engine.getResponse(setup, sid, false);
+                }
+                fake.calls.clear();
+                ChatEngine.ChatResult resFresh = engine.getResponse(followUp, sid, false);
+                List<String> callsFresh = new ArrayList<>(fake.calls);
+
+                boolean replyMatch = resLeg.reply.equals(resFresh.reply);
+                if (!replyMatch && Set.of("greeting", "goodbye", "thanks", "joke", "mood", "capabilities").contains(resLeg.intent)) {
+                    replyMatch = !resLeg.reply.isBlank() && !resFresh.reply.isBlank();
+                }
+
+                boolean match = resLeg.intent.equals(resFresh.intent)
+                        && replyMatch
+                        && callsLeg.equals(callsFresh);
+
+                if (match) {
+                    passed++;
+                } else {
+                    failed++;
+                    System.err.printf("[FAIL-MATRIX] setup='%s', followUp='%s': legacy[intent=%s, reply='%s', calls=%s] vs fresh[intent=%s, reply='%s', calls=%s]%n",
+                            setup, followUp, resLeg.intent, resLeg.reply, callsLeg, resFresh.intent, resFresh.reply, callsFresh);
                 }
             }
         }

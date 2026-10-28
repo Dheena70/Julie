@@ -72,8 +72,8 @@ public class ArchitectureTest {
             int ceLines = chatEngineContent.split("\r?\n").length;
             Path chPath = mainJavaDir.resolve(Paths.get("chatbot", "ChatHandler.java"));
             int chLines = Files.exists(chPath) ? Files.readString(chPath).split("\r?\n").length : 0;
-            assertTrue("ChatEngine.java zero SystemController refs & line ratchet (ce=" + ceLines + "<=2230, ch=" + chLines + "<=750)",
-                    !chatEngineContent.contains("SystemController") && ceLines <= 2230 && chLines <= 750);
+            assertTrue("ChatEngine.java zero SystemController refs & line ratchet (ce=" + ceLines + "<=2150, ch=" + chLines + "<=750)",
+                    !chatEngineContent.contains("SystemController") && ceLines <= 2150 && chLines <= 750);
         } else {
             assertTrue("ChatEngine.java exists", false);
         }

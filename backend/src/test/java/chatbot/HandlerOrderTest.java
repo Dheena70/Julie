@@ -16,7 +16,13 @@ public class HandlerOrderTest {
             "EmergencyDistressHandler",
             "PendingContactChoiceHandler",
             "PendingAwaitingContentHandler",
-            "PendingWhatsAppConfirmHandler"
+            "PendingWhatsAppConfirmHandler",
+            "PendingNameConfirmHandler",
+            "PendingForgetAllConfirmHandler",
+            "PendingContactSaveHandler",
+            "PendingContactRemoveHandler",
+            "PendingSlotHandler",
+            "StrayConfirmationHandler"
         );
 
         if (!expected.equals(names)) {

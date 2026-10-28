@@ -86,10 +86,10 @@ public class EmergencyDistressHandler implements IntentHandler {
                 || (rawTrimLower.contains("help") && (rawTrimLower.contains("emergency") || rawTrimLower.contains("kudumbam"))));
 
         if (isExplicitSos) {
-            ScheduledFuture<?> future = EmergencyCountdown.scheduleAutoFire(state, 10, ctx.actions());
+            ScheduledFuture<?> future = EmergencyCountdown.scheduleAutoFire(state, EmergencyCountdown.DELAY_SECONDS, ctx.actions());
             state.clearNonEmergencyPending();
             state.pendingEmergency = new PendingEmergency(ctx.clock().millis(), false, future);
-            return Optional.of(new ChatResult("Attempting to alert your family in 10 seconds. This only works if your laptop is unlocked and WhatsApp is open, so call 112 now if this is serious, Boss. Say cancel to stop.", "jarvis_emergency_pending", 1.0));
+            return Optional.of(new ChatResult("Attempting to alert your family in " + EmergencyCountdown.DELAY_SECONDS + " seconds. This only works if your laptop is unlocked and WhatsApp is open, so call 112 now if this is serious, Boss. Say cancel to stop.", "jarvis_emergency_pending", 1.0));
         }
 
         return Optional.empty();

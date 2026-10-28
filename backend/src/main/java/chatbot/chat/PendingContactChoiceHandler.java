@@ -17,6 +17,9 @@ public class PendingContactChoiceHandler implements IntentHandler {
 
     @Override
     public Optional<ChatResult> tryHandle(ChatContext ctx) {
+        if (ctx.lower().isEmpty()) {
+            return Optional.empty();
+        }
         SessionState state = ctx.state();
         if (state.pendingContactChoice == null) {
             return Optional.empty();

@@ -14,6 +14,9 @@ public class PendingWhatsAppConfirmHandler implements IntentHandler {
 
     @Override
     public Optional<ChatResult> tryHandle(ChatContext ctx) {
+        if (ctx.lower().isEmpty()) {
+            return Optional.empty();
+        }
         SessionState state = ctx.state();
         if (state.pendingWhatsApp == null) {
             return Optional.empty();

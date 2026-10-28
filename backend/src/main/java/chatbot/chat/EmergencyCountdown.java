@@ -12,6 +12,8 @@ import java.util.concurrent.TimeUnit;
 
 public class EmergencyCountdown {
 
+    public static final int DELAY_SECONDS = 10;
+
     private static final ScheduledExecutorService SCHEDULER = Executors.newScheduledThreadPool(1, r -> {
         Thread t = new Thread(r, "jarvis-emergency-scheduler");
         t.setDaemon(true);
@@ -38,6 +40,7 @@ public class EmergencyCountdown {
                     if (pe.resolved.compareAndSet(false, true)) {
                         state.pendingEmergency = null;
                         String broadcastResult = EmergencyManager.broadcastEmergency(null);
+                        SecurityGuard.getInstance().logAudit("EMERGENCY AUTO-FIRE EXECUTED: " + (broadcastResult != null ? broadcastResult.replace('\n', ' ') : ""));
                         if (actions != null) {
                             if (broadcastResult != null && broadcastResult.contains("Alert failed for")) {
                                 actions.speak("Alert failed, call 112 now, Boss.");

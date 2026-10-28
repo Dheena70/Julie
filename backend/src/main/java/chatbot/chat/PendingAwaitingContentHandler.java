@@ -17,6 +17,9 @@ public class PendingAwaitingContentHandler implements IntentHandler {
 
     @Override
     public Optional<ChatResult> tryHandle(ChatContext ctx) {
+        if (ctx.lower().isEmpty()) {
+            return Optional.empty();
+        }
         SessionState state = ctx.state();
         if (state.pendingAwaitingContent == null) {
             return Optional.empty();
