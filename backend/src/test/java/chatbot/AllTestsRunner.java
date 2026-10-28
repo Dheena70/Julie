@@ -63,7 +63,8 @@ public class AllTestsRunner {
             "chatbot.PendingSosMatrixTest",
             "chatbot.HandlerOrderTest",
             "chatbot.ChatEngineDifferentialTest",
-            "chatbot.GoldenExtraTest"
+            "chatbot.GoldenExtraTest",
+            "chatbot.TelegramEmergencyNotifierTest"
         };
 
         System.out.println("Executing automated test suites...\n");
@@ -134,9 +135,11 @@ public class AllTestsRunner {
             Pattern goldenPattern = Pattern.compile("Golden.*?:\\s+(\\d+)\\s+passed,\\s+(\\d+)\\s+failed", Pattern.CASE_INSENSITIVE);
             Pattern singlePassPattern = Pattern.compile("All\\s+(\\d+)\\s+golden cases unchanged", Pattern.CASE_INSENSITIVE);
 
+            List<String> outputLines = new ArrayList<>();
             try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
                 String line;
                 while ((line = r.readLine()) != null) {
+                    outputLines.add(line);
                     lastLine = line;
                     if (line.contains("[SKIP]")) {
                         skipped = true;
@@ -163,7 +166,17 @@ public class AllTestsRunner {
             if (exitCode != 0 && failed == 0) {
                 failed = 1;
             }
-            return new SuiteResult(className, passed, failed, skipped, exitCode != 0 ? lastLine : null);
+            String errorDetail = null;
+            if (exitCode != 0 || failed > 0) {
+                StringBuilder sb = new StringBuilder();
+                for (String l : outputLines) {
+                    if (l.contains("FAIL") || l.contains("ERROR") || l.contains("Exception")) {
+                        sb.append(l).append("\n");
+                    }
+                }
+                errorDetail = sb.length() > 0 ? sb.toString().trim() : lastLine;
+            }
+            return new SuiteResult(className, passed, failed, skipped, errorDetail);
         } catch (Exception e) {
             return new SuiteResult(className, 0, 1, false, e.getMessage());
         }

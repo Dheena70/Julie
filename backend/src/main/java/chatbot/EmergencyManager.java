@@ -61,7 +61,8 @@ public class EmergencyManager {
 
     private static final EmergencyNotifier DEFAULT_NOTIFIER = (target, message) -> SystemController.sendWhatsApp(target, message);
     private static volatile Clock clock = Clock.systemDefaultZone();
-    private static volatile EmergencyNotifier notifier = DEFAULT_NOTIFIER;
+    private static volatile EmergencyNotifier whatsAppNotifier = DEFAULT_NOTIFIER;
+    private static volatile EmergencyNotifier telegramNotifier = new TelegramEmergencyNotifier();
     private static volatile boolean asyncDispatch = true;
 
     public static void setClock(Clock c) {
@@ -69,16 +70,25 @@ public class EmergencyManager {
     }
 
     public static void setNotifier(EmergencyNotifier customNotifier) {
-        notifier = customNotifier != null ? customNotifier : DEFAULT_NOTIFIER;
+        whatsAppNotifier = customNotifier != null ? customNotifier : DEFAULT_NOTIFIER;
     }
 
-    public static void resetNotifier() {
-        notifier = DEFAULT_NOTIFIER;
-        asyncDispatch = true;
+    public static void setTelegramNotifier(EmergencyNotifier customTelegramNotifier) {
+        telegramNotifier = customTelegramNotifier;
     }
 
     public static EmergencyNotifier getNotifier() {
-        return notifier;
+        return whatsAppNotifier;
+    }
+
+    public static EmergencyNotifier getTelegramNotifier() {
+        return telegramNotifier;
+    }
+
+    public static void resetNotifier() {
+        whatsAppNotifier = DEFAULT_NOTIFIER;
+        telegramNotifier = new TelegramEmergencyNotifier();
+        asyncDispatch = true;
     }
 
     public static void setAsyncDispatch(boolean async) {
@@ -413,13 +423,47 @@ public class EmergencyManager {
         StringBuilder log = new StringBuilder();
         log.append("EMERGENCY PROTOCOL ACTIVATED: Broadcasting SOS with Live Location to all family members:\n");
 
+        boolean telegramAttempted = false;
+        boolean telegramDelivered = false;
+        String telegramError = null;
+
+        // 1. Telegram Emergency Channel Dispatch (Attempt First)
+        if (telegramNotifier instanceof TelegramEmergencyNotifier ten) {
+            if (ten.isConfigured()) {
+                telegramAttempted = true;
+                try {
+                    ten.notify(null, alertMsg);
+                    telegramDelivered = true;
+                } catch (Exception e) {
+                    telegramError = e.getMessage();
+                }
+            }
+        } else if (telegramNotifier != null) {
+            telegramAttempted = true;
+            try {
+                telegramNotifier.notify("telegram_emergency_group", alertMsg);
+                telegramDelivered = true;
+            } catch (Exception e) {
+                telegramError = e.getMessage();
+            }
+        }
+
+        if (telegramAttempted) {
+            if (telegramDelivered) {
+                log.append("- Telegram Emergency Channel: DELIVERED\n");
+            } else {
+                log.append("- Telegram Emergency Channel: FAILED (").append(telegramError != null ? telegramError : "Error").append(")\n");
+            }
+        }
+
+        // 2. WhatsApp Emergency Contact Dispatch (Attempt Second)
         List<String> failedContacts = new ArrayList<>();
         Runnable task = () -> {
             for (int i = 0; i < targets.size(); i++) {
                 Contact c = targets.get(i);
                 try {
                     String target = (c.phone != null && !c.phone.isBlank()) ? c.phone : c.contactAlias;
-                    notifier.notify(target, alertMsg);
+                    whatsAppNotifier.notify(target, alertMsg);
                     if (asyncDispatch) {
                         Thread.sleep(7500);
                     }
@@ -443,7 +487,8 @@ public class EmergencyManager {
             log.append("\nAlert failed for ").append(String.join(", ", failedContacts)).append(", Boss, call manually!\n");
         }
         log.append("[GPS] Live GPS Map Link: ").append(mapsLink).append("\n");
-        log.append(String.format("Alert attempted for %d contacts. I cannot confirm delivery via desktop automation, please call to verify, Boss!", targets.size()));
+        log.append(String.format("Alert attempted for %d contacts. I cannot confirm delivery via desktop automation, please call to verify, Boss!\n", targets.size()));
+        log.append("In case of extreme emergency, please call 112 immediately.");
 
         return log.toString();
     }
@@ -468,7 +513,7 @@ public class EmergencyManager {
                 Contact c = targets.get(i);
                 try {
                     String target = (c.phone != null && !c.phone.isBlank()) ? c.phone : c.contactAlias;
-                    notifier.notify(target, cleanMsg);
+                    whatsAppNotifier.notify(target, cleanMsg);
                     if (asyncDispatch) {
                         Thread.sleep(7500);
                     }
