@@ -64,7 +64,7 @@ public class EmergencyManager {
     private static volatile Clock clock = Clock.systemDefaultZone();
     private static volatile EmergencyNotifier whatsAppNotifier = DEFAULT_NOTIFIER;
     private static volatile EmergencyNotifier telegramNotifier = new TelegramEmergencyNotifier();
-    private static volatile boolean asyncDispatch = true;
+    private static volatile boolean asyncDispatch = !isTestMode();
 
     public static void setClock(Clock c) {
         clock = c != null ? c : Clock.systemDefaultZone();
@@ -89,7 +89,7 @@ public class EmergencyManager {
     public static void resetNotifier() {
         whatsAppNotifier = DEFAULT_NOTIFIER;
         telegramNotifier = new TelegramEmergencyNotifier();
-        asyncDispatch = true;
+        asyncDispatch = !isTestMode();
     }
 
     public static void setAsyncDispatch(boolean async) {
@@ -457,6 +457,7 @@ public class EmergencyManager {
         }
 
         // 2. WhatsApp Emergency Contact Dispatch (Started Concurrently)
+        boolean isAsync = asyncDispatch && !isTestMode();
         List<String> failedContacts = java.util.Collections.synchronizedList(new ArrayList<>());
         Runnable whatsAppTask = () -> {
             for (int i = 0; i < targets.size(); i++) {
@@ -464,7 +465,7 @@ public class EmergencyManager {
                 try {
                     String target = (c.phone != null && !c.phone.isBlank()) ? c.phone : c.contactAlias;
                     whatsAppNotifier.notify(target, alertMsg);
-                    if (asyncDispatch) {
+                    if (isAsync) {
                         Thread.sleep(7500);
                     }
                 } catch (Exception e) {
@@ -490,7 +491,7 @@ public class EmergencyManager {
         }
 
         // If synchronous dispatch mode (e.g. tests), join WhatsApp thread too
-        if (!asyncDispatch) {
+        if (!isAsync) {
             try {
                 whatsAppThread.join();
             } catch (InterruptedException ie) {
