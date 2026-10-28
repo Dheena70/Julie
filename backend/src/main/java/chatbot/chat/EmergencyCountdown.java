@@ -14,6 +14,16 @@ public class EmergencyCountdown {
 
     public static final int DELAY_SECONDS = 10;
 
+    private static volatile boolean enabled = true;
+
+    public static void setEnabled(boolean e) {
+        enabled = e;
+    }
+
+    public static boolean isEnabled() {
+        return enabled;
+    }
+
     private static final ScheduledExecutorService SCHEDULER = Executors.newScheduledThreadPool(1, r -> {
         Thread t = new Thread(r, "jarvis-emergency-scheduler");
         t.setDaemon(true);
@@ -33,6 +43,9 @@ public class EmergencyCountdown {
     }
 
     public static ScheduledFuture<?> scheduleAutoFire(SessionState state, long delay, TimeUnit unit, SystemActions actions) {
+        if (!enabled) {
+            return null;
+        }
         return SCHEDULER.schedule(() -> {
             try {
                 PendingEmergency pe = state.pendingEmergency;

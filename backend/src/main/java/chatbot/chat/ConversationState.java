@@ -124,6 +124,24 @@ public class ConversationState {
             this.pendingSaveContact = null;
             this.pendingRemoveContact = null;
         }
+
+        public boolean hasAnyPending(long now) {
+            if (pendingWhatsApp != null && (now - pendingWhatsApp.timestamp <= 30000L)) return true;
+            if (pendingAwaitingContent != null && (now - pendingAwaitingContent.timestamp <= 30000L)) return true;
+            if (pendingContactChoice != null && (now - pendingContactChoice.timestamp <= 30000L)) return true;
+            if (pendingSlot != null) return true;
+            if (pendingCloseAllTimestamp > 0L && (now - pendingCloseAllTimestamp <= 10000L)) return true;
+            if (pendingNameCandidate != null) return true;
+            if (pendingForgetAllConfirmation) return true;
+            if (pendingPinAction != null && (now - pendingPinTimestamp <= 30000L)) return true;
+            if (pendingSaveContact != null && (now - pendingSaveContact.timestamp() <= 30000L)) return true;
+            if (pendingRemoveContact != null && (now - pendingRemoveContact.timestamp() <= 30000L)) return true;
+            return false;
+        }
+
+        public boolean hasAnyPending() {
+            return hasAnyPending(System.currentTimeMillis());
+        }
     }
 
     private final ConcurrentHashMap<String, SessionState> sessionStates = new ConcurrentHashMap<>();

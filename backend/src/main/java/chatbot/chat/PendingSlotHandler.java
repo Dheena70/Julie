@@ -20,6 +20,11 @@ public class PendingSlotHandler implements IntentHandler {
         }
         SessionState state = ctx.state();
         if ("timer".equals(state.pendingSlot)) {
+            String rawTrimLower = ctx.lower();
+            if (rawTrimLower.equals("cancel") || rawTrimLower.equals("reject") || rawTrimLower.equals("no")) {
+                state.pendingSlot = null;
+                return Optional.of(new ChatResult("Cancelled, Boss.", "fallback", 0.0));
+            }
             OptionalInt dur = DurationParser.parse(ctx.trimmed());
             state.pendingSlot = null;
             if (dur.isPresent()) {

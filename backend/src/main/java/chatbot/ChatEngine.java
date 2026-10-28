@@ -433,18 +433,13 @@ public class ChatEngine {
         String rawTrimLower = message.trim().toLowerCase();
 
         // --- PIN STEP-UP AUTHENTICATION & WORKSTATION SCREEN WAKE ---
-        boolean isUnlockScreen = rawTrimLower.equals("unlock screen")
-                || rawTrimLower.equals("unlock the screen")
-                || rawTrimLower.equals("screen unlock");
+        boolean isUnlockScreen = rawTrimLower.equals("unlock screen") || rawTrimLower.equals("unlock the screen") || rawTrimLower.equals("screen unlock");
         if (isUnlockScreen) {
             actions.wakeScreen();
             return new ChatResult("Screen woken, Boss. I can't unlock Windows for you, please use Windows Hello or your PIN.", "jarvis_unlock", 1.0);
         }
 
-        boolean isAuthorizeAccess = rawTrimLower.equals("authorize access")
-                || rawTrimLower.equals("authorize")
-                || rawTrimLower.equals("/allow")
-                || rawTrimLower.equals("/trust");
+        boolean isAuthorizeAccess = rawTrimLower.equals("authorize access") || rawTrimLower.equals("authorize") || rawTrimLower.equals("/allow") || rawTrimLower.equals("/trust");
         if (isAuthorizeAccess) {
             state.clearNonEmergencyPending();
             state.pendingPinAction = "authorize_access";
@@ -452,9 +447,20 @@ public class ChatEngine {
             return new ChatResult("Please say your PIN to authorize access, Boss.", "jarvis_pin_challenge", 1.0);
         }
 
-        boolean isExplicitPin = rawTrimLower.startsWith("unlock with pin ")
-                || rawTrimLower.startsWith("unlock with pin:")
-                || rawTrimLower.matches("^(?:pin|passcode)\\s*[:=]?\\s*\\d{4,8}$");
+        if (state.pendingPinAction != null && (rawTrimLower.equals("cancel") || rawTrimLower.equals("reject") || rawTrimLower.equals("no"))) {
+            state.clearNonEmergencyPending();
+            return new ChatResult("Cancelled, Boss.", "fallback", 0.0);
+        }
+        if (state.pendingPinAction != null && (rawTrimLower.equals("yes") || rawTrimLower.equals("confirm"))) {
+            long elapsed = clock.millis() - state.pendingPinTimestamp;
+            if (elapsed <= 30000L) {
+                return new ChatResult("Please say your PIN to authorize access, Boss.", "jarvis_pin_challenge", 1.0);
+            }
+            state.clearNonEmergencyPending();
+            return new ChatResult("PIN verification timed out, Boss.", "fallback", 0.0);
+        }
+
+        boolean isExplicitPin = rawTrimLower.startsWith("unlock with pin ") || rawTrimLower.startsWith("unlock with pin:") || rawTrimLower.matches("^(?:pin|passcode)\\s*[:=]?\\s*\\d{4,8}$");
 
         boolean isBareDigits = rawTrimLower.matches("^\\d{4,8}$");
 
@@ -675,12 +681,17 @@ public class ChatEngine {
             return new ChatResult(response, "jarvis_speech_stop", 1.0);
         }
 
-        if (rawTrimLower.equals("confirm") && state.pendingCloseAllTimestamp > 0L) {
+        if ((rawTrimLower.equals("confirm") || rawTrimLower.equals("yes")) && state.pendingCloseAllTimestamp > 0L) {
             long elapsed = clock.millis() - state.pendingCloseAllTimestamp;
             state.pendingCloseAllTimestamp = 0L;
             if (elapsed <= 10_000L) {
                 return new ChatResult(actions.closeAllApps(), "jarvis_close_all", 1.0);
             }
+        }
+        if ((rawTrimLower.equals("cancel") || rawTrimLower.equals("reject") || rawTrimLower.equals("no")) && state.pendingCloseAllTimestamp > 0L) {
+            state.pendingCloseAllTimestamp = 0L;
+            state.clearNonEmergencyPending();
+            return new ChatResult("Cancelled, Boss.", "fallback", 0.0);
         }
 
         boolean isSecurityApproval = rawTrimLower.matches("(?i)^(?:approve|confirm)\\s+sec_[0-9a-f]+$")
@@ -1647,6 +1658,7 @@ if (isRestartCommand) {
                 && !hasSongKeywords && !rawTrimLower.contains("record");
 
         if (isOpenCommand) {
+            state.clearNonEmergencyPending();
             String app = rawTrimLower
                     .replaceAll("(?i)^(?:dei\\s+|jarvis\\s+|konjam\\s+|oru\\s+|please\\s+)?", "")
                     .replaceAll("(?i)^(?:open|launch|start)\\s+", "")
@@ -1727,29 +1739,18 @@ if (isRestartCommand) {
                 || rawTrimLower.contains("do not ");
 
         boolean isCloseAll = !isCloseAllQuestionOrNegation && (rawTrimLower.equals("close all")
-                || rawTrimLower.equals("close the all")
-                || rawTrimLower.equals("close all apps")
-                || rawTrimLower.equals("close all the apps")
-                || rawTrimLower.equals("close all running apps")
-                || rawTrimLower.equals("close the all running apps")
-                || rawTrimLower.equals("close all applications")
-                || rawTrimLower.equals("close the all applications")
-                || rawTrimLower.equals("close everything")
-                || rawTrimLower.equals("close all windows")
-                || rawTrimLower.contains("close the all running")
-                || rawTrimLower.contains("close all running")
-                || rawTrimLower.contains("ellathayum close")
-                || rawTrimLower.contains("ella app-aiyum close")
-                || rawTrimLower.contains("ella app close")
-                || rawTrimLower.contains("ella apps um close")
-                || rawTrimLower.contains("ella apps close")
-                || rawTrimLower.contains("ellathayum moodu")
-                || rawTrimLower.equals("kill all")
-                || rawTrimLower.equals("terminate all"));
+                || rawTrimLower.equals("close the all") || rawTrimLower.equals("close all apps") || rawTrimLower.equals("close all the apps")
+                || rawTrimLower.equals("close all running apps") || rawTrimLower.equals("close the all running apps")
+                || rawTrimLower.equals("close all applications") || rawTrimLower.equals("close the all applications")
+                || rawTrimLower.equals("close everything") || rawTrimLower.equals("close all windows")
+                || rawTrimLower.contains("close the all running") || rawTrimLower.contains("close all running")
+                || rawTrimLower.contains("ellathayum close") || rawTrimLower.contains("ella app-aiyum close") || rawTrimLower.contains("ella app close")
+                || rawTrimLower.contains("ella apps um close") || rawTrimLower.contains("ella apps close") || rawTrimLower.contains("ellathayum moodu")
+                || rawTrimLower.equals("kill all") || rawTrimLower.equals("terminate all"));
         if (isCloseAll) {
             state.clearNonEmergencyPending();
             state.pendingCloseAllTimestamp = clock.millis();
-            return new ChatResult("Close all apps? Unsaved work will be lost. Say 'confirm' to proceed.", "jarvis_close_all", 1.0);
+            return new ChatResult("Close all apps? Unsaved work will be lost. Say yes to confirm.", "jarvis_close_all", 1.0);
         }
 
         boolean isCloseCommand = !isCloseTab && (rawTrimLower.startsWith("close ") || rawTrimLower.startsWith("terminate ") || rawTrimLower.startsWith("kill ") || rawTrimLower.startsWith("exit ")
@@ -1758,6 +1759,7 @@ if (isRestartCommand) {
                 || rawTrimLower.contains(" ah close") || rawTrimLower.contains(" a close") || rawTrimLower.contains(" moodu"));
 
         if (isCloseCommand) {
+            state.clearNonEmergencyPending();
             String app = rawTrimLower
                     .replaceAll("(?i)^(?:dei\\s+|jarvis\\s+|konjam\\s+)?", "")
                     .replaceAll("(?i)^(?:close|terminate|kill|exit)\\s+", "")

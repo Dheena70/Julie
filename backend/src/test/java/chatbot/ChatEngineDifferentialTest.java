@@ -172,7 +172,9 @@ public class ChatEngineDifferentialTest {
         int failed = 0;
 
         SystemController.TEST_TRIPWIRE = true;
-        Path tempDir = Files.createTempDirectory("differential_test_");
+        chatbot.chat.EmergencyCountdown.setEnabled(false);
+        try {
+            Path tempDir = Files.createTempDirectory("differential_test_");
         RouterActions router = new RouterActions();
         FakeSystemActions fake = new FakeSystemActions();
         router.setTarget(fake);
@@ -450,9 +452,12 @@ public class ChatEngineDifferentialTest {
             }
         }
 
-        System.out.printf("ChatEngineDifferentialTest: %d passed, %d failed%n", passed, failed);
-        if (failed > 0) {
-            System.exit(1);
+            System.out.printf("ChatEngineDifferentialTest: %d passed, %d failed%n", passed, failed);
+            if (failed > 0) {
+                System.exit(1);
+            }
+        } finally {
+            chatbot.chat.EmergencyCountdown.setEnabled(true);
         }
     }
 
