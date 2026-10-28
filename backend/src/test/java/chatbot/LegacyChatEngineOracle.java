@@ -718,8 +718,11 @@ public class LegacyChatEngineOracle {
             state.pendingRemoveContact = null;
         }
 
-        if (rawTrimLower.equals("yes")) {
-            return new ChatResult("Nothing pending, Boss.", "jarvis_nothing_pending", 1.0);
+        boolean isConfirmOrYes = rawTrimLower.equals("yes") || rawTrimLower.equals("confirm");
+        if (isConfirmOrYes) {
+            if (!state.hasAnyPending(clock.millis())) {
+                return new ChatResult("Nothing pending, Boss.", "jarvis_nothing_pending", 1.0);
+            }
         }
 
         // --- PIN STEP-UP AUTHENTICATION & WORKSTATION SCREEN WAKE ---
@@ -740,6 +743,19 @@ public class LegacyChatEngineOracle {
             state.pendingPinAction = "authorize_access";
             state.pendingPinTimestamp = clock.millis();
             return new ChatResult("Please say your PIN to authorize access, Boss.", "jarvis_pin_challenge", 1.0);
+        }
+
+        if (state.pendingPinAction != null && (rawTrimLower.equals("cancel") || rawTrimLower.equals("reject") || rawTrimLower.equals("no"))) {
+            state.clearNonEmergencyPending();
+            return new ChatResult("Cancelled, Boss.", "fallback", 0.0);
+        }
+        if (state.pendingPinAction != null && (rawTrimLower.equals("yes") || rawTrimLower.equals("confirm"))) {
+            long elapsed = clock.millis() - state.pendingPinTimestamp;
+            if (elapsed <= 30000L) {
+                return new ChatResult("Please say your PIN to authorize access, Boss.", "jarvis_pin_challenge", 1.0);
+            }
+            state.clearNonEmergencyPending();
+            return new ChatResult("PIN verification timed out, Boss.", "fallback", 0.0);
         }
 
         boolean isExplicitPin = rawTrimLower.startsWith("unlock with pin ")
@@ -838,6 +854,10 @@ public class LegacyChatEngineOracle {
 
         // Slot filling check
         if ("timer".equals(state.pendingSlot)) {
+            if (rawTrimLower.equals("cancel") || rawTrimLower.equals("reject") || rawTrimLower.equals("no")) {
+                state.pendingSlot = null;
+                return new ChatResult("Cancelled, Boss.", "fallback", 0.0);
+            }
             java.util.OptionalInt dur = chatbot.system.DurationParser.parse(message);
             state.pendingSlot = null;
             if (dur.isPresent()) {
@@ -976,12 +996,17 @@ public class LegacyChatEngineOracle {
             return new ChatResult(response, "jarvis_speech_stop", 1.0);
         }
 
-        if (rawTrimLower.equals("confirm") && state.pendingCloseAllTimestamp > 0L) {
+        if ((rawTrimLower.equals("confirm") || rawTrimLower.equals("yes")) && state.pendingCloseAllTimestamp > 0L) {
             long elapsed = clock.millis() - state.pendingCloseAllTimestamp;
             state.pendingCloseAllTimestamp = 0L;
             if (elapsed <= 10_000L) {
                 return new ChatResult(actions.closeAllApps(), "jarvis_close_all", 1.0);
             }
+        }
+        if ((rawTrimLower.equals("cancel") || rawTrimLower.equals("reject") || rawTrimLower.equals("no")) && state.pendingCloseAllTimestamp > 0L) {
+            state.pendingCloseAllTimestamp = 0L;
+            state.clearNonEmergencyPending();
+            return new ChatResult("Cancelled, Boss.", "fallback", 0.0);
         }
 
         boolean isSecurityApproval = rawTrimLower.matches("(?i)^(?:approve|confirm)\\s+sec_[0-9a-f]+$")
@@ -1948,6 +1973,7 @@ if (isRestartCommand) {
                 && !hasSongKeywords && !rawTrimLower.contains("record");
 
         if (isOpenCommand) {
+            state.clearNonEmergencyPending();
             String app = rawTrimLower
                     .replaceAll("(?i)^(?:dei\\s+|jarvis\\s+|konjam\\s+|oru\\s+|please\\s+)?", "")
                     .replaceAll("(?i)^(?:open|launch|start)\\s+", "")
@@ -2050,7 +2076,7 @@ if (isRestartCommand) {
         if (isCloseAll) {
             state.clearNonEmergencyPending();
             state.pendingCloseAllTimestamp = clock.millis();
-            return new ChatResult("Close all apps? Unsaved work will be lost. Say 'confirm' to proceed.", "jarvis_close_all", 1.0);
+            return new ChatResult("Close all apps? Unsaved work will be lost. Say yes to confirm.", "jarvis_close_all", 1.0);
         }
 
         boolean isCloseCommand = !isCloseTab && (rawTrimLower.startsWith("close ") || rawTrimLower.startsWith("terminate ") || rawTrimLower.startsWith("kill ") || rawTrimLower.startsWith("exit ")
@@ -2059,6 +2085,7 @@ if (isRestartCommand) {
                 || rawTrimLower.contains(" ah close") || rawTrimLower.contains(" a close") || rawTrimLower.contains(" moodu"));
 
         if (isCloseCommand) {
+            state.clearNonEmergencyPending();
             String app = rawTrimLower
                     .replaceAll("(?i)^(?:dei\\s+|jarvis\\s+|konjam\\s+)?", "")
                     .replaceAll("(?i)^(?:close|terminate|kill|exit)\\s+", "")

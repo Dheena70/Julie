@@ -15,7 +15,11 @@ public class StrayConfirmationHandler implements IntentHandler {
         if (ctx.lower().isEmpty()) {
             return Optional.empty();
         }
-        if (ctx.lower().equals("yes")) {
+        boolean isConfirmOrYes = ctx.lower().equals("yes") || ctx.lower().equals("confirm");
+        if (isConfirmOrYes) {
+            if (ctx.state().hasAnyPending(ctx.clock().millis())) {
+                return Optional.empty();
+            }
             return Optional.of(new ChatResult("Nothing pending, Boss.", "jarvis_nothing_pending", 1.0));
         }
         return Optional.empty();

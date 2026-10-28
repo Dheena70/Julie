@@ -452,3 +452,19 @@ sos_blk_1	s_blk	sos	jarvis_emergency_pending		DECISION: explicit sos starts 10s 
 sos_blk_2	s_blk		jarvis_emergency_pending		DECISION: blank input during pending countdown returns pending with zero calls
 @advance 11s	s_blk	@advance 11s			
 sos_blk_3	s_blk		jarvis_emergency	sendWhatsApp:919000000001:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000002:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000003:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000004:[EMERGENCY] URGENT SOS ALERT:;sendWhatsApp:919000000005:[EMERGENCY] URGENT SOS ALERT:	DECISION: advance beyond 10s triggers auto-fire broadcast
+pg_1a	s_pg1	close all apps	jarvis_close_all		
+pg_1b	s_pg1	cancel	fallback		
+pg_1c	s_pg1	confirm	jarvis_nothing_pending		
+pg_2a	s_pg2	close all apps	jarvis_close_all		
+pg_2b	s_pg2	open notepad	jarvis_notepad	launchApp:notepad	
+pg_2c	s_pg2	confirm	jarvis_nothing_pending		
+pg_3a	s_pg3	close all apps	jarvis_close_all		
+pg_3b	s_pg3	yes	jarvis_close_all	closeAllApps	
+pg_4a	s_pg4	authorize access	jarvis_pin_challenge		
+pg_4b	s_pg4	cancel	fallback		
+pg_4c	s_pg4	4821	fallback		
+pg_5a	s_pg5	authorize access	jarvis_pin_challenge		
+pg_5b	s_pg5	yes	jarvis_pin_challenge		
+pg_6a	s_pg6	close all apps	jarvis_close_all		
+@advance 11s	s_pg6	@advance 11s			
+pg_6b	s_pg6	confirm	jarvis_nothing_pending		
