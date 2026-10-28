@@ -70,6 +70,37 @@ public class TelegramOwnerTest {
         bot.handleIncomingMessage(ownerId, "unlock with pin 4821", 888123L);
         check("Telegram bot called deleteMessage for PIN message", 888123L, bot.lastDeletedMessageId);
 
+        // 6. Test Owner /chatid in group chat
+        bot.lastSentMessage = null;
+        bot.lastSentChatId = null;
+        bot.handleIncomingMessage(-1001234567890L, "/chatid", 101L, ownerId);
+        check("Owner /chatid in group receives chat ID", "Chat ID: -1001234567890", bot.lastSentMessage);
+        check("Owner /chatid replies to group chat ID", -1001234567890L, bot.lastSentChatId);
+
+        // 7. Test Non-owner /chatid in group chat is completely ignored
+        bot.lastSentMessage = null;
+        bot.lastSentChatId = null;
+        bot.handleIncomingMessage(-1001234567890L, "/chatid", 102L, 999999999L);
+        check("Non-owner /chatid in group is ignored", null, bot.lastSentMessage);
+
+        // 8. Test Owner /chatid in private chat
+        bot.lastSentMessage = null;
+        bot.lastSentChatId = null;
+        bot.handleIncomingMessage(ownerId, "/chatid", 103L, ownerId);
+        check("Owner /chatid in private receives owner ID", "Chat ID: " + ownerId, bot.lastSentMessage);
+
+        // 9. Test Non-owner /sostest is completely ignored
+        bot.lastSentMessage = null;
+        bot.lastSentChatId = null;
+        bot.handleIncomingMessage(999999999L, "/sostest", 104L, 999999999L);
+        check("Non-owner /sostest is ignored", null, bot.lastSentMessage);
+
+        // 10. Test Owner /sostest command response
+        bot.lastSentMessage = null;
+        bot.lastSentChatId = null;
+        bot.handleIncomingMessage(ownerId, "/sostest", 105L, ownerId);
+        check("Owner /sostest responds with status", true, bot.lastSentMessage != null && bot.lastSentMessage.startsWith("SOS channel check:"));
+
         System.out.println("Telegram Owner Tests: " + passed + " passed, 0 failed.");
     }
 }

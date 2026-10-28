@@ -58,6 +58,10 @@ public class TelegramBot {
     private boolean lastCharging = false;
     private long lastAlertTime = 0;
 
+    // Test verification hooks
+    volatile String lastSentMessage = null;
+    volatile Long lastSentChatId = null;
+
     public TelegramBot(String token) {
         this.token = token;
         this.httpClient = HttpClient.newBuilder()
@@ -186,16 +190,15 @@ public class TelegramBot {
             boolean isVoice = updateBlock.contains("\"voice\"");
 
             long chatId = parseLongAfter(updateBlock, 0, "\"chat\"", "\"id\"");
+            long fromId = parseLongAfter(updateBlock, 0, "\"from\"", "\"id\"");
             if (chatId == 0) {
-                chatId = parseLongAfter(updateBlock, 0, "\"from\"", "\"id\"");
-            }
-            if (chatId == 0) {
-                chatId = getOwnerChatId();
+                chatId = (fromId != 0) ? fromId : getOwnerChatId();
             }
 
             final long finalChatId = chatId;
-            if (!isOwner(finalChatId)) {
-                System.err.println("[Telegram] Non-owner access blocked for chatId: " + finalChatId);
+            final long finalFromId = (fromId != 0) ? fromId : chatId;
+            if (!isOwner(finalFromId)) {
+                System.err.println("[Telegram] Non-owner access blocked for sender: " + finalFromId + " in chat: " + finalChatId);
                 if (nextUpdateIdx == -1) break;
                 idx = nextUpdateIdx;
                 continue;
@@ -239,7 +242,7 @@ public class TelegramBot {
                     System.out.println("[Telegram] Message from " + finalChatId + ": " + finalText);
                     Thread.startVirtualThread(() -> {
                         try {
-                            handleIncomingMessage(finalChatId, finalText, finalMsgId);
+                            handleIncomingMessage(finalChatId, finalText, finalMsgId, finalFromId);
                         } catch (Exception e) {
                             System.err.println("[Telegram] Message handler error: " + e.getMessage());
                         }
@@ -433,12 +436,27 @@ public class TelegramBot {
 
 // ==================== MESSAGE HANDLING ====================
     void handleIncomingMessage(long chatId, String text) {
-        handleIncomingMessage(chatId, text, 0L);
+        handleIncomingMessage(chatId, text, 0L, chatId);
     }
 
     void handleIncomingMessage(long chatId, String text, long messageId) {
-        if (!isOwner(chatId)) return;
+        handleIncomingMessage(chatId, text, messageId, chatId);
+    }
+
+    void handleIncomingMessage(long chatId, String text, long messageId, long fromId) {
+        long senderId = (fromId != 0) ? fromId : chatId;
+        if (!isOwner(senderId)) return;
         String lower = text.toLowerCase().trim();
+
+        if (lower.equals("/chatid") || lower.startsWith("/chatid@")) {
+            sendMessage(chatId, "Chat ID: " + chatId);
+            return;
+        }
+
+        if (lower.equals("/sostest") || lower.startsWith("/sostest@")) {
+            handleSosTest(chatId);
+            return;
+        }
 
         if (messageId > 0 && (lower.startsWith("unlock with pin") || lower.matches("^(?:pin|passcode)\\s*[:=]?\\s*\\d{4,8}$") || lower.matches("^\\d{4,8}$"))) {
             deleteMessage(chatId, messageId);
@@ -851,11 +869,28 @@ public class TelegramBot {
     }
 
     // ==================== SEND METHODS ====================
+    private void handleSosTest(long replyChatId) {
+        String emergencyChatId = TelegramEmergencyNotifier.resolveEmergencyChatId();
+        if (emergencyChatId == null || !TelegramEmergencyNotifier.isValidChatId(emergencyChatId)) {
+            sendMessage(replyChatId, "SOS channel check: FAILED (Emergency chat ID not configured or invalid in data/private/emergency_chat.txt)");
+            return;
+        }
+        try {
+            TelegramEmergencyNotifier notifier = new TelegramEmergencyNotifier(token, emergencyChatId);
+            notifier.notify(emergencyChatId, "[TEST] Julie SOS channel check");
+            sendMessage(replyChatId, "SOS channel check: DELIVERED to group " + emergencyChatId);
+        } catch (Exception e) {
+            sendMessage(replyChatId, "SOS channel check: FAILED (" + TelegramEmergencyNotifier.sanitize(e.getMessage(), token) + ")");
+        }
+    }
+
     public void sendMessage(long chatId, String text) {
         sendMessageWithKeyboard(chatId, text, null);
     }
 
     public void sendMessageWithKeyboard(long chatId, String text, String replyMarkupJson) {
+        this.lastSentMessage = text;
+        this.lastSentChatId = chatId;
         try {
             if (text.length() > 4000) {
                 text = text.substring(0, 4000) + "...";

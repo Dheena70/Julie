@@ -3,9 +3,11 @@ package chatbot;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.PrintStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -13,7 +15,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 public class TelegramEmergencyNotifierTest {
 
@@ -232,54 +236,47 @@ public class TelegramEmergencyNotifierTest {
             failed++;
         }
 
-        // Test 7: Token Leak Prevention Guarantee
+        // Test 7: Timeout budget <= 8s with hanging fake server
         try {
-            String rawSecretToken = "TOP_SECRET_BOT_TOKEN_DO_NOT_LEAK_XYZ123";
             HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-            server.createContext("/bot" + rawSecretToken + "/sendMessage", exchange -> {
-                byte[] response = "500 Server Error".getBytes(StandardCharsets.UTF_8);
-                exchange.sendResponseHeaders(500, response.length);
-                try (OutputStream os = exchange.getResponseBody()) {
-                    os.write(response);
-                }
+            server.createContext("/bot" + TEST_TOKEN + "/sendMessage", exchange -> {
+                try {
+                    Thread.sleep(10000); // Hang beyond timeout budget
+                } catch (InterruptedException ignored) {}
+                exchange.sendResponseHeaders(200, 0);
             });
             server.start();
 
             int port = server.getAddress().getPort();
-            TelegramEmergencyNotifier notifier = new TelegramEmergencyNotifier(rawSecretToken, TEST_CHAT_ID);
+            TelegramEmergencyNotifier notifier = new TelegramEmergencyNotifier(TEST_TOKEN, TEST_CHAT_ID);
             notifier.baseUrl = "http://127.0.0.1:" + port;
-            notifier.setRetryDelayMs(10);
+            // Inject small timeouts: 1s connect, 1s per-attempt, 2s overall budget, 50ms retry
+            notifier.setTimeouts(1, 1, 2, 50);
 
-            String caughtMessage = "";
+            long start = System.nanoTime();
+            boolean threw = false;
             try {
-                notifier.notify(null, "Testing Leak Protection");
-            } catch (Exception ex) {
-                caughtMessage = ex.getMessage();
+                notifier.notify(null, "Test Hanging Alert");
+            } catch (Exception e) {
+                threw = true;
             }
+            long elapsedMs = (System.nanoTime() - start) / 1_000_000;
             server.stop(0);
 
-            boolean leakInException = caughtMessage != null && caughtMessage.contains(rawSecretToken);
-            boolean leakInAudit = false;
-            for (String logEntry : SecurityGuard.getInstance().getRecentAuditLogs(100)) {
-                if (logEntry.contains(rawSecretToken)) {
-                    leakInAudit = true;
-                    break;
-                }
-            }
-
-            if (!leakInException && !leakInAudit) {
-                System.out.println("PASS: testTokenNeverLeaks verified token absent from exception and audit logs");
+            // Overall budget was 2s, elapsed must be strictly less than 2500ms (budget + margin)
+            if (threw && elapsedMs < 2500) {
+                System.out.println("PASS: testOverallTimeoutBudgetHangingServer completed in " + elapsedMs + "ms (< 2500ms budget+margin)");
                 passed++;
             } else {
-                System.err.println("FAIL: testTokenNeverLeaks detected token leak! inEx=" + leakInException + ", inAudit=" + leakInAudit);
+                System.err.println("FAIL: testOverallTimeoutBudgetHangingServer threw=" + threw + ", elapsedMs=" + elapsedMs);
                 failed++;
             }
         } catch (Exception e) {
-            System.err.println("FAIL: testTokenNeverLeaks setup error: " + e.getMessage());
+            System.err.println("FAIL: testOverallTimeoutBudgetHangingServer error: " + e.getMessage());
             failed++;
         }
 
-        // Test 8: Order: Telegram first, then WhatsApp second
+        // Test 8: Concurrent dispatch: Telegram starts first, WhatsApp runs concurrently without blocking
         try {
             Path tempFixture = Files.createTempFile("emg_dual_fixture_", ".json");
             String fixtureJson = "{\n"
@@ -295,36 +292,45 @@ public class TelegramEmergencyNotifierTest {
             EmergencyManager.useFixture(tempFixture);
             EmergencyManager.setAsyncDispatch(false);
 
-            List<String> dispatchOrder = Collections.synchronizedList(new ArrayList<>());
+            List<String> dispatchStartOrder = Collections.synchronizedList(new ArrayList<>());
+            AtomicLong tgStartTime = new AtomicLong(0);
+            AtomicLong waStartTime = new AtomicLong(0);
+
             EmergencyManager.setTelegramNotifier((target, msg) -> {
-                dispatchOrder.add("telegram");
+                dispatchStartOrder.add("telegram");
+                tgStartTime.set(System.currentTimeMillis());
+                Thread.sleep(800); // Simulate slow Telegram dispatch
             });
             EmergencyManager.setNotifier((target, msg) -> {
-                dispatchOrder.add("whatsapp:" + target);
+                if (waStartTime.get() == 0) {
+                    waStartTime.set(System.currentTimeMillis());
+                }
+                dispatchStartOrder.add("whatsapp:" + target);
             });
 
-            String broadcastResult = EmergencyManager.broadcastEmergency("Test SOS Dual Channel");
+            long broadcastStart = System.currentTimeMillis();
+            String broadcastResult = EmergencyManager.broadcastEmergency("Test SOS Dual Channel Concurrent");
 
             Files.deleteIfExists(tempFixture);
             EmergencyManager.resetNotifier();
 
-            boolean orderOk = dispatchOrder.size() == 3
-                    && dispatchOrder.get(0).equals("telegram")
-                    && dispatchOrder.get(1).startsWith("whatsapp:")
-                    && dispatchOrder.get(2).startsWith("whatsapp:");
+            boolean orderOk = !dispatchStartOrder.isEmpty() && dispatchStartOrder.get(0).equals("telegram");
+            // WhatsApp started concurrently without waiting for Telegram's 800ms sleep to finish
+            long delayToWa = waStartTime.get() - tgStartTime.get();
+            boolean concurrentOk = delayToWa < 400; // started almost simultaneously
 
             boolean replyMentionsTelegram = broadcastResult.contains("Telegram Emergency Channel: DELIVERED");
             boolean replyMentions112 = broadcastResult.contains("112");
 
-            if (orderOk && replyMentionsTelegram && replyMentions112) {
-                System.out.println("PASS: testOrderTelegramFirstThenWhatsApp delivered in strict order with 112 guidance");
+            if (orderOk && concurrentOk && replyMentionsTelegram && replyMentions112) {
+                System.out.println("PASS: testConcurrentDispatch Telegram started first, WhatsApp ran concurrently (delay=" + delayToWa + "ms)");
                 passed++;
             } else {
-                System.err.println("FAIL: testOrderTelegramFirstThenWhatsApp orderOk=" + orderOk + " (order=" + dispatchOrder + "), reply=" + broadcastResult);
+                System.err.println("FAIL: testConcurrentDispatch orderOk=" + orderOk + ", concurrentOk=" + concurrentOk + " (delay=" + delayToWa + "ms), reply=" + broadcastResult);
                 failed++;
             }
         } catch (Exception e) {
-            System.err.println("FAIL: testOrderTelegramFirstThenWhatsApp error: " + e.getMessage());
+            System.err.println("FAIL: testConcurrentDispatch error: " + e.getMessage());
             failed++;
         }
 
@@ -356,14 +362,14 @@ public class TelegramEmergencyNotifierTest {
             Files.deleteIfExists(tempFixture);
             EmergencyManager.resetNotifier();
 
-            boolean waRan = whatsAppCalls.contains("919000000001");
             boolean reportFailedTg = broadcastResult.contains("Telegram Emergency Channel: FAILED");
+            boolean whatsappDelivered = whatsAppCalls.contains("919000000001");
 
-            if (waRan && reportFailedTg) {
-                System.out.println("PASS: testTelegramFailWhatsAppContinues WhatsApp ran despite Telegram failure");
+            if (reportFailedTg && whatsappDelivered) {
+                System.out.println("PASS: testTelegramFailWhatsAppContinues preserved WhatsApp redundancy");
                 passed++;
             } else {
-                System.err.println("FAIL: testTelegramFailWhatsAppContinues waRan=" + waRan + ", report=" + broadcastResult);
+                System.err.println("FAIL: testTelegramFailWhatsAppContinues failedTg=" + reportFailedTg + ", wa=" + whatsappDelivered);
                 failed++;
             }
         } catch (Exception e) {
@@ -371,7 +377,159 @@ public class TelegramEmergencyNotifierTest {
             failed++;
         }
 
-        System.out.printf("TelegramEmergencyNotifierTest: %d passed, %d failed%n", passed, failed);
+        // Test 10: Supergroup migration detection (HTTP 400 migrate_to_chat_id)
+        try {
+            HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.createContext("/bot" + TEST_TOKEN + "/sendMessage", exchange -> {
+                byte[] response = "{\"ok\":false,\"error_code\":400,\"description\":\"Bad Request: group chat was upgraded to a supergroup chat\",\"parameters\":{\"migrate_to_chat_id\":-100987654321}}".getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(400, response.length);
+                try (OutputStream os = exchange.getResponseBody()) {
+                    os.write(response);
+                }
+            });
+            server.start();
+
+            int port = server.getAddress().getPort();
+            TelegramEmergencyNotifier notifier = new TelegramEmergencyNotifier(TEST_TOKEN, TEST_CHAT_ID);
+            notifier.baseUrl = "http://127.0.0.1:" + port;
+            notifier.setRetryDelayMs(20);
+
+            String caughtMsg = null;
+            try {
+                notifier.notify(null, "Test Migration");
+            } catch (Exception ex) {
+                caughtMsg = ex.getMessage();
+            }
+            server.stop(0);
+
+            if (caughtMsg != null && caughtMsg.contains("migrated to supergroup -100987654321") && caughtMsg.contains("update emergency_chat.txt")) {
+                System.out.println("PASS: test400SupergroupMigration detected migration and prompted update");
+                passed++;
+            } else {
+                System.err.println("FAIL: test400SupergroupMigration unexpected message: " + caughtMsg);
+                failed++;
+            }
+        } catch (Exception e) {
+            System.err.println("FAIL: test400SupergroupMigration error: " + e.getMessage());
+            failed++;
+        }
+
+        // Test 11: Comprehensive Token Leak Scan across ALL sinks and ALL 4 failure modes
+        try {
+            String secretToken = "SECRET_TOKEN_VALUE_NEVER_LEAK_12345";
+            String[] failureModes = {"500_server_error", "timeout", "400_migration", "malformed_json"};
+            boolean allModesClean = true;
+
+            for (String mode : failureModes) {
+                HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+                List<String> requestBodies = new ArrayList<>();
+                List<String> requestHeadersList = new ArrayList<>();
+                server.createContext("/bot" + secretToken + "/sendMessage", exchange -> {
+                    try {
+                        InputStream is = exchange.getRequestBody();
+                        requestBodies.add(new String(is.readAllBytes(), StandardCharsets.UTF_8));
+                        requestHeadersList.add(exchange.getRequestHeaders().toString());
+
+                        if (mode.equals("500_server_error")) {
+                            byte[] resp = "500 Internal Error".getBytes(StandardCharsets.UTF_8);
+                            exchange.sendResponseHeaders(500, resp.length);
+                            exchange.getResponseBody().write(resp);
+                        } else if (mode.equals("timeout")) {
+                            Thread.sleep(3000);
+                            exchange.sendResponseHeaders(200, 0);
+                        } else if (mode.equals("400_migration")) {
+                            byte[] resp = "{\"ok\":false,\"description\":\"migrated\",\"parameters\":{\"migrate_to_chat_id\":-100555}}".getBytes(StandardCharsets.UTF_8);
+                            exchange.sendResponseHeaders(400, resp.length);
+                            exchange.getResponseBody().write(resp);
+                        } else {
+                            byte[] resp = "{malformed json!!}".getBytes(StandardCharsets.UTF_8);
+                            exchange.sendResponseHeaders(200, resp.length);
+                            exchange.getResponseBody().write(resp);
+                        }
+                    } catch (Exception ignored) {} finally {
+                        exchange.close();
+                    }
+                });
+                server.start();
+
+                int port = server.getAddress().getPort();
+                TelegramEmergencyNotifier notifier = new TelegramEmergencyNotifier(secretToken, TEST_CHAT_ID);
+                notifier.baseUrl = "http://127.0.0.1:" + port;
+                notifier.setTimeouts(1, 1, 1, 10);
+
+                // Capture stdout / stderr
+                ByteArrayOutputStream outBytes = new ByteArrayOutputStream();
+                ByteArrayOutputStream errBytes = new ByteArrayOutputStream();
+                PrintStream origOut = System.out;
+                PrintStream origErr = System.err;
+                System.setOut(new PrintStream(outBytes));
+                System.setErr(new PrintStream(errBytes));
+
+                Exception caughtEx = null;
+                try {
+                    notifier.notify(null, "Test Leak Mode: " + mode);
+                } catch (Exception ex) {
+                    caughtEx = ex;
+                } finally {
+                    System.setOut(origOut);
+                    System.setErr(origErr);
+                    server.stop(0);
+                }
+
+                // Check sink 1: Exception getMessage()
+                if (caughtEx != null && caughtEx.getMessage() != null && caughtEx.getMessage().contains(secretToken)) {
+                    System.err.println("FAIL: Token leak in getMessage() for mode " + mode);
+                    allModesClean = false;
+                }
+                // Check sink 2: Cause chain
+                Throwable cause = (caughtEx != null) ? caughtEx.getCause() : null;
+                while (cause != null) {
+                    if (cause.getMessage() != null && cause.getMessage().contains(secretToken)) {
+                        System.err.println("FAIL: Token leak in getCause() chain for mode " + mode);
+                        allModesClean = false;
+                    }
+                    cause = cause.getCause();
+                }
+                // Check sink 3: Audit logs
+                for (String logEntry : SecurityGuard.getInstance().getRecentAuditLogs(20)) {
+                    if (logEntry.contains(secretToken)) {
+                        System.err.println("FAIL: Token leak in SecurityGuard audit log for mode " + mode);
+                        allModesClean = false;
+                    }
+                }
+                // Check sink 4: stdout / stderr captures
+                if (outBytes.toString(StandardCharsets.UTF_8).contains(secretToken) || errBytes.toString(StandardCharsets.UTF_8).contains(secretToken)) {
+                    System.err.println("FAIL: Token leak in stdout/stderr for mode " + mode);
+                    allModesClean = false;
+                }
+                // Check sink 5: Server request body and headers (token must only be in URI path)
+                for (String body : requestBodies) {
+                    if (body.contains(secretToken)) {
+                        System.err.println("FAIL: Token leak in request body for mode " + mode);
+                        allModesClean = false;
+                    }
+                }
+                for (String headers : requestHeadersList) {
+                    if (headers.contains(secretToken)) {
+                        System.err.println("FAIL: Token leak in request headers for mode " + mode);
+                        allModesClean = false;
+                    }
+                }
+            }
+
+            if (allModesClean) {
+                System.out.println("PASS: testComprehensiveTokenLeakAcrossAllSinks passed across all 4 failure modes");
+                passed++;
+            } else {
+                failed++;
+            }
+        } catch (Exception e) {
+            System.err.println("FAIL: testComprehensiveTokenLeakAcrossAllSinks error: " + e.getMessage());
+            failed++;
+        }
+
+        System.out.println("TelegramEmergencyNotifierTest: " + passed + " passed, " + failed + " failed.");
         if (failed > 0) {
             System.exit(1);
         }

@@ -1,8 +1,8 @@
 # Emergency Telegram Group Chat ID
 # Instructions:
-# 1. Create a Telegram Group with your emergency / family contacts.
-# 2. Add your Julie / JARVIS bot to the group and make it an admin.
-# 3. Obtain the Group Chat ID (group / supergroup IDs always start with a negative number, e.g. -100xxxxxxxxxx).
-#    You can get this by forwarding a message from the group to @userinfobot or checking /getUpdates.
+# 1. Create a Telegram Group with your emergency / family contacts (or convert to supergroup).
+# 2. Add your Julie / JARVIS bot to the group as a regular member (DO NOT promote to admin; least-privilege post-only access).
+# 3. Obtain the Group Chat ID:
+#    Type /chatid in the group from your verified owner account. Julie will reply with the exact group chat ID (starts with - or -100).
 # 4. Save the chat ID as a single line in data/private/emergency_chat.txt:
 -1001234567890
