@@ -203,7 +203,15 @@ public class TelegramBot {
                 idx = nextUpdateIdx;
                 continue;
             }
-            lastChatId.set(finalChatId);
+            if (finalChatId > 0) {
+                lastChatId.set(finalChatId);
+            }
+
+            if (finalChatId < 0 && (isCallback || isVoice)) {
+                if (nextUpdateIdx == -1) break;
+                idx = nextUpdateIdx;
+                continue;
+            }
 
             if (isCallback) {
                 String callbackData = extractJsonString(updateBlock, 0, "data");
@@ -447,6 +455,20 @@ public class TelegramBot {
         long senderId = (fromId != 0) ? fromId : chatId;
         if (!isOwner(senderId)) return;
         String lower = text.toLowerCase().trim();
+
+        boolean isGroup = chatId < 0;
+        if (isGroup) {
+            if (lower.equals("/chatid") || lower.startsWith("/chatid@")) {
+                sendMessage(chatId, "Chat ID: " + chatId);
+                return;
+            }
+            if (lower.equals("/sostest") || lower.startsWith("/sostest@")) {
+                handleSosTest(chatId);
+                return;
+            }
+            // Group chats are notification-only: all other commands and messages are completely ignored
+            return;
+        }
 
         if (lower.equals("/chatid") || lower.startsWith("/chatid@")) {
             sendMessage(chatId, "Chat ID: " + chatId);
@@ -869,7 +891,18 @@ public class TelegramBot {
     }
 
     // ==================== SEND METHODS ====================
+    final AtomicLong lastSosTestTime = new AtomicLong(0);
+
     private void handleSosTest(long replyChatId) {
+        long now = System.currentTimeMillis();
+        long last = lastSosTestTime.get();
+        if (now - last < 60_000) {
+            long remainingSec = Math.max(1, (60_000 - (now - last)) / 1000);
+            sendMessage(replyChatId, "Please wait " + remainingSec + "s before running another SOS test, Boss.");
+            return;
+        }
+        lastSosTestTime.set(now);
+
         String emergencyChatId = TelegramEmergencyNotifier.resolveEmergencyChatId();
         if (emergencyChatId == null || !TelegramEmergencyNotifier.isValidChatId(emergencyChatId)) {
             sendMessage(replyChatId, "SOS channel check: FAILED (Emergency chat ID not configured or invalid in data/private/emergency_chat.txt)");

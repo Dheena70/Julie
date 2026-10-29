@@ -296,9 +296,11 @@ public class TelegramEmergencyNotifierTest {
             AtomicLong tgStartTime = new AtomicLong(0);
             AtomicLong waStartTime = new AtomicLong(0);
 
+            java.util.concurrent.atomic.AtomicReference<String> tgMsgRef = new java.util.concurrent.atomic.AtomicReference<>(null);
             EmergencyManager.setTelegramNotifier((target, msg) -> {
                 dispatchStartOrder.add("telegram");
                 tgStartTime.set(System.currentTimeMillis());
+                tgMsgRef.set(msg);
                 Thread.sleep(800); // Simulate slow Telegram dispatch
             });
             EmergencyManager.setNotifier((target, msg) -> {
@@ -321,12 +323,16 @@ public class TelegramEmergencyNotifierTest {
 
             boolean replyMentionsTelegram = broadcastResult.contains("Telegram Emergency Channel: DELIVERED");
             boolean replyMentions112 = broadcastResult.contains("112");
+            boolean tgFamilyMsgOk = tgMsgRef.get() != null
+                    && tgMsgRef.get().contains("112")
+                    && tgMsgRef.get().contains("Time:")
+                    && !tgMsgRef.get().contains("maps.google.com");
 
-            if (orderOk && concurrentOk && replyMentionsTelegram && replyMentions112) {
-                System.out.println("PASS: testConcurrentDispatch Telegram started first, WhatsApp ran concurrently (delay=" + delayToWa + "ms)");
+            if (orderOk && concurrentOk && replyMentionsTelegram && replyMentions112 && tgFamilyMsgOk) {
+                System.out.println("PASS: testConcurrentDispatch Telegram started first, WhatsApp ran concurrently (delay=" + delayToWa + "ms), familyMsg verified");
                 passed++;
             } else {
-                System.err.println("FAIL: testConcurrentDispatch orderOk=" + orderOk + ", concurrentOk=" + concurrentOk + " (delay=" + delayToWa + "ms), reply=" + broadcastResult);
+                System.err.println("FAIL: testConcurrentDispatch orderOk=" + orderOk + ", concurrentOk=" + concurrentOk + ", familyMsgOk=" + tgFamilyMsgOk + ", reply=" + broadcastResult);
                 failed++;
             }
         } catch (Exception e) {
@@ -526,6 +532,103 @@ public class TelegramEmergencyNotifierTest {
             }
         } catch (Exception e) {
             System.err.println("FAIL: testComprehensiveTokenLeakAcrossAllSinks error: " + e.getMessage());
+            failed++;
+        }
+
+        // Test 12: Hung Body Streaming Timeout (send headers immediately, hang on body)
+        try {
+            HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.createContext("/bot" + TEST_TOKEN + "/sendMessage", exchange -> {
+                try {
+                    exchange.sendResponseHeaders(200, 1000); // Send headers immediately, promising 1000 bytes
+                    OutputStream os = exchange.getResponseBody();
+                    os.write("{\"ok\":true,".getBytes(StandardCharsets.UTF_8));
+                    os.flush();
+                    Thread.sleep(10000); // Hang indefinitely while streaming body
+                    os.write("}".getBytes(StandardCharsets.UTF_8));
+                } catch (Exception ignored) {} finally {
+                    exchange.close();
+                }
+            });
+            server.start();
+
+            int port = server.getAddress().getPort();
+            TelegramEmergencyNotifier notifier = new TelegramEmergencyNotifier(TEST_TOKEN, TEST_CHAT_ID);
+            notifier.baseUrl = "http://127.0.0.1:" + port;
+            // Budget 2s, per-attempt 1s
+            notifier.setTimeouts(1, 1, 2, 20);
+
+            long start = System.nanoTime();
+            boolean threw = false;
+            try {
+                notifier.notify(null, "Test Hung Body Alert");
+            } catch (Exception e) {
+                threw = true;
+            }
+            long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+            server.stop(0);
+
+            if (threw && elapsedMs < 2500) {
+                System.out.println("PASS: testOverallTimeoutBudgetHangingBodyServer timed out in " + elapsedMs + "ms (< 2500ms budget+margin)");
+                passed++;
+            } else {
+                System.err.println("FAIL: testOverallTimeoutBudgetHangingBodyServer threw=" + threw + ", elapsedMs=" + elapsedMs);
+                failed++;
+            }
+        } catch (Exception e) {
+            System.err.println("FAIL: testOverallTimeoutBudgetHangingBodyServer error: " + e.getMessage());
+            failed++;
+        }
+
+        // Test 13: All channels fail -> background retry -> final "ALERT FAILED, call 112"
+        try {
+            Path tempFixture = Files.createTempFile("emg_all_fail_fixture_", ".json");
+            String fixtureJson = "{\n"
+                    + "  \"contacts\": [\n"
+                    + "    {\"relation\": \"Dad\", \"name\": \"Dad\", \"phone\": \"919000000001\", \"contactAlias\": \"dad\"}\n"
+                    + "  ]\n"
+                    + "}\n";
+            Files.writeString(tempFixture, fixtureJson, StandardCharsets.UTF_8);
+
+            ContactBook.useFixture(tempFixture);
+            EmergencyManager.reset();
+            EmergencyManager.useFixture(tempFixture);
+            EmergencyManager.setAsyncDispatch(false);
+            EmergencyManager.setFallbackRetryDelayMs(50); // fast test delay
+
+            FakeSystemActions fake = new FakeSystemActions();
+            EmergencyManager.setSystemActions(fake);
+
+            AtomicInteger tgAttempts = new AtomicInteger(0);
+            EmergencyManager.setTelegramNotifier((target, msg) -> {
+                tgAttempts.incrementAndGet();
+                throw new IOException("Simulated persistent Telegram failure");
+            });
+            EmergencyManager.setNotifier((target, msg) -> {
+                throw new IOException("Simulated WhatsApp failure");
+            });
+
+            EmergencyManager.broadcastEmergency("Test All Fail");
+
+            // Wait for background fallback retry thread (50ms delay + margin)
+            Thread.sleep(200);
+
+            Files.deleteIfExists(tempFixture);
+            EmergencyManager.resetNotifier();
+            EmergencyManager.setFallbackRetryDelayMs(30000); // restore default
+
+            boolean retried = tgAttempts.get() >= 2;
+            boolean finalAlertSpoken = fake.lastSpoken != null && fake.lastSpoken.contains("ALERT FAILED, call 112");
+
+            if (retried && finalAlertSpoken) {
+                System.out.println("PASS: testAllChannelsFailBackgroundRetry retried Telegram and spoke final 112 alert");
+                passed++;
+            } else {
+                System.err.println("FAIL: testAllChannelsFailBackgroundRetry retried=" + retried + " (attempts=" + tgAttempts.get() + "), spoken=" + fake.lastSpoken);
+                failed++;
+            }
+        } catch (Exception e) {
+            System.err.println("FAIL: testAllChannelsFailBackgroundRetry error: " + e.getMessage());
             failed++;
         }
 

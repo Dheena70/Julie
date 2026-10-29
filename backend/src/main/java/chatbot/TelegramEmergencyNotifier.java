@@ -176,7 +176,9 @@ public class TelegramEmergencyNotifier implements EmergencyManager.EmergencyNoti
                         .POST(HttpRequest.BodyPublishers.ofString(jsonBody, StandardCharsets.UTF_8))
                         .build();
 
-                HttpResponse<String> res = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+                long perAttemptMs = Math.max(10, TimeUnit.NANOSECONDS.toMillis(perAttemptNanos));
+                HttpResponse<String> res = httpClient.sendAsync(req, HttpResponse.BodyHandlers.ofString())
+                        .get(perAttemptMs, TimeUnit.MILLISECONDS);
                 int status = res.statusCode();
                 String body = res.body();
 
@@ -191,7 +193,8 @@ public class TelegramEmergencyNotifier implements EmergencyManager.EmergencyNoti
                     lastError = new IOException("Telegram HTTP " + status + " response: " + (isOkTrue(body) ? "ok:true" : "ok:false"));
                 }
             } catch (Exception e) {
-                String safeErr = e.getClass().getSimpleName() + (e.getMessage() != null ? (": " + sanitize(e.getMessage(), token)) : "");
+                Throwable cause = (e instanceof java.util.concurrent.ExecutionException ee && ee.getCause() != null) ? ee.getCause() : e;
+                String safeErr = cause.getClass().getSimpleName() + (cause.getMessage() != null ? (": " + sanitize(cause.getMessage(), token)) : "");
                 lastError = new IOException("Telegram network failure: " + safeErr);
             }
 

@@ -101,6 +101,60 @@ public class TelegramOwnerTest {
         bot.handleIncomingMessage(ownerId, "/sostest", 105L, ownerId);
         check("Owner /sostest responds with status", true, bot.lastSentMessage != null && bot.lastSentMessage.startsWith("SOS channel check:"));
 
+        // ==================== GROUP POLICY TESTS (grp_1 .. grp_6) ====================
+        long emgGroupChatId = -1001234567890L;
+        long nonOwnerSenderId = 999999999L;
+
+        // grp_1: family member (non-owner) in emergency group sends "shutdown" -> ignored, calls empty
+        bot.lastSentMessage = null;
+        bot.lastSentChatId = null;
+        bot.handleIncomingMessage(emgGroupChatId, "shutdown", 201L, nonOwnerSenderId);
+        check("grp_1: non-owner 'shutdown' in emergency group is ignored", null, bot.lastSentMessage);
+
+        // grp_2: family member in emergency group sends commands -> ignored, no reply
+        bot.lastSentMessage = null;
+        bot.handleIncomingMessage(emgGroupChatId, "emergency alert", 202L, nonOwnerSenderId);
+        check("grp_2a: non-owner 'emergency alert' in group ignored", null, bot.lastSentMessage);
+        bot.handleIncomingMessage(emgGroupChatId, "approve sec_token123", 203L, nonOwnerSenderId);
+        check("grp_2b: non-owner 'approve sec_...' in group ignored", null, bot.lastSentMessage);
+        bot.handleIncomingMessage(emgGroupChatId, "/sostest", 204L, nonOwnerSenderId);
+        check("grp_2c: non-owner '/sostest' in group ignored", null, bot.lastSentMessage);
+
+        // grp_3: owner in emergency group sends "shutdown" -> ignored (group is notify-only)
+        bot.lastSentMessage = null;
+        bot.handleIncomingMessage(emgGroupChatId, "shutdown", 205L, ownerId);
+        check("grp_3: owner 'shutdown' in emergency group ignored (notify-only)", null, bot.lastSentMessage);
+
+        // grp_4: owner in emergency group sends "/chatid" -> responds with chat ID
+        bot.lastSentMessage = null;
+        bot.handleIncomingMessage(emgGroupChatId, "/chatid", 206L, ownerId);
+        check("grp_4: owner '/chatid' in emergency group responds with chat ID", "Chat ID: " + emgGroupChatId, bot.lastSentMessage);
+
+        // grp_5: owner in emergency group sends "/sostest" (after clearing rate limit) -> responds with test status
+        bot.lastSosTestTime.set(0); // reset rate limiter
+        bot.lastSentMessage = null;
+        bot.handleIncomingMessage(emgGroupChatId, "/sostest", 207L, ownerId);
+        check("grp_5: owner '/sostest' in emergency group runs SOS test", true, bot.lastSentMessage != null && bot.lastSentMessage.startsWith("SOS channel check:"));
+
+        // Rate limit: second /sostest within 10s returns wait
+        bot.lastSentMessage = null;
+        bot.handleIncomingMessage(emgGroupChatId, "/sostest", 208L, ownerId);
+        check("rate_limit: second /sostest within 60s returns wait prompt", true, bot.lastSentMessage != null && bot.lastSentMessage.contains("Please wait"));
+
+        // grp_6: owner in private chat sends "shutdown" -> reaches shutdown handler (guarded by tripwire)
+        SystemController.TEST_TRIPWIRE = true;
+        boolean reachedShutdown = false;
+        try {
+            bot.handleIncomingMessage(ownerId, "shutdown", 209L, ownerId);
+        } catch (AssertionError ae) {
+            if (ae.getMessage() != null && ae.getMessage().contains("shutdown")) {
+                reachedShutdown = true;
+            }
+        } finally {
+            SystemController.TEST_TRIPWIRE = false;
+        }
+        check("grp_6: owner 'shutdown' in private chat enters normal execution flow", true, reachedShutdown);
+
         System.out.println("Telegram Owner Tests: " + passed + " passed, 0 failed.");
     }
 }

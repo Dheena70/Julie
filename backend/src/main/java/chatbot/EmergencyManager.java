@@ -62,6 +62,15 @@ public class EmergencyManager {
     private static final EmergencyNotifier DEFAULT_NOTIFIER = (target, message) -> SystemController.sendWhatsApp(target, message);
     private static volatile chatbot.system.SystemActions actions = new chatbot.system.RealSystemActions();
     private static volatile Clock clock = Clock.systemDefaultZone();
+    private static volatile long fallbackRetryDelayMs = 30000;
+
+    public static void setFallbackRetryDelayMs(long ms) {
+        fallbackRetryDelayMs = ms;
+    }
+
+    public static void setSystemActions(chatbot.system.SystemActions customActions) {
+        actions = customActions != null ? customActions : new chatbot.system.RealSystemActions();
+    }
     private static volatile EmergencyNotifier whatsAppNotifier = DEFAULT_NOTIFIER;
     private static volatile EmergencyNotifier telegramNotifier = new TelegramEmergencyNotifier();
     private static volatile boolean asyncDispatch = !isTestMode();
@@ -90,6 +99,7 @@ public class EmergencyManager {
         whatsAppNotifier = DEFAULT_NOTIFIER;
         telegramNotifier = new TelegramEmergencyNotifier();
         asyncDispatch = !isTestMode();
+        actions = new chatbot.system.RealSystemActions();
     }
 
     public static void setAsyncDispatch(boolean async) {
@@ -428,6 +438,10 @@ public class EmergencyManager {
         java.util.concurrent.atomic.AtomicBoolean telegramDelivered = new java.util.concurrent.atomic.AtomicBoolean(false);
         java.util.concurrent.atomic.AtomicReference<String> telegramError = new java.util.concurrent.atomic.AtomicReference<>(null);
 
+        String familyMsg = "[EMERGENCY] URGENT SOS ALERT\n"
+                + "Time: " + timestamp + " (IST)\n"
+                + "Julie could not confirm he is OK. Please call him now. If no answer, call 112.";
+
         // 1. Telegram Emergency Channel Dispatch (Started Concurrently)
         Thread telegramThread = null;
         if (telegramNotifier instanceof TelegramEmergencyNotifier ten) {
@@ -435,7 +449,7 @@ public class EmergencyManager {
                 telegramAttempted.set(true);
                 telegramThread = new Thread(() -> {
                     try {
-                        ten.notify(null, alertMsg);
+                        ten.notify(null, familyMsg);
                         telegramDelivered.set(true);
                     } catch (Exception e) {
                         telegramError.set(e.getMessage());
@@ -447,7 +461,7 @@ public class EmergencyManager {
             telegramAttempted.set(true);
             telegramThread = new Thread(() -> {
                 try {
-                    telegramNotifier.notify("telegram_emergency_group", alertMsg);
+                    telegramNotifier.notify("telegram_emergency_group", familyMsg);
                     telegramDelivered.set(true);
                 } catch (Exception e) {
                     telegramError.set(e.getMessage());
@@ -507,19 +521,21 @@ public class EmergencyManager {
             }
         }
 
-        // 3. Fallback background retry if Telegram channel failed (30s delay)
-        if (telegramAttempted.get() && !telegramDelivered.get() && !isTestMode()) {
+        // 3. Fallback background retry if Telegram channel failed (30s delay in prod, configurable in test)
+        if (telegramAttempted.get() && !telegramDelivered.get() && (!isTestMode() || fallbackRetryDelayMs < 1000)) {
             Thread retryThread = new Thread(() -> {
                 try {
-                    Thread.sleep(30000);
-                    if (telegramNotifier instanceof TelegramEmergencyNotifier ten) {
-                        ten.notify(null, alertMsg);
-                    } else if (telegramNotifier != null) {
-                        telegramNotifier.notify("telegram_emergency_group", alertMsg);
+                    if (fallbackRetryDelayMs > 0) {
+                        Thread.sleep(fallbackRetryDelayMs);
                     }
-                    SecurityGuard.getInstance().logAudit("Telegram emergency alert retry succeeded after 30s");
+                    if (telegramNotifier instanceof TelegramEmergencyNotifier ten) {
+                        ten.notify(null, familyMsg);
+                    } else if (telegramNotifier != null) {
+                        telegramNotifier.notify("telegram_emergency_group", familyMsg);
+                    }
+                    SecurityGuard.getInstance().logAudit("Telegram emergency alert retry succeeded after " + fallbackRetryDelayMs + "ms");
                 } catch (Exception e) {
-                    SecurityGuard.getInstance().logAudit("Telegram emergency alert retry failed after 30s: " + e.getMessage());
+                    SecurityGuard.getInstance().logAudit("Telegram emergency alert retry failed: " + e.getMessage());
                     actions.speak("ALERT FAILED, call 112");
                 }
             }, "Julie-Emergency-Retry");
