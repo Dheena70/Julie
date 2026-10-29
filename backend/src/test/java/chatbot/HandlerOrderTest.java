@@ -22,7 +22,8 @@ public class HandlerOrderTest {
             "PendingContactSaveHandler",
             "PendingContactRemoveHandler",
             "PendingSlotHandler",
-            "StrayConfirmationHandler"
+            "StrayConfirmationHandler",
+            "PinStepUpHandler"
         );
 
         if (!expected.equals(names)) {
