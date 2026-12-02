@@ -1,0 +1,37 @@
+# Browser profile & WhatsApp Web session state
+chrome_profile/
+
+# Logs & build artifacts
+*.log
+run_log.txt
+*.tsbuildinfo
+
+# Personal scratch media & generated clips
+frontend/scratch/
+frontend/test_preview.mp4
+frontend/public/birthday_video.mp4
+frontend/public/user_face*.jpg
+frontend/public/user_head.jpg
+frontend/public/frame_*.jpg
+frontend/public/particle_person_crop.jpg
+frontend/public/person_extracted.jpg
+
+# Node.js / Next.js
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/build/
+frontend/local-bridge/node_modules/
+
+# Secrets & local environment config
+.env
+.env.*
+!.env.example
+frontend/.env*
+!frontend/.env.example
+frontend/local-bridge/.env*
+!frontend/local-bridge/.env.example
+
+# OS / IDE
+.DS_Store
+Thumbs.db

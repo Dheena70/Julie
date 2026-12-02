@@ -1,0 +1,15 @@
+{
+  "name": "ultron-local-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local Windows helper for ULTRON's OS-level commands (origin-locked, token-authed, allowlist-only).",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "sync": "node sync-server.js",
+    "token": "node generate-token.js"
+  },
+  "dependencies": {
+    "ws": "^8.21.3"
+  }
+}
