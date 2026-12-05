@@ -431,6 +431,12 @@ namespace Jarvis
                     LogLine(string.Format("Jarvis Security Sentinel started with Owner Face Gate (uptime: {0}m, isLogon: {1}).",
                         uptimeMs / 60000, isLogonOrStartup));
 
+                    // Fresh boot after shutdown/restart always re-arms face verification gate
+                    if (uptimeMs < 900000 && IsAccessAuthorized())
+                    {
+                        RevokeAccessAuthorization("Fresh boot after shutdown/restart");
+                    }
+
                     // Startup alert on system power-on / logon (face-verified first)
                     if (!IsAccessAuthorized())
                     {
@@ -445,6 +451,38 @@ namespace Jarvis
                         startupAlertThread.IsBackground = true;
                         startupAlertThread.Start();
                     }
+
+                    // Revoke authorization on Windows shutdown / restart / logoff
+                    SystemEvents.SessionEnding += (sender, e) =>
+                    {
+                        RevokeAccessAuthorization("Workstation shutting down or logging off");
+                    };
+
+                    // Re-verify face on sleep/hibernate resume
+                    SystemEvents.PowerModeChanged += (sender, e) =>
+                    {
+                        if (e.Mode == PowerModes.Suspend)
+                        {
+                            RevokeAccessAuthorization("Workstation suspending");
+                        }
+                        else if (e.Mode == PowerModes.Resume)
+                        {
+                            lastOwnerVerifiedAt = DateTime.MinValue;
+                            if (!IsAccessAuthorized())
+                            {
+                                Thread resumeThread = new Thread(() =>
+                                {
+                                    Thread.Sleep(2500);
+                                    if (!isWorkstationLocked && !IsAccessAuthorized())
+                                    {
+                                        TriggerSecurityAlert("Workstation Resumed from Sleep");
+                                    }
+                                });
+                                resumeThread.IsBackground = true;
+                                resumeThread.Start();
+                            }
+                        }
+                    };
 
                     // Windows Session Lock / Unlock / Logon Listener
                     SystemEvents.SessionSwitch += (sender, e) =>
