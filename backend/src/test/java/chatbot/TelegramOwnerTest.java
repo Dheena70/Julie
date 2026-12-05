@@ -155,6 +155,28 @@ public class TelegramOwnerTest {
         }
         check("grp_6: owner 'shutdown' in private chat enters normal execution flow", true, reachedShutdown);
 
+        // Trust phrase tests ("it's me", "ok avan access pannikalam")
+        bot.lastSentMessage = null;
+        bot.handleIncomingMessage(emgGroupChatId, "it's me", 210L, ownerId);
+        check("trust_group_ignored: 'it's me' in emergency group ignored", null, bot.lastSentMessage);
+
+        bot.lastSentMessage = null;
+        bot.handleIncomingMessage(nonOwnerSenderId, "it's me", 211L, nonOwnerSenderId);
+        check("trust_nonowner_ignored: non-owner 'it's me' ignored", null, bot.lastSentMessage);
+
+        SystemController.TEST_TRIPWIRE = true;
+        boolean reachedTrust = false;
+        try {
+            bot.handleIncomingMessage(ownerId, "it's me", 212L, ownerId);
+        } catch (AssertionError ae) {
+            if (ae.getMessage() != null && ae.getMessage().contains("authorizeAccess")) {
+                reachedTrust = true;
+            }
+        } finally {
+            SystemController.TEST_TRIPWIRE = false;
+        }
+        check("trust_owner_its_me: owner 'it's me' triggers authorizeAccess", true, reachedTrust);
+
         System.out.println("Telegram Owner Tests: " + passed + " passed, 0 failed.");
     }
 }

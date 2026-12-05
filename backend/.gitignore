@@ -28,6 +28,7 @@ telegram_last_offset.txt
 __pycache__/
 *.pyc
 voice/__pycache__/
+voice/models/*.onnx
 
 # IDE & OS files
 .idea/

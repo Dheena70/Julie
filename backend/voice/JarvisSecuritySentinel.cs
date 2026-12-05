@@ -3,7 +3,11 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -19,7 +23,10 @@ namespace Jarvis
         static extern IntPtr GetForegroundWindow();
 
         [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
-        static extern int GetWindowText(IntPtr hWnd, System.Text.StringBuilder lpString, int nMaxCount);
+        static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+        [DllImport("user32.dll")]
+        static extern bool LockWorkStation();
 
         [StructLayout(LayoutKind.Sequential)]
         struct LASTINPUTINFO
@@ -28,16 +35,27 @@ namespace Jarvis
             public uint dwTime;
         }
 
-        private static string tempDir = @"C:\Users\ELCOT\Desktop\JARVIS\backend\temp";
-        private static string pendingDir = @"C:\Users\ELCOT\Desktop\JARVIS\backend\temp\pending_alerts";
-        private static string tokenFile = @"C:\Users\ELCOT\Desktop\JARVIS\backend\telegram_token.txt";
-        private static string logFile = @"C:\Users\ELCOT\Desktop\JARVIS\backend\temp\security_alerts.log";
-        private static string authFlagFile = @"C:\Users\ELCOT\Desktop\JARVIS\backend\temp\authorized_access.flag";
-        private static string defaultChatId = "1234567890";
+        private static readonly string baseBackendDir = @"C:\Users\ELCOT\Desktop\JARVIS\backend";
+        private static readonly string tempDir = Path.Combine(baseBackendDir, "temp");
+        private static readonly string pendingDir = Path.Combine(tempDir, "pending_alerts");
+        private static readonly string tokenFile = Path.Combine(baseBackendDir, "telegram_token.txt");
+        private static readonly string ownerFile = Path.Combine(baseBackendDir, "telegram_owner.txt");
+        private static readonly string offsetFile = Path.Combine(baseBackendDir, "telegram_last_offset.txt");
+        private static readonly string logFile = Path.Combine(tempDir, "security_alerts.log");
+        private static readonly string authFlagFile = Path.Combine(tempDir, "authorized_access.flag");
+        private static readonly string faceAuthScript = Path.Combine(baseBackendDir, "voice", "face_auth.py");
+        private static readonly string embeddingsPath = Path.Combine(baseBackendDir, "data", "private", "owner_face_embeddings.json");
+        private static readonly string defaultOwnerChatId = "1234567890";
+
+        private static readonly object cameraLock = new object();
+        private static readonly object logLock = new object();
+        private static readonly object authLock = new object();
 
         private static DateTime lastAlertTime = DateTime.MinValue;
+        private static DateTime lastSensitiveTriggerTime = DateTime.MinValue;
+        private static DateTime lastOwnerVerifiedAt = DateTime.MinValue;
         private static bool wasIdle = false;
-        private static bool isWorkstationLocked = false;
+        private static volatile bool isWorkstationLocked = false;
 
         private static string ResolveFfmpegPath()
         {
@@ -46,23 +64,95 @@ namespace Jarvis
             return "ffmpeg.exe";
         }
 
+        private static string ResolvePythonPath()
+        {
+            string hardcoded = @"C:\Users\ELCOT\AppData\Local\Programs\Python\Python311\python.exe";
+            if (File.Exists(hardcoded)) return hardcoded;
+            return "python.exe";
+        }
+
+        private static void LogLine(string msg)
+        {
+            try
+            {
+                lock (logLock)
+                {
+                    File.AppendAllText(logFile, string.Format("[{0}] {1}\n", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), msg));
+                }
+            }
+            catch { }
+        }
+
+        private static void SafeDelete(string path)
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(path) && File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+            }
+            catch { }
+        }
+
+        private static string GetOwnerChatId()
+        {
+            try
+            {
+                if (File.Exists(ownerFile))
+                {
+                    string val = File.ReadAllText(ownerFile).Trim();
+                    long parsed;
+                    if (long.TryParse(val, out parsed) && parsed > 0)
+                    {
+                        return val;
+                    }
+                }
+            }
+            catch { }
+            return defaultOwnerChatId;
+        }
+
         static bool IsAccessAuthorized()
         {
             try
             {
-                return File.Exists(authFlagFile);
+                lock (authLock)
+                {
+                    return File.Exists(authFlagFile);
+                }
             }
             catch { return false; }
         }
 
-        static void RevokeAccessAuthorization()
+        static void GrantAccessAuthorization(string source)
         {
             try
             {
-                if (File.Exists(authFlagFile))
+                lock (authLock)
                 {
-                    File.Delete(authFlagFile);
+                    EnsureDirectories();
+                    File.WriteAllText(authFlagFile, "AUTHORIZED (" + source + ") at " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
                 }
+                lastOwnerVerifiedAt = DateTime.Now;
+                LogLine("Surveillance paused via " + source);
+            }
+            catch { }
+        }
+
+        static void RevokeAccessAuthorization(string reason)
+        {
+            try
+            {
+                lock (authLock)
+                {
+                    if (File.Exists(authFlagFile))
+                    {
+                        File.Delete(authFlagFile);
+                    }
+                }
+                lastOwnerVerifiedAt = DateTime.MinValue;
+                LogLine("Authorization reset: " + reason);
             }
             catch { }
         }
@@ -84,7 +174,7 @@ namespace Jarvis
             {
                 IntPtr hwnd = GetForegroundWindow();
                 if (hwnd == IntPtr.Zero) return "Desktop";
-                System.Text.StringBuilder sb = new System.Text.StringBuilder(256);
+                StringBuilder sb = new StringBuilder(256);
                 if (GetWindowText(hwnd, sb, 256) > 0)
                 {
                     string t = sb.ToString().Trim();
@@ -101,13 +191,12 @@ namespace Jarvis
             if (string.IsNullOrEmpty(windowTitle)) return false;
             string lower = windowTitle.ToLower();
 
-            // Ignore raw desktop wallpaper or system shells
             if (lower == "desktop" || lower == "program manager" || lower == "windows default lock screen" || lower.Length < 3)
             {
                 return false;
             }
 
-            // 1. Whitelisted Safe Activities (Casual media, YouTube, music, movies, videos) -> NEVER trigger!
+            // 1. Whitelisted Safe Activities
             if (lower.Contains("youtube") || lower.Contains("spotify") || lower.Contains("vlc") ||
                 lower.Contains("netflix") || lower.Contains("prime video") || lower.Contains("hotstar") ||
                 lower.Contains("media player") || lower.Contains("filmora") || lower.Contains("music") ||
@@ -117,7 +206,7 @@ namespace Jarvis
                 return false;
             }
 
-            // 2. Sensitive File Explorer & Secret Folders
+            // 2. Sensitive File Explorer & Folders
             if (lower.Contains("file explorer") || lower.Contains("this pc") || lower.Contains("my computer") ||
                 lower.Contains("downloads") || lower.Contains("documents") ||
                 (lower.Contains("desktop") && lower.Contains("explorer")) || lower.Contains("local disk") ||
@@ -190,12 +279,119 @@ namespace Jarvis
             catch { }
         }
 
+        // ==================== OWNER FACE VERIFICATION ====================
+        static bool VerifyFaceWithPython(string photoPath, out string statusJson)
+        {
+            statusJson = "";
+            try
+            {
+                if (!File.Exists(faceAuthScript) || !File.Exists(embeddingsPath))
+                {
+                    statusJson = "NO_FACE_MODEL";
+                    return false;
+                }
+
+                ProcessStartInfo psi = new ProcessStartInfo
+                {
+                    FileName = ResolvePythonPath(),
+                    Arguments = string.Format("\"{0}\" verify \"{1}\" --embeddings \"{2}\"", faceAuthScript, photoPath, embeddingsPath),
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                };
+
+                using (Process p = Process.Start(psi))
+                {
+                    string stdout = p.StandardOutput.ReadToEnd();
+                    p.WaitForExit(8000);
+                    if (!p.HasExited)
+                    {
+                        try { p.Kill(); } catch { }
+                        statusJson = "FACE_VERIFY_TIMEOUT";
+                        return false;
+                    }
+                    statusJson = (stdout ?? "").Trim();
+                    return p.ExitCode == 0;
+                }
+            }
+            catch (Exception ex)
+            {
+                statusJson = "FACE_VERIFY_ERR:" + ex.Message;
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Captures 1st webcam frame and checks against enrolled owner face.
+        /// If face matches owner: deletes temp photo immediately and returns true (caller suppresses alert).
+        /// If face mismatches or is blurred/missing: does one quick retry frame after 450ms; if still unmatched,
+        /// keeps the frame at keptCamPhoto and returns false so alert dispatches.
+        /// </summary>
+        static bool IsOwnerPresentInWebcam(string prefix, out string keptCamPhoto, out bool camDark, out string faceDiag)
+        {
+            string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff");
+            string frame1 = Path.Combine(tempDir, prefix + "_" + stamp + "_1.jpg");
+            keptCamPhoto = null;
+            camDark = false;
+            faceDiag = "";
+
+            CaptureWebcam(frame1);
+            camDark = IsCameraClosedOrDark(frame1);
+            if (!camDark)
+            {
+                if (VerifyFaceWithPython(frame1, out faceDiag))
+                {
+                    SafeDelete(frame1);
+                    lastOwnerVerifiedAt = DateTime.Now;
+                    return true;
+                }
+
+                // One quick retry after 450ms to filter transient motion blur while typing/turning head
+                Thread.Sleep(450);
+                string frame2 = Path.Combine(tempDir, prefix + "_" + stamp + "_2.jpg");
+                CaptureWebcam(frame2);
+                if (!IsCameraClosedOrDark(frame2))
+                {
+                    string diag2;
+                    if (VerifyFaceWithPython(frame2, out diag2))
+                    {
+                        SafeDelete(frame1);
+                        SafeDelete(frame2);
+                        lastOwnerVerifiedAt = DateTime.Now;
+                        faceDiag = diag2;
+                        return true;
+                    }
+                    faceDiag = diag2;
+                    SafeDelete(frame1);
+                    keptCamPhoto = frame2;
+                    return false;
+                }
+                SafeDelete(frame2);
+            }
+            else
+            {
+                faceDiag = "CAMERA_DARK_OR_COVERED";
+            }
+
+            if (File.Exists(frame1) && new FileInfo(frame1).Length > 2000)
+            {
+                keptCamPhoto = frame1;
+            }
+            else
+            {
+                SafeDelete(frame1);
+            }
+            return false;
+        }
+
         [STAThread]
         static void Main(string[] args)
         {
+            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             EnsureDirectories();
 
-            // 1. On-Demand Check Mode (--check) for Telegram queries like "is anyone using my system?"
+            // 1. On-Demand Check Mode (--check)
             if (args != null && args.Length > 0 && Array.Exists(args, a => string.Equals(a, "--check", StringComparison.OrdinalIgnoreCase)))
             {
                 PerformOnDemandCheck();
@@ -232,10 +428,10 @@ namespace Jarvis
                         return;
                     }
 
-                    File.AppendAllText(logFile, string.Format("[{0}] Jarvis Security Sentinel started successfully (uptime: {1}m, isLogon: {2}).\n",
-                        DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), uptimeMs / 60000, isLogonOrStartup));
+                    LogLine(string.Format("Jarvis Security Sentinel started with Owner Face Gate (uptime: {0}m, isLogon: {1}).",
+                        uptimeMs / 60000, isLogonOrStartup));
 
-                    // Startup alert on system power-on / logon (guaranteed to fire on daemon launch)
+                    // Startup alert on system power-on / logon (face-verified first)
                     if (!IsAccessAuthorized())
                     {
                         Thread startupAlertThread = new Thread(() =>
@@ -256,6 +452,7 @@ namespace Jarvis
                         if (e.Reason == SessionSwitchReason.SessionUnlock || e.Reason == SessionSwitchReason.SessionLogon)
                         {
                             isWorkstationLocked = false;
+                            lastOwnerVerifiedAt = DateTime.MinValue; // Always re-verify face after unlock
                             if (!IsAccessAuthorized())
                             {
                                 TriggerSecurityAlert("Workstation Unlocked with Password");
@@ -264,12 +461,11 @@ namespace Jarvis
                         else if (e.Reason == SessionSwitchReason.SessionLock)
                         {
                             isWorkstationLocked = true;
-                            RevokeAccessAuthorization(); // Reset authorization when workstation is locked
-                            File.AppendAllText(logFile, string.Format("[{0}] Workstation locked. Authorization reset.\n", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")));
+                            RevokeAccessAuthorization("Workstation locked");
                         }
                     };
 
-                    // Idle Watcher Thread (detects activity after being away for > 15 minutes)
+                    // Idle Watcher Thread (> 15 minutes idle triggers fresh face check on resume)
                     Thread idleThread = new Thread(() =>
                     {
                         while (true)
@@ -285,6 +481,7 @@ namespace Jarvis
                                 else if (wasIdle && idleMs < 3000)
                                 {
                                     wasIdle = false;
+                                    lastOwnerVerifiedAt = DateTime.MinValue;
                                     if (!IsAccessAuthorized())
                                     {
                                         TriggerSecurityAlert("Activity Detected After Long Idle (>15 mins)");
@@ -298,9 +495,6 @@ namespace Jarvis
                     idleThread.Start();
 
                     // Smart Sensitive File & Folder Access Watchdog Thread
-                    // Snaps photos ONLY when someone accesses secret files, folders, drives, or admin tools.
-                    // IGNORES YouTube, movies, songs, casual media.
-                    // STOPS completely if Boss said "ok avan access pannikalam".
                     Thread sensitiveAccessThread = new Thread(() =>
                     {
                         string lastAlertedWindow = "";
@@ -310,10 +504,21 @@ namespace Jarvis
                         {
                             try
                             {
-                                Thread.Sleep(2500); // Poll every 2.5 seconds
+                                Thread.Sleep(2500);
 
                                 if (!isWorkstationLocked && !IsAccessAuthorized())
                                 {
+                                    // If owner's face already matched within the last 90s while unlocked, avoid spamming webcam
+                                    if ((DateTime.Now - lastOwnerVerifiedAt).TotalSeconds < 90)
+                                    {
+                                        continue;
+                                    }
+                                    // Global 20s cooldown between sensitive checks so rapid folder clicks don't queue captures
+                                    if ((DateTime.Now - lastSensitiveTriggerTime).TotalSeconds < 20)
+                                    {
+                                        continue;
+                                    }
+
                                     string currentWin = GetActiveWindowTitle();
                                     string reason;
                                     if (IsSensitiveAccess(currentWin, out reason))
@@ -322,6 +527,7 @@ namespace Jarvis
                                         {
                                             lastAlertedWindow = currentWin;
                                             lastAlertTimeForWindow = DateTime.Now;
+                                            lastSensitiveTriggerTime = DateTime.Now;
                                             TriggerSensitiveFileAlert(currentWin, reason);
                                         }
                                     }
@@ -333,7 +539,12 @@ namespace Jarvis
                     sensitiveAccessThread.IsBackground = true;
                     sensitiveAccessThread.Start();
 
-                    // Offline Queue Sync Worker Thread (Checks every 25 seconds if internet is back to dispatch queued alerts)
+                    // Telegram Fallback Command Poller (ONLY active when Java ChatbotServer port 5000 is offline)
+                    Thread telegramCommandThread = new Thread(TelegramOfflineCommandLoop);
+                    telegramCommandThread.IsBackground = true;
+                    telegramCommandThread.Start();
+
+                    // Offline Queue Sync Worker Thread
                     Thread offlineSyncThread = new Thread(() =>
                     {
                         while (true)
@@ -354,11 +565,157 @@ namespace Jarvis
             }
             catch (Exception ex)
             {
+                LogLine("Sentinel Top-Level Exception: " + ex.Message);
+            }
+        }
+
+        // ==================== OFFLINE TELEGRAM POLLING ====================
+        static bool IsPortOpen(string host, int port, int timeoutMs)
+        {
+            try
+            {
+                using (TcpClient client = new TcpClient())
+                {
+                    IAsyncResult ar = client.BeginConnect(host, port, null, null);
+                    bool ok = ar.AsyncWaitHandle.WaitOne(timeoutMs);
+                    if (!ok) return false;
+                    client.EndConnect(ar);
+                    return true;
+                }
+            }
+            catch { return false; }
+        }
+
+        static long LoadOffset()
+        {
+            try
+            {
+                if (File.Exists(offsetFile))
+                {
+                    long v;
+                    if (long.TryParse(File.ReadAllText(offsetFile).Trim(), out v) && v > 0)
+                    {
+                        return v;
+                    }
+                }
+            }
+            catch { }
+            return 0;
+        }
+
+        static void SaveOffset(long offset)
+        {
+            try
+            {
+                File.WriteAllText(offsetFile, offset.ToString());
+            }
+            catch { }
+        }
+
+        static bool IsTrustCommand(string lower)
+        {
+            return lower == "it's me" || lower == "its me" || lower == "it is me" || lower == "this is me"
+                || lower == "naan than" || lower == "naan dhaan" || lower == "naan thaan"
+                || lower == "me" || lower == "that's me" || lower == "thats me"
+                || lower == "/allow" || lower == "/trust"
+                || lower.Contains("it's me") || lower.Contains("its me")
+                || lower.Contains("naan than") || lower.Contains("naan dhaan") || lower.Contains("naan thaan")
+                || lower.Contains("avan access") || lower.Contains("access pannikalam")
+                || lower.Contains("access pannatum") || lower.Contains("use pannikalam")
+                || lower.Contains("allow access") || lower.Contains("trust user")
+                || lower.Contains("stop surveillance") || lower.Contains("surveillance stop")
+                || lower.Contains("surveillance off") || lower.Contains("stop alerts") || lower.Contains("stop photos");
+        }
+
+        static void TelegramOfflineCommandLoop()
+        {
+            while (true)
+            {
                 try
                 {
-                    File.AppendAllText(logFile, string.Format("[{0}] Sentinel Top-Level Exception: {1}\n", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), ex.Message));
+                    Thread.Sleep(5000);
+                    // Only poll Telegram if ChatbotServer (port 5000) is NOT running
+                    if (IsPortOpen("127.0.0.1", 5000, 300))
+                    {
+                        continue;
+                    }
+
+                    string token = GetTelegramToken();
+                    if (string.IsNullOrEmpty(token)) continue;
+                    string ownerId = GetOwnerChatId();
+                    long offset = LoadOffset() + 1;
+
+                    string url = string.Format("https://api.telegram.org/bot{0}/getUpdates?timeout=5&offset={1}", token, offset);
+                    string json = HttpGet(url, 9000);
+                    if (string.IsNullOrEmpty(json) || !json.Contains("\"update_id\"")) continue;
+
+                    // Re-check port 5000 right before acting in case ChatbotServer just booted
+                    if (IsPortOpen("127.0.0.1", 5000, 200)) continue;
+
+                    ProcessTelegramUpdatesJson(token, ownerId, json);
                 }
                 catch { }
+            }
+        }
+
+        static void ProcessTelegramUpdatesJson(string token, string ownerId, string json)
+        {
+            MatchCollection uidMatches = Regex.Matches(json, "\"update_id\"\\s*:\\s*(\\d+)");
+            if (uidMatches.Count == 0) return;
+
+            for (int i = 0; i < uidMatches.Count; i++)
+            {
+                int start = uidMatches[i].Index;
+                int end = (i + 1 < uidMatches.Count) ? uidMatches[i + 1].Index : json.Length;
+                string block = json.Substring(start, end - start);
+
+                long uid;
+                if (!long.TryParse(uidMatches[i].Groups[1].Value, out uid)) continue;
+
+                long currentSaved = LoadOffset();
+                if (uid > currentSaved) SaveOffset(uid);
+
+                // Extract chat.id and from.id strictly (private chat from verified owner only)
+                Match chatMatch = Regex.Match(block, "\"chat\"\\s*:\\s*\\{[^}]*\"id\"\\s*:\\s*(-?\\d+)");
+                Match fromMatch = Regex.Match(block, "\"from\"\\s*:\\s*\\{[^}]*\"id\"\\s*:\\s*(-?\\d+)");
+                Match textMatch = Regex.Match(block, "\"text\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
+
+                if (!chatMatch.Success || !fromMatch.Success || !textMatch.Success) continue;
+
+                string chatIdStr = chatMatch.Groups[1].Value;
+                string fromIdStr = fromMatch.Groups[1].Value;
+                long chatIdVal;
+                if (!long.TryParse(chatIdStr, out chatIdVal) || chatIdVal <= 0) continue;
+                if (chatIdStr != ownerId || fromIdStr != ownerId)
+                {
+                    LogLine("Rejected non-owner or group Telegram command from chat=" + chatIdStr + ", from=" + fromIdStr);
+                    continue;
+                }
+
+                string rawText = Regex.Unescape(textMatch.Groups[1].Value).Trim();
+                string lower = rawText.ToLowerInvariant();
+                LogLine("Offline Sentinel Telegram command from Owner: " + rawText);
+
+                if (IsTrustCommand(lower))
+                {
+                    GrantAccessAuthorization("Telegram command '" + rawText + "'");
+                    SendTelegramText(token, ownerId, "Ok Boss, surveillance alerts paused. Reply '/resume' anytime to re-enable.");
+                }
+                else if (lower == "/resume" || lower.Contains("resume surveillance") || lower.Contains("surveillance resume")
+                    || lower.Contains("start surveillance") || lower.Contains("surveillance on"))
+                {
+                    RevokeAccessAuthorization("Telegram /resume");
+                    SendTelegramText(token, ownerId, "Surveillance reactivated, Boss. Unknown face alerts armed.");
+                }
+                else if (lower == "/check" || lower == "check" || lower == "/intruder")
+                {
+                    ThreadPool.QueueUserWorkItem(_ => PerformOnDemandCheck());
+                }
+                else if (lower == "/lock" || lower == "lock" || lower == "lock system" || lower == "lock pc")
+                {
+                    SendTelegramText(token, ownerId, "Locking workstation now, Boss.");
+                    LockWorkStation();
+                }
             }
         }
 
@@ -376,43 +733,45 @@ namespace Jarvis
                 string camPhoto = Path.Combine(tempDir, "check_cam_" + stamp + ".jpg");
                 string screenPhoto = Path.Combine(tempDir, "check_screen_" + stamp + ".png");
 
-                // 1. Capture Webcam
                 CaptureWebcam(camPhoto);
                 bool dark = IsCameraClosedOrDark(camPhoto);
+                string faceDiag = "";
+                bool isOwner = !dark && VerifyFaceWithPython(camPhoto, out faceDiag);
 
-                // 2. Capture Screen
                 CaptureDesktopScreen(screenPhoto);
 
-                // 3. Evaluate Status
                 bool isCurrentlyActive = idleSec < 90 && !isWorkstationLocked;
+                string ownerNote = dark ? " (Notice: Camera closed/dark)" : (isOwner ? " (Face: OWNER VERIFIED)" : " (Face: UNRECOGNIZED / NOT MATCHED)");
                 string statusHeadline = isCurrentlyActive
-                    ? "YES Boss, someone is ACTIVELY USING your laptop right now!"
+                    ? "YES Boss, someone is ACTIVELY USING your laptop right now!" + ownerNote
                     : string.Format("NO Boss, no one is using your laptop right now. It has been idle for {0} minutes.", idleSec / 60);
 
-                string camNote = dark ? " (Notice: Laptop camera appears physically closed or covered!)" : "";
-                string reportText = string.Format("{0}\n• Active Window: {1}\n• Last User Input: {2}s ago\n• Time: {3}{4}",
-                    statusHeadline, activeWin, idleSec, timeStr, camNote);
+                string reportText = string.Format("{0}\nActive Window: {1}\nLast User Input: {2}s ago\nTime: {3}",
+                    statusHeadline, activeWin, idleSec, timeStr);
 
-                // 4. Send to Telegram
                 string token = GetTelegramToken();
+                string chatId = GetOwnerChatId();
                 if (!string.IsNullOrEmpty(token))
                 {
-                    string telegramCaption = string.Format("INTRUDER & USAGE CHECK, Boss! - Status: {0} - Active App: {1} - Time: {2}{3}",
-                        isCurrentlyActive ? "ACTIVE NOW" : "IDLE", activeWin, timeStr, camNote);
+                    string telegramCaption = string.Format("INTRUDER & USAGE CHECK, Boss! - Status: {0}{1} - Active App: {2} - Time: {3}",
+                        isCurrentlyActive ? "ACTIVE NOW" : "IDLE", ownerNote, activeWin, timeStr);
 
                     if (File.Exists(camPhoto) && !dark && new FileInfo(camPhoto).Length > 2000)
                     {
-                        SendTelegramPhoto(token, defaultChatId, camPhoto, telegramCaption);
+                        SendTelegramPhoto(token, chatId, camPhoto, telegramCaption);
                     }
 
                     if (File.Exists(screenPhoto) && new FileInfo(screenPhoto).Length > 1000)
                     {
                         string screenCaption = string.Format("Current screen view: {0} (App: {1})", timeStr, activeWin);
-                        SendTelegramPhoto(token, defaultChatId, screenPhoto, screenCaption);
+                        SendTelegramPhoto(token, chatId, screenPhoto, screenCaption);
                     }
                 }
 
-                string finalMsg = reportText + "\nLive photos sent directly to your Telegram, Boss.";
+                SafeDelete(camPhoto);
+                SafeDelete(screenPhoto);
+
+                string finalMsg = reportText + "\nLive check sent to your Telegram, Boss.";
                 try { File.WriteAllText(Path.Combine(tempDir, "check_result.txt"), finalMsg); } catch { }
                 Console.WriteLine(finalMsg);
             }
@@ -433,36 +792,52 @@ namespace Jarvis
             {
                 try
                 {
+                    string keptCam;
+                    bool dark;
+                    string faceDiag;
+                    if (IsOwnerPresentInWebcam("sensitive_cam", out keptCam, out dark, out faceDiag))
+                    {
+                        LogLine(string.Format("OWNER VERIFIED on Sensitive Access ({0}): '{1}' -> alert suppressed ({2}).",
+                            reason, windowTitle, faceDiag));
+                        return;
+                    }
+
                     string timeStr = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
                     string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
-                    string camPhoto = Path.Combine(tempDir, "sensitive_cam_" + stamp + ".jpg");
                     string screenPhoto = Path.Combine(tempDir, "sensitive_screen_" + stamp + ".png");
 
-                    File.AppendAllText(logFile, string.Format("[{0}] SENSITIVE ACCESS: {1} ({2})\n", timeStr, windowTitle, reason));
+                    LogLine(string.Format("UNRECOGNIZED FACE / CAMERA BLOCKED on Sensitive Access: {0} ({1}) diag={2}",
+                        windowTitle, reason, faceDiag));
 
-                    CaptureWebcam(camPhoto);
                     CaptureDesktopScreen(screenPhoto);
 
                     string token = GetTelegramToken();
+                    string chatId = GetOwnerChatId();
                     if (!string.IsNullOrEmpty(token))
                     {
-                        string captionCam = string.Format("SENSITIVE FILE ACCESS ALERT, Boss! - Trigger: {0} - Target: '{1}' - Time: {2} - Device: Laptop (ELCOT)", reason, windowTitle, timeStr);
-                        string captionScreen = string.Format("Screen capture of accessed files: '{0}' at {1} - Say 'ok avan access pannikalam' to authorize, or 'lock' / 'shutdown' to stop them.", windowTitle, timeStr);
+                        string faceSummary = dark ? "Camera covered/dark" : "Face did NOT match Owner";
+                        string captionCam = string.Format("SENSITIVE FILE ACCESS ALERT, Boss! - {0} - Trigger: {1} - Target: '{2}' - Time: {3} - Device: Laptop (ELCOT)",
+                            faceSummary, reason, windowTitle, timeStr);
+                        string captionScreen = string.Format("Screen capture of accessed files: '{0}' at {1} - Say 'it's me' or 'ok avan access pannikalam' to pause, or '/lock' to lock.",
+                            windowTitle, timeStr);
 
-                        if (File.Exists(camPhoto) && !IsCameraClosedOrDark(camPhoto) && new FileInfo(camPhoto).Length > 2000)
+                        if (!string.IsNullOrEmpty(keptCam) && File.Exists(keptCam) && !dark && new FileInfo(keptCam).Length > 2000)
                         {
-                            SendTelegramPhoto(token, defaultChatId, camPhoto, captionCam);
+                            SendTelegramPhoto(token, chatId, keptCam, captionCam);
                         }
 
                         if (File.Exists(screenPhoto) && new FileInfo(screenPhoto).Length > 1000)
                         {
-                            SendTelegramPhoto(token, defaultChatId, screenPhoto, captionScreen);
+                            SendTelegramPhoto(token, chatId, screenPhoto, captionScreen);
                         }
                     }
+
+                    SafeDelete(keptCam);
+                    SafeDelete(screenPhoto);
                 }
                 catch (Exception ex)
                 {
-                    File.AppendAllText(logFile, string.Format("[{0}] Sensitive alert error: {1}\n", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), ex.Message));
+                    LogLine("Sensitive alert error: " + ex.Message);
                 }
             });
         }
@@ -482,53 +857,61 @@ namespace Jarvis
             {
                 try
                 {
+                    string keptCam;
+                    bool dark;
+                    string faceDiag;
+                    if (IsOwnerPresentInWebcam("intruder_cam", out keptCam, out dark, out faceDiag))
+                    {
+                        LogLine(string.Format("OWNER VERIFIED on {0} -> alert suppressed ({1}).", triggerReason, faceDiag));
+                        return;
+                    }
+
                     string timeStr = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
                     string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
-                    string camPhoto = Path.Combine(tempDir, "intruder_cam_" + stamp + ".jpg");
                     string screenPhoto = Path.Combine(tempDir, "intruder_screen_" + stamp + ".png");
 
-                    File.AppendAllText(logFile, string.Format("[{0}] ALERT TRIGGERED: {1}\n", timeStr, triggerReason));
-
-                    CaptureWebcam(camPhoto);
-                    bool dark = IsCameraClosedOrDark(camPhoto);
+                    LogLine(string.Format("ALERT TRIGGERED (Face Mismatch / Blocked): {0} diag={1}", triggerReason, faceDiag));
 
                     CaptureDesktopScreen(screenPhoto);
 
                     string token = GetTelegramToken();
-                    string captionCam = string.Format("SECURITY ALERT, Boss! - Trigger: {0} - Time: {1} - Device: Laptop (ELCOT)", triggerReason, timeStr);
-                    if (dark)
-                    {
-                        captionCam += " - Notice: Camera shutter is closed or obscured.";
-                    }
+                    string chatId = GetOwnerChatId();
+                    string faceNote = dark ? "Notice: Camera shutter is closed or obscured." : "Face did NOT match Owner.";
+                    string captionCam = string.Format("SECURITY ALERT, Boss! - Trigger: {0} - {1} - Time: {2} - Device: Laptop (ELCOT)",
+                        triggerReason, faceNote, timeStr);
 
                     if (!string.IsNullOrEmpty(token))
                     {
                         bool camSent = false;
-                        if (File.Exists(camPhoto) && !dark && new FileInfo(camPhoto).Length > 2000)
+                        if (!string.IsNullOrEmpty(keptCam) && File.Exists(keptCam) && !dark && new FileInfo(keptCam).Length > 2000)
                         {
-                            camSent = SendTelegramPhoto(token, defaultChatId, camPhoto, captionCam);
+                            camSent = SendTelegramPhoto(token, chatId, keptCam, captionCam);
                         }
 
                         bool screenSent = false;
                         if (File.Exists(screenPhoto) && new FileInfo(screenPhoto).Length > 1000)
                         {
-                            string captionScreen = string.Format("Current screen display at unlock: {0}", timeStr);
-                            screenSent = SendTelegramPhoto(token, defaultChatId, screenPhoto, captionScreen);
+                            string captionScreen = string.Format("Current screen display at {0} ({1}) - Reply 'it's me' to pause or '/lock' to lock.", timeStr, triggerReason);
+                            screenSent = SendTelegramPhoto(token, chatId, screenPhoto, captionScreen);
                         }
 
                         if (!camSent && !screenSent)
                         {
-                            QueueOfflineAlert(triggerReason, timeStr, camPhoto, screenPhoto, captionCam);
+                            QueueOfflineAlert(triggerReason, timeStr, keptCam, screenPhoto, captionCam);
+                            return; // Keep files until offline queue flushes them
                         }
+
+                        SafeDelete(keptCam);
+                        SafeDelete(screenPhoto);
                     }
                     else
                     {
-                        QueueOfflineAlert(triggerReason, timeStr, camPhoto, screenPhoto, captionCam);
+                        QueueOfflineAlert(triggerReason, timeStr, keptCam, screenPhoto, captionCam);
                     }
                 }
                 catch (Exception ex)
                 {
-                    File.AppendAllText(logFile, string.Format("[{0}] Alert dispatch exception: {1}\n", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), ex.Message));
+                    LogLine("Alert dispatch exception: " + ex.Message);
                 }
             });
         }
@@ -536,24 +919,31 @@ namespace Jarvis
         // ==================== CAPTURE HELPERS ====================
         private static void CaptureWebcam(string outputPath)
         {
-            try
+            lock (cameraLock)
             {
-                string ffmpegBin = ResolveFfmpegPath();
-                ProcessStartInfo psiCam = new ProcessStartInfo
+                try
                 {
-                    FileName = ffmpegBin,
-                    Arguments = string.Format("-y -f dshow -video_size 1280x720 -i video=\"HP True Vision HD Camera\" -vframes 1 -q:v 2 \"{0}\"", outputPath),
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-                using (Process p = Process.Start(psiCam))
-                {
-                    p.WaitForExit(4000);
+                    string ffmpegBin = ResolveFfmpegPath();
+                    ProcessStartInfo psiCam = new ProcessStartInfo
+                    {
+                        FileName = ffmpegBin,
+                        Arguments = string.Format("-y -f dshow -video_size 1280x720 -i video=\"HP True Vision HD Camera\" -vframes 1 -q:v 2 \"{0}\"", outputPath),
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    };
+                    using (Process p = Process.Start(psiCam))
+                    {
+                        p.WaitForExit(5000);
+                        if (!p.HasExited)
+                        {
+                            try { p.Kill(); } catch { }
+                        }
+                    }
                 }
-            }
-            catch (Exception ex)
-            {
-                File.AppendAllText(logFile, string.Format("[{0}] Webcam error: {1}\n", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), ex.Message));
+                catch (Exception ex)
+                {
+                    LogLine("Webcam error: " + ex.Message);
+                }
             }
         }
 
@@ -561,7 +951,7 @@ namespace Jarvis
         {
             try
             {
-                Thread.Sleep(300);
+                Thread.Sleep(250);
                 int width = Screen.PrimaryScreen.Bounds.Width;
                 int height = Screen.PrimaryScreen.Bounds.Height;
                 using (Bitmap bmp = new Bitmap(width, height))
@@ -575,7 +965,7 @@ namespace Jarvis
             {
                 try
                 {
-                    string screenCapExe = @"C:\Users\ELCOT\Desktop\JARVIS\backend\voice\ScreenCapture.exe";
+                    string screenCapExe = Path.Combine(baseBackendDir, "voice", "ScreenCapture.exe");
                     if (File.Exists(screenCapExe))
                     {
                         ProcessStartInfo psiScreen = new ProcessStartInfo
@@ -605,7 +995,7 @@ namespace Jarvis
                 string content = string.Format("TRIGGER={0}\nTIME={1}\nCAM={2}\nSCREEN={3}\nCAPTION={4}\n",
                     trigger, time, camPhoto ?? "", screenPhoto ?? "", caption ?? "");
                 File.WriteAllText(queueEntryFile, content);
-                File.AppendAllText(logFile, string.Format("[{0}] [OFFLINE VAULT] Stored queued alert locally: {1}\n", time, trigger));
+                LogLine(string.Format("[OFFLINE VAULT] Stored queued alert locally: {0}", trigger));
             }
             catch { }
         }
@@ -620,32 +1010,19 @@ namespace Jarvis
 
                 string token = GetTelegramToken();
                 if (string.IsNullOrEmpty(token)) return;
+                string chatId = GetOwnerChatId();
 
-                ProcessStartInfo psiCheck = new ProcessStartInfo
-                {
-                    FileName = @"C:\Windows\System32\curl.exe",
-                    Arguments = "-s -m 3 https://api.telegram.org",
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-                using (Process p = Process.Start(psiCheck))
-                {
-                    p.WaitForExit(4000);
-                    if (p.ExitCode != 0) return;
-                }
+                string ping = HttpGet(string.Format("https://api.telegram.org/bot{0}/getMe", token), 4000);
+                if (string.IsNullOrEmpty(ping) || !ping.Contains("\"ok\":true")) return;
 
-                File.AppendAllText(logFile, string.Format("[{0}] Internet connection active. Flushing {1} offline alerts to Telegram.\n",
-                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), files.Length));
+                LogLine(string.Format("Internet active. Flushing {0} offline alerts to Telegram.", files.Length));
 
                 foreach (string f in files)
                 {
                     try
                     {
                         string[] lines = File.ReadAllLines(f);
-                        string time = "";
-                        string cam = "";
-                        string screen = "";
-                        string caption = "";
+                        string time = "", cam = "", screen = "", caption = "";
 
                         foreach (string l in lines)
                         {
@@ -659,15 +1036,17 @@ namespace Jarvis
 
                         if (!string.IsNullOrEmpty(cam) && File.Exists(cam) && !IsCameraClosedOrDark(cam))
                         {
-                            SendTelegramPhoto(token, defaultChatId, cam, syncCaption);
+                            SendTelegramPhoto(token, chatId, cam, syncCaption);
                         }
 
                         if (!string.IsNullOrEmpty(screen) && File.Exists(screen))
                         {
                             string scrCap = string.Format("[OFFLINE SYNC SCREEN] Screen capture taken while offline at {0}", time);
-                            SendTelegramPhoto(token, defaultChatId, screen, scrCap);
+                            SendTelegramPhoto(token, chatId, screen, scrCap);
                         }
 
+                        SafeDelete(cam);
+                        SafeDelete(screen);
                         File.Delete(f);
                     }
                     catch { }
@@ -690,30 +1069,95 @@ namespace Jarvis
             return "";
         }
 
+        private static string HttpGet(string url, int timeoutMs)
+        {
+            try
+            {
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                req.Method = "GET";
+                req.Timeout = timeoutMs;
+                req.ReadWriteTimeout = timeoutMs;
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                using (StreamReader sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                {
+                    return sr.ReadToEnd();
+                }
+            }
+            catch { return null; }
+        }
+
+        private static bool SendTelegramText(string token, string chatId, string text)
+        {
+            try
+            {
+                string url = string.Format("https://api.telegram.org/bot{0}/sendMessage", token);
+                string body = "chat_id=" + Uri.EscapeDataString(chatId) + "&text=" + Uri.EscapeDataString(text);
+                byte[] bytes = Encoding.UTF8.GetBytes(body);
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                req.Method = "POST";
+                req.ContentType = "application/x-www-form-urlencoded";
+                req.ContentLength = bytes.Length;
+                req.Timeout = 8000;
+                using (Stream os = req.GetRequestStream())
+                {
+                    os.Write(bytes, 0, bytes.Length);
+                }
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                {
+                    return resp.StatusCode == HttpStatusCode.OK;
+                }
+            }
+            catch { return false; }
+        }
+
         private static bool SendTelegramPhoto(string token, string chatId, string photoPath, string caption)
         {
-            string curlBin = @"C:\Windows\System32\curl.exe";
-            string cleanCaption = caption.Replace("\"", "'").Replace("\r\n", " - ").Replace("\n", " - ");
+            string cleanCaption = (caption ?? "").Replace("\r\n", " - ").Replace("\n", " - ");
+            string boundary = "----JarvisBoundary" + DateTime.Now.Ticks.ToString("x");
+            string url = string.Format("https://api.telegram.org/bot{0}/sendPhoto", token);
 
             for (int attempt = 1; attempt <= 3; attempt++)
             {
                 try
                 {
-                    ProcessStartInfo psi = new ProcessStartInfo
+                    byte[] fileBytes = File.ReadAllBytes(photoPath);
+                    string ext = Path.GetExtension(photoPath).ToLowerInvariant();
+                    string contentType = (ext == ".png") ? "image/png" : "image/jpeg";
+
+                    using (MemoryStream ms = new MemoryStream())
                     {
-                        FileName = curlBin,
-                        Arguments = string.Format("-s --connect-timeout 6 -X POST \"https://api.telegram.org/bot{0}/sendPhoto\" -F \"chat_id={1}\" -F \"caption={2}\" -F \"photo=@{3}\"", token, chatId, cleanCaption, photoPath),
-                        UseShellExecute = false,
-                        CreateNoWindow = true
-                    };
-                    using (Process p = Process.Start(psi))
-                    {
-                        p.WaitForExit(9000);
-                        if (p.ExitCode == 0)
+                        WriteFormField(ms, boundary, "chat_id", chatId);
+                        WriteFormField(ms, boundary, "caption", cleanCaption);
+
+                        string fileHeader = string.Format("--{0}\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"{1}\"\r\nContent-Type: {2}\r\n\r\n",
+                            boundary, Path.GetFileName(photoPath), contentType);
+                        byte[] headerBytes = Encoding.UTF8.GetBytes(fileHeader);
+                        ms.Write(headerBytes, 0, headerBytes.Length);
+                        ms.Write(fileBytes, 0, fileBytes.Length);
+
+                        byte[] footer = Encoding.UTF8.GetBytes("\r\n--" + boundary + "--\r\n");
+                        ms.Write(footer, 0, footer.Length);
+
+                        byte[] payload = ms.ToArray();
+                        HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                        req.Method = "POST";
+                        req.ContentType = "multipart/form-data; boundary=" + boundary;
+                        req.ContentLength = payload.Length;
+                        req.Timeout = 12000;
+                        req.ReadWriteTimeout = 12000;
+
+                        using (Stream reqStream = req.GetRequestStream())
                         {
-                            File.AppendAllText(logFile, string.Format("[{0}] Dispatched to Telegram: {1}\n",
-                                DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), Path.GetFileName(photoPath)));
-                            return true;
+                            reqStream.Write(payload, 0, payload.Length);
+                        }
+
+                        using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                        {
+                            if (resp.StatusCode == HttpStatusCode.OK)
+                            {
+                                LogLine("Dispatched to Telegram: " + Path.GetFileName(photoPath));
+                                return true;
+                            }
                         }
                     }
                 }
@@ -722,6 +1166,13 @@ namespace Jarvis
                 Thread.Sleep(2000);
             }
             return false;
+        }
+
+        private static void WriteFormField(MemoryStream ms, string boundary, string name, string value)
+        {
+            string field = string.Format("--{0}\r\nContent-Disposition: form-data; name=\"{1}\"\r\n\r\n{2}\r\n", boundary, name, value);
+            byte[] b = Encoding.UTF8.GetBytes(field);
+            ms.Write(b, 0, b.Length);
         }
     }
 }

@@ -576,7 +576,13 @@ public class TelegramBot {
         }
 
         // Fast-path: Allow Access
-        if (lower.equals("/allow") || lower.equals("/trust") || lower.contains("avan access") || lower.contains("access pannikalam") || lower.contains("allow access")) {
+        if (lower.equals("/allow") || lower.equals("/trust")
+                || lower.equals("it's me") || lower.equals("its me") || lower.equals("it is me") || lower.equals("this is me")
+                || lower.contains("it's me") || lower.contains("its me")
+                || lower.contains("naan than") || lower.contains("naan dhaan") || lower.contains("naan thaan")
+                || lower.contains("avan access") || lower.contains("access pannikalam")
+                || lower.contains("access pannatum") || lower.contains("use pannikalam")
+                || lower.contains("allow access") || lower.contains("stop surveillance")) {
             String res = SystemController.authorizeAccess();
             sendMessage(chatId, res);
             return;

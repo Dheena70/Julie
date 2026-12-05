@@ -468,3 +468,6 @@ pg_5b	s_pg5	yes	jarvis_pin_challenge
 pg_6a	s_pg6	close all apps	jarvis_close_all		
 @advance 11s	s_pg6	@advance 11s			
 pg_6b	s_pg6	confirm	jarvis_nothing_pending		
+itsme_1	s_me1	it's me	jarvis_authorize_access	authorizeAccess	
+itsme_2	s_me2	naan than	jarvis_authorize_access	authorizeAccess	
+itsme_3	s_me3	ok avan access pannikalam	jarvis_authorize_access	authorizeAccess	
