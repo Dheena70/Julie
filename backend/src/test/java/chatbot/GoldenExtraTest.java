@@ -117,6 +117,7 @@ public class GoldenExtraTest {
 
         SystemController.TEST_TRIPWIRE = true;
         System.setProperty("jarvis.test", "true");
+        chatbot.chat.EmergencyCountdown.setEnabled(false);
         java.nio.file.Path tempDir = Files.createTempDirectory("golden_extra_g6_");
         String emgJson = "[\n"
                 + "  {\"relation\": \"Dad\", \"name\": \"Dad\", \"phone\": \"919000000001\", \"contact\": \"dad\" },\n"

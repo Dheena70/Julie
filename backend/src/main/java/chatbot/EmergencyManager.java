@@ -370,6 +370,9 @@ public class EmergencyManager {
      * Resolves live GPS/City coordinates fallback via IP Geolocation API.
      */
     public static String resolveLiveLocationUrl() {
+        if (isTestMode()) {
+            return "https://maps.google.com/?q=13.0827,80.2707"; // Deterministic fallback in test mode
+        }
         try {
             java.net.URI uri = java.net.URI.create("http://ip-api.com/json");
             java.net.http.HttpClient client = java.net.http.HttpClient.newBuilder()
