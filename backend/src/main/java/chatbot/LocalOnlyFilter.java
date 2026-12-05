@@ -28,16 +28,18 @@ public class LocalOnlyFilter extends Filter {
     public void doFilter(HttpExchange ex, Chain chain) throws IOException {
         String host = ex.getRequestHeaders().getFirst("Host");
         String origin = ex.getRequestHeaders().getFirst("Origin");
+        String fetchSite = ex.getRequestHeaders().getFirst("Sec-Fetch-Site");
 
-        boolean hostOk = host != null && (
-            hosts.contains(host.toLowerCase()) ||
-            host.toLowerCase().startsWith("localhost:") ||
-            host.toLowerCase().startsWith("127.0.0.1:")
+        String lowerHost = host != null ? host.trim().toLowerCase() : "";
+        boolean hostOk = !lowerHost.isEmpty() && (
+            hosts.contains(lowerHost) ||
+            lowerHost.matches("^(localhost|127\\.0\\.0\\.1)(:\\d{1,5})?$")
         );
 
         boolean originOk = (origin == null || origins.contains(origin.toLowerCase()));
+        boolean fetchSiteOk = (fetchSite == null || !"cross-site".equalsIgnoreCase(fetchSite.trim()));
 
-        if (!hostOk || !originOk) {
+        if (!hostOk || !originOk || !fetchSiteOk) {
             ex.sendResponseHeaders(403, -1);
             ex.close();
             return;

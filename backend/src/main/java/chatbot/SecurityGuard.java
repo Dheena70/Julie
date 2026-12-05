@@ -141,7 +141,7 @@ public class SecurityGuard {
                 || "shutdown".equals(type) || "restart".equals(type)
                 || "sleep".equals(type) || "sleep_system".equals(type)
                 || "send_whatsapp".equals(type) || "hotkey".equals(type)
-                || "close_all".equals(type)
+                || "close_all".equals(type) || "lock_workstation".equals(type)
                 || "executeVideoEdit".equals(type) || "video_edit".equals(type)) {
             String token = generateToken();
             String desc = "File or directory deletion request on target: " + p;

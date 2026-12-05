@@ -213,8 +213,11 @@ public class ArchitectureTest {
         }
         assertTrue("Zero leaked real phone numbers in test TSVs: " + leakedNumbers, leakedNumbers.isEmpty());
 
-        // 13. Zero raw phone numbers in src/main/java (no hardcoded personal numbers)
+        // 13. Zero raw phone numbers or owner chat IDs in src/main/java, examples, and frontend source
         java.util.regex.Pattern mainPhonePattern = java.util.regex.Pattern.compile("\\+?91[0-9]{10}");
+        java.util.regex.Pattern hardChatIdPattern = java.util.regex.Pattern.compile(
+                "(?:defaultOwnerChatId|OWNER_CHAT_ID|chatId)\\s*=\\s*\"\\d{7,15}\""
+                        + "|(?:^|\\n)\\s*#\\s*593542" + "\\d{4}\\b");
         List<String> srcMainLeaked = new ArrayList<>();
         try (var walk = Files.walk(Paths.get("src", "main", "java"))) {
             walk.filter(p -> p.toString().endsWith(".java")).forEach(path -> {
@@ -224,13 +227,49 @@ public class ArchitectureTest {
                         while (pm.find()) {
                             srcMainLeaked.add(path.getFileName() + ": " + pm.group(0).substring(0, 4) + "...");
                         }
+                        if (hardChatIdPattern.matcher(l).find()) {
+                            srcMainLeaked.add(path.getFileName() + ": hardcoded owner chat ID");
+                        }
                     }
                 } catch (IOException e) {
                     throw new RuntimeException(e);
                 }
             });
         }
-        assertTrue("Zero hardcoded phone numbers in src/main/java: " + srcMainLeaked, srcMainLeaked.isEmpty());
+        Path sentinelCs = Paths.get("voice", "JarvisSecuritySentinel.cs");
+        if (Files.exists(sentinelCs) && hardChatIdPattern.matcher(Files.readString(sentinelCs)).find()) {
+            srcMainLeaked.add("JarvisSecuritySentinel.cs: hardcoded owner chat ID");
+        }
+        Path ownerExample = Paths.get("telegram_owner.txt.example");
+        if (Files.exists(ownerExample) && hardChatIdPattern.matcher(Files.readString(ownerExample)).find()) {
+            srcMainLeaked.add("telegram_owner.txt.example: hardcoded owner chat ID");
+        }
+        for (String feSub : new String[] { "app", "components", "lib", "local-bridge" }) {
+            Path feDir = Paths.get("..", "frontend", feSub);
+            if (!Files.exists(feDir)) continue;
+            try (var walk = Files.walk(feDir)) {
+                walk.filter(p -> {
+                    String s = p.toString();
+                    return (s.endsWith(".ts") || s.endsWith(".tsx") || s.endsWith(".js") || s.endsWith(".mjs"))
+                            && !s.contains("node_modules") && !s.contains(".next");
+                }).forEach(path -> {
+                    try {
+                        for (String l : Files.readAllLines(path)) {
+                            var pm = mainPhonePattern.matcher(l);
+                            while (pm.find()) {
+                                srcMainLeaked.add(path.getFileName() + ": " + pm.group(0).substring(0, 4) + "...");
+                            }
+                            if (hardChatIdPattern.matcher(l).find()) {
+                                srcMainLeaked.add(path.getFileName() + ": hardcoded owner chat ID");
+                            }
+                        }
+                    } catch (IOException e) {
+                        throw new RuntimeException(e);
+                    }
+                });
+            }
+        }
+        assertTrue("Zero hardcoded phone numbers or owner chat IDs in backend/frontend: " + srcMainLeaked, srcMainLeaked.isEmpty());
 
         // 14. Emergency SOS Priority Rule: Emergency handling must precede MemoryVault in ChatEngine.java
         Path cePath = Paths.get("src", "main", "java", "chatbot", "ChatEngine.java");

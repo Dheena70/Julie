@@ -1,0 +1,105 @@
+package chatbot;
+
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Unit tests for ToolRegistry risk gating, secret masking, audit logging, and dry-run mode.
+ */
+public class ToolRegistryTest {
+
+    private static int passed = 0;
+    private static int failed = 0;
+
+    private static void check(String desc, boolean condition) {
+        if (condition) {
+            System.out.println("[PASS] " + desc);
+            passed++;
+        } else {
+            System.err.println("[FAIL] " + desc);
+            failed++;
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        Path tempDir = Files.createTempDirectory("jarvis_toolreg_test_");
+        ToolRegistry registry = ToolRegistry.getInstance();
+        try {
+            MemoryVault.getInstance().setVaultFile(tempDir.resolve("test_vault.enc").toFile());
+            SecurityGuard.getInstance().setAuditLogFile(tempDir.resolve("tool_audit.log").toFile());
+            ContactBook.useFixture(tempDir.resolve("contacts.json"));
+            EmergencyManager.useFixture(tempDir.resolve("emergency.json"));
+
+            registry.setDryRun(false);
+
+            // 1. High-risk OS tools must require confirmation
+            String closeAll = registry.execute("close_all_apps", Map.of(), "sess-tr-1");
+            check("close_all_apps requires confirmation", closeAll.contains("[CONFIRMATION REQUIRED]"));
+
+            String lockWs = registry.execute("lock_workstation", Map.of(), "sess-tr-1");
+            check("lock_workstation requires confirmation", lockWs.contains("[CONFIRMATION REQUIRED]"));
+
+            // 2. WhatsApp raw phone number rejection + contact confirmation gate
+            String rawWa = registry.execute("send_whatsapp",
+                    Map.of("target", "+919999999999", "message", "hello"), "sess-tr-1");
+            check("send_whatsapp refuses raw phone number", rawWa.startsWith("REFUSED:"));
+
+            String digitsWa = registry.execute("send_whatsapp",
+                    Map.of("target", "9876543210", "message", "hello"), "sess-tr-1");
+            check("send_whatsapp refuses raw 10-digit number", digitsWa.startsWith("REFUSED:"));
+
+            String namedWa = registry.execute("send_whatsapp",
+                    Map.of("target", "Mom", "message", "Reached safely"), "sess-tr-1");
+            check("send_whatsapp for named contact requires confirmation", namedWa.contains("[CONFIRMATION REQUIRED]"));
+
+            // 3. Destructive PowerShell gated
+            String psDanger = registry.execute("run_powershell",
+                    Map.of("command", "Remove-Item C:\\important"), "sess-tr-1");
+            check("run_powershell blocks destructive command behind confirmation",
+                    psDanger.contains("SECURITY ALERT") || psDanger.contains("approve"));
+
+            // 4. Dry-run mode prevents side effects and logs audit entry
+            registry.setDryRun(true);
+            String dryRes = registry.execute("open_app", Map.of("app_name", "notepad"), "sess-dry");
+            check("Dry-run returns simulated execution message", dryRes.startsWith("[DRY RUN]"));
+            check("Dry-run mentions open_app", dryRes.contains("open_app"));
+            registry.setDryRun(false);
+
+            // 5. Recall + tool audit logging mask secrets
+            MemoryVault.getInstance().remember("project_note", "build passing");
+            String recalled = registry.execute("recall", Map.of("key", "project_note"), "sess-tr-2");
+            check("recall returns stored note", recalled.contains("build passing"));
+
+            String unknownWithSecret = registry.execute("unknown_tool_x",
+                    Map.of("api_key", "AIzaSyFAKE1234567890abcdef12345"), "sess-tr-2");
+            check("Unknown tool returns ERROR", unknownWithSecret.startsWith("ERROR:"));
+
+            List<String> logs = SecurityGuard.getInstance().getRecentAuditLogs(20);
+            String joinedLogs = String.join("\n", logs);
+            check("Audit log records TOOL_CALL entries", joinedLogs.contains("TOOL_CALL tool=close_all_apps"));
+            check("Audit log records TOOL_CALL_DRY_RUN entries", joinedLogs.contains("TOOL_CALL_DRY_RUN tool=open_app"));
+            check("Audit log masks API keys in args",
+                    !joinedLogs.contains("AIzaSyFAKE1234567890abcdef12345") && joinedLogs.contains("[REDACTED_API_KEY]"));
+        } finally {
+            registry.setDryRun(false);
+            MemoryVault.getInstance().setVaultFile(null);
+            SecurityGuard.getInstance().setAuditLogFile(null);
+            ContactBook.reset();
+            EmergencyManager.reset();
+            try {
+                Files.walk(tempDir)
+                        .sorted(java.util.Comparator.reverseOrder())
+                        .map(Path::toFile)
+                        .forEach(File::delete);
+            } catch (Exception ignored) {}
+        }
+
+        System.out.println("\nToolRegistry Tests: " + passed + " passed, " + failed + " failed.");
+        if (failed > 0) {
+            System.exit(1);
+        }
+    }
+}

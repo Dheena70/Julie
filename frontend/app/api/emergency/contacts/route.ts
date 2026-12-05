@@ -13,16 +13,8 @@ export async function GET() {
     console.warn("Emergency contacts fetch failed:", e);
   }
 
-  // Fallback defaults: Dad, Brothers, and Sister-in-law (Manni) ONLY
-  return NextResponse.json({
-    contacts: [
-      { relation: "Dad", name: "Rajaram", phone: "+91 81975 10021" },
-      { relation: "Brother (Annan)", name: "Dinesh", phone: "+91 63820 49037" },
-      { relation: "Brother", name: "Vinith Kumar", phone: "+91 91598 41303" },
-      { relation: "Brother", name: "Aravind", phone: "+91 78995 61836" },
-      { relation: "Sister-in-law (Manni)", name: "Gayathri", phone: "+91 97877 28751" },
-    ],
-  });
+  // Fail-closed: never hardcode personal family contacts in source
+  return NextResponse.json({ contacts: [] });
 }
 
 export async function POST(req: Request) {
@@ -41,5 +33,5 @@ export async function POST(req: Request) {
     console.warn("Emergency contact update failed:", e);
   }
 
-  return NextResponse.json({ status: "saved_local" });
+  return NextResponse.json({ status: "backend_unavailable" }, { status: 503 });
 }

@@ -18,17 +18,21 @@ public class TelegramOwnerTest {
         }
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         System.out.println("Running Telegram Owner Authentication Tests...");
 
-        long ownerId = TelegramBot.getOwnerChatId();
-        check("Default owner chat ID matches authorized owner", 1234567890L, ownerId);
+        java.nio.file.Path fixtureOwner = java.nio.file.Files.createTempFile("tg_owner_test_", ".txt");
+        java.nio.file.Files.writeString(fixtureOwner, "777000111");
+        TelegramBot.setOwnerFileForTest(fixtureOwner);
+        try {
+            long ownerId = TelegramBot.getOwnerChatId();
+            check("Fixture owner chat ID matches configured owner", 777000111L, ownerId);
 
-        // 1. Ownership check logic
-        check("Owner ID passes isOwner check", true, TelegramBot.isOwner(1234567890L));
-        check("Non-owner ID 123456789 rejected", false, TelegramBot.isOwner(123456789L));
-        check("Non-owner ID 999999999 rejected", false, TelegramBot.isOwner(999999999L));
-        check("Zero / invalid chat ID rejected", false, TelegramBot.isOwner(0L));
+            // 1. Ownership check logic
+            check("Owner ID passes isOwner check", true, TelegramBot.isOwner(777000111L));
+            check("Non-owner ID 123456789 rejected", false, TelegramBot.isOwner(123456789L));
+            check("Non-owner ID 999999999 rejected", false, TelegramBot.isOwner(999999999L));
+            check("Zero / invalid chat ID rejected", false, TelegramBot.isOwner(0L));
 
         // 2. Simulated Non-Owner Incoming Message
         TelegramBot bot = new TelegramBot("dummy_token");
@@ -177,6 +181,10 @@ public class TelegramOwnerTest {
         }
         check("trust_owner_its_me: owner 'it's me' triggers authorizeAccess", true, reachedTrust);
 
-        System.out.println("Telegram Owner Tests: " + passed + " passed, 0 failed.");
+            System.out.println("Telegram Owner Tests: " + passed + " passed, 0 failed.");
+        } finally {
+            TelegramBot.setOwnerFileForTest(null);
+            java.nio.file.Files.deleteIfExists(fixtureOwner);
+        }
     }
 }

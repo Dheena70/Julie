@@ -1,6 +1,21 @@
 import { NextResponse } from "next/server";
 
+function isAllowedLocalRequest(req: Request): boolean {
+  const host = (req.headers.get("host") || "").trim().toLowerCase();
+  if (host && !/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)) {
+    return false;
+  }
+  const origin = req.headers.get("origin");
+  if (origin && !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin.trim())) {
+    return false;
+  }
+  return true;
+}
+
 export async function POST(req: Request) {
+  if (!isAllowedLocalRequest(req)) {
+    return NextResponse.json({ error: "Forbidden: local requests only." }, { status: 403 });
+  }
   try {
     let body = {};
     try {
@@ -12,16 +27,13 @@ export async function POST(req: Request) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    if (res.ok) {
-      const data = await res.json();
-      return NextResponse.json(data);
-    }
+    const data = await res.json().catch(() => ({ error: "Invalid backend response" }));
+    return NextResponse.json(data, { status: res.status });
   } catch (e) {
     console.warn("Emergency broadcast failed:", e);
+    return NextResponse.json(
+      { error: "Emergency broadcast failed: local backend unavailable." },
+      { status: 503 }
+    );
   }
-
-  return NextResponse.json({
-    status: "broadcast_dispatched",
-    log: "Emergency protocol activated: Distress message queued for all family members.",
-  });
 }

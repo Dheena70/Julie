@@ -9,10 +9,24 @@ import java.util.List;
 public final class SecurityHandlers {
     private SecurityHandlers() {}
 
+    private static final chatbot.system.SystemActions SYS_ACTIONS = new chatbot.system.RealSystemActions();
+
+    private static int parseSecondsOrDefault(String raw, int fallback) {
+        if (raw == null) return fallback;
+        String digits = raw.replaceAll("[^0-9]", "");
+        if (digits.isEmpty()) return fallback;
+        try {
+            return Integer.parseInt(digits);
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
     public static String executePendingAction(SecurityGuard.PendingAction action) {
         if (action == null) return "No pending action provided.";
         if ("delete_file".equals(action.actionType) || "delete_folder".equals(action.actionType)) {
-            return SystemController.executePowerShellDirect("Remove-Item -Path '" + action.parameter + "' -Recurse -Force");
+            return SystemController.executePowerShellDirect(
+                    "Remove-Item -LiteralPath " + chatbot.system.ShellRunner.psQuote(action.parameter) + " -Recurse -Force");
         } else if ("close_app".equals(action.actionType)) {
             return SystemController.closeApp(action.parameter);
         } else if ("send_whatsapp".equals(action.actionType)) {
@@ -58,8 +72,25 @@ public final class SecurityHandlers {
             }
             boolean removed = ContactBook.removeContact(name);
             return removed ? "Contact '" + name + "' removed, Boss." : "Contact not found: " + name;
+        } else if ("shutdown".equals(action.actionType)) {
+            return SYS_ACTIONS.shutdown(parseSecondsOrDefault(action.parameter, 30));
+        } else if ("restart".equals(action.actionType)) {
+            return SYS_ACTIONS.restart(parseSecondsOrDefault(action.parameter, 30));
+        } else if ("sleep".equals(action.actionType) || "sleep_system".equals(action.actionType)) {
+            return SYS_ACTIONS.sleepSystem();
+        } else if ("close_all".equals(action.actionType)) {
+            return SYS_ACTIONS.closeAllApps();
+        } else if ("lock_workstation".equals(action.actionType)) {
+            return SYS_ACTIONS.lockWorkstation();
+        } else if ("hotkey".equals(action.actionType)) {
+            return SYS_ACTIONS.simulateHotkey(action.parameter);
+        } else if ("video_edit".equals(action.actionType) || "executeVideoEdit".equals(action.actionType)) {
+            return SYS_ACTIONS.executeVideoEdit(action.parameter);
+        } else if ("powershell".equals(action.actionType) || "shell".equals(action.actionType)) {
+            return SystemController.executePowerShellDirect(action.parameter);
         }
-        return SystemController.executePowerShellDirect(action.parameter);
+        SecurityGuard.getInstance().logAudit("REFUSED_UNKNOWN_PENDING_ACTION: " + action.actionType);
+        return "Refused: Unknown or unsupported pending action type '" + action.actionType + "', Boss.";
     }
 
     public static class ApproveHandler implements HttpHandler {

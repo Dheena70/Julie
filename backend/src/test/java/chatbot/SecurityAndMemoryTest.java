@@ -35,6 +35,7 @@ public class SecurityAndMemoryTest {
         testSecurityGuard();
             testChatEngineIntegration();
             testSecretFilterHardening();
+            testSecurityHandlersFailClosed();
             testPinLogPrivacy(tempDir);
         } finally {
             MemoryVault.getInstance().setVaultFile(null);
@@ -211,6 +212,20 @@ public class SecurityAndMemoryTest {
         check("SecretFilter detects PII phone number", true, chatbot.system.SecretFilter.containsPii("remember dad's number is 9000000001"));
         check("SecretFilter allows normal preference", false, chatbot.system.SecretFilter.containsSecret("remember i like tea"));
         check("SecretFilter isSecurityInstruction allows normal preference", false, chatbot.system.SecretFilter.isSecurityInstruction("remember i like tea"));
+    }
+
+    private static void testSecurityHandlersFailClosed() {
+        check("executePendingAction(null) handled cleanly",
+                "No pending action provided.", SecurityHandlers.executePendingAction(null));
+
+        SecurityGuard.PendingAction unknown = new SecurityGuard.PendingAction(
+                "tok-unk", "unknown_malicious_type", "calc.exe",
+                "bad", SecurityGuard.RiskLevel.HIGH_DESTRUCTIVE, "sess-unk");
+        String refused = SecurityHandlers.executePendingAction(unknown);
+        check("Unknown pending action type fails closed", true, refused.startsWith("Refused:"));
+
+        String quoted = chatbot.system.ShellRunner.psQuote("C:\\foo'; calc.exe; 'bar");
+        check("ShellRunner.psQuote doubles embedded quotes", "'C:\\foo''; calc.exe; ''bar'", quoted);
     }
 
     private static void testPinLogPrivacy(java.nio.file.Path tempDir) {

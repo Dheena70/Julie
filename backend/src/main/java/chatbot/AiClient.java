@@ -331,18 +331,13 @@ public class AiClient {
             String toolId = extractJsonString(functionCall, "id");
             String argsJson = extractJsonObject(functionCall, "args");
 
-            System.out.println("[Agent] Calling tool: " + toolName + " with " + argsJson);
+            System.out.println("[Agent] Calling tool: " + toolName + " with "
+                    + chatbot.system.SecretFilter.mask(argsJson));
 
-            // Execute the tool
+            // Execute the tool through ToolRegistry.execute (audited, dry-run aware, masked)
             Map<String, String> args = parseSimpleArgs(argsJson);
-            Tool tool = ToolRegistry.getInstance().get(toolName);
-
-            String toolResult;
-            if (tool == null) {
-                toolResult = "ERROR: Unknown tool '" + toolName + "'";
-            } else {
-                toolResult = tool.run(args);
-            }
+            String toolResult = chatbot.system.SecretFilter.mask(
+                    ToolRegistry.getInstance().execute(toolName, args, null));
 
             System.out.println("[Agent] Tool result: " + toolResult);
 

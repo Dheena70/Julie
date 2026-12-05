@@ -41,8 +41,14 @@ export async function dispatchRealPhoneCall(
     process.env.TWILIO_PHONE_NUMBER ||
     "";
 
-  const rawNumber = (userPhoneNumber || process.env.USER_PHONE_NUMBER || "+910000000000").trim();
+  const rawNumber = (userPhoneNumber || process.env.USER_PHONE_NUMBER || "").trim();
   const cleanToNumber = rawNumber.replace(/\s+/g, "");
+  if (!cleanToNumber) {
+    return {
+      success: false,
+      message: "No destination phone number configured. Set USER_PHONE_NUMBER or configure it in Phone Settings.",
+    };
+  }
 
   // Generate fallback direct cellular and WhatsApp dial URLs
   const dialUrl = `tel:${cleanToNumber}`;

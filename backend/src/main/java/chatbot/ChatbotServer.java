@@ -53,14 +53,14 @@ public class ChatbotServer {
 
         HttpServer server;
         try {
-            server = HttpServer.create(new InetSocketAddress(port), 0);
+            server = HttpServer.create(new InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), port), 0);
         } catch (java.net.BindException e) {
             System.err.println("Port " + port + " in use! Terminating previous instance...");
             try {
                 ShellRunner.exec(List.of("cmd.exe", "/c",
                         "for /f \"tokens=5\" %a in ('netstat -aon ^| findstr \":" + port + "\" ^| findstr \"LISTENING\"') do taskkill /f /pid %a"), Duration.ofSeconds(3));
                 Thread.sleep(1200);
-                server = HttpServer.create(new InetSocketAddress(port), 0);
+                server = HttpServer.create(new InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), port), 0);
             } catch (Exception ex) {
                 System.err.println("Instance already running on port " + port + ". Exiting.");
                 System.exit(0);

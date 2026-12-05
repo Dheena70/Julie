@@ -23,12 +23,18 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public class TelegramBot {
 
+    private static volatile java.nio.file.Path ownerFile = java.nio.file.Path.of("telegram_owner.txt");
+
+    static void setOwnerFileForTest(java.nio.file.Path path) {
+        ownerFile = path != null ? path : java.nio.file.Path.of("telegram_owner.txt");
+    }
+
     public static long getOwnerChatId() {
         String env = System.getenv("TELEGRAM_OWNER_ID");
         if (env != null && !env.isBlank()) {
             try { return Long.parseLong(env.trim()); } catch (Exception ignored) {}
         }
-        java.nio.file.Path path = java.nio.file.Path.of("telegram_owner.txt");
+        java.nio.file.Path path = ownerFile;
         if (java.nio.file.Files.exists(path)) {
             try {
                 String line = java.nio.file.Files.readString(path).trim();
@@ -39,7 +45,8 @@ public class TelegramBot {
     }
 
     public static boolean isOwner(long chatId) {
-        return chatId == getOwnerChatId();
+        long owner = getOwnerChatId();
+        return owner > 0L && chatId == owner;
     }
 
     private static final String TELEGRAM_API = "https://api.telegram.org/bot";

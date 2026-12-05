@@ -1,130 +1,94 @@
-# JARVIS AI SYSTEM - ARCHITECTURE AND PROJECT GUIDE
+# JARVIS / Julie AI Assistant
 
-This document provides a complete breakdown of the JARVIS AI system architecture, directory structure, data storage, and configuration. Use this guide to explain the system to peers, technical reviewers, or interviewers.
+Local-first desktop voice and HUD assistant combining a Java HTTP/automation backend, a Next.js 3D orb web interface, and a Windows face/wake security sentinel.
 
----
+## Architecture
 
-## 1. Directory Structure Overview
+- **Backend (`backend/`)**: Pure Java 25 HTTP server bound to `127.0.0.1:5000` (`ChatbotServer`), intent classifier + `ChatEngine`, zero-trust confirmation gate (`SecurityGuard`), AES-GCM encrypted memory vault (`MemoryVault`), Telegram bot remote control (`TelegramBot`), and 35 OS/productivity tools (`ToolRegistry`).
+- **Frontend (`frontend/`)**: Next.js + TypeScript 3D orb HUD bound to `127.0.0.1:3030`, wake-word/voice interface, real-time streaming, and optional Tavily web search with untrusted-data prompt-injection isolation.
+- **Security Sentinel (`backend/voice/`)**: C# Windows monitor (`JarvisSecuritySentinel.exe`) paired with OpenCV YuNet/SFace owner face verification (`face_auth.py`).
 
-The entire project is consolidated in a single root directory: `JARVIS/`.
+## Prerequisites
 
-```
-JARVIS/
-|-- backend/                      Java AI Automation Core (Port 5000)
-|   |-- src/main/java/chatbot/    Java Source Code (Engine, Tools, Security, Voice)
-|   |   |-- ChatbotServer.java    HTTP Microserver handling REST API endpoints
-|   |   |-- ChatEngine.java       Core NLP intent parser, workflow orchestrator
-|   |   |-- AiClient.java         Gemini 2.5 Flash / Pro reasoning engine integration
-|   |   |-- ToolRegistry.java     Registry of 34+ OS and system control tools
-|   |   |-- SystemController.java Direct Windows API and PowerShell execution bridge
-|   |   |-- SecurityGuard.java    Permission gatekeeper, token-based approval
-|   |   |-- EmergencyManager.java WhatsApp SOS and emergency broadcast coordinator
-|   |   |-- MemoryVault.java      Encrypted long-term persistent memory
-|   |   |-- VoiceManager.java     Low-latency SAPI5 voice engine and process killer
-|   |   |-- ContactBook.java      Contact resolution and search engine
-|   |   |-- ReminderManager.java  Autonomous scheduled alerts and tasks
-|   |   +-- TelegramBot.java      Telegram Bot API remote bridge
-|   |-- data/                     Local Database and Flat-File Storage
-|   |   |-- emergency_contacts.json Family emergency numbers and WhatsApp aliases
-|   |   |-- all_contacts.json     Full indexed phonebook directory
-|   |   |-- chat_log.csv          Persistent conversation audit log
-|   |   +-- intents.csv           Pattern-matching classification training data
-|   |-- out/                      Compiled Java Bytecode (.class files)
-|   |-- voice/                    Windows Speech Synthesis scripts
-|   |-- logs/                     Backend operational and diagnostic logs
-|   |-- gemini_key.txt            Google Gemini API Key
-|   |-- telegram_token.txt        Telegram Bot Token
-|   |-- jarvis_vault.enc          AES-256-GCM Encrypted Long-Term Memory
-|   +-- run.bat                   Standalone Java Backend runner
-|
-|-- frontend/                     Next.js 16 Cyber HUD Interface (Port 3030)
-|   |-- app/                      Next.js App Router
-|   |   |-- page.tsx              Main HUD Dashboard layout
-|   |   |-- layout.tsx            Root React layout and cyber theme provider
-|   |   +-- api/                  Frontend API Routes & Proxies
-|   |       |-- chat/route.ts     Orchestrator connecting UI to Java backend & Gemini
-|   |       |-- tts/route.ts      High-speed Speech Synthesis streaming route
-|   |       +-- os/route.ts       Hardware status, volume, and battery bridge
-|   |-- components/               React 19 & Three.js UI Components
-|   |   |-- JarvisOrb.tsx         Interactive 3D glowing Voice Orb with audio reactive visualizer
-|   |   |-- ArcReactor.tsx        Iron Man themed HUD power display
-|   |   |-- ChatFeed.tsx          Real-time conversation history feed
-|   |   +-- SystemMetrics.tsx     CPU, RAM, Battery, and Network live gauges
-|   |-- public/                   Static assets, sound effects, generated media
-|   |-- scripts/                  Background automation and speech sentinels
-|   |   +-- jarvis_windows_sentinel.ps1 Continuous acoustic wake word detector
-|   |-- .env.local                Frontend API keys and runtime tokens
-|   |-- package.json              Node dependencies (Next.js 16, React 19, Three.js)
-|   +-- tsconfig.json             TypeScript compiler configuration
-|
-|-- start_jarvis.bat              ONE-CLICK Unified Launcher (Starts Backend + Frontend + HUD)
-|-- stop_jarvis.bat               ONE-CLICK Clean Shutdown Script
-+-- README.md                     This documentation guide
+- **Java 25 SDK** (`javac`, `java`)
+- **Node.js 20+** and **npm**
+- **Python 3.11+** (optional, for webcam owner face recognition with `opencv-python` and `numpy`)
+- **.NET Framework 4 `csc.exe`** (Windows, for recompiling `JarvisSecuritySentinel.cs`)
+
+## Setup & Configuration
+
+All API keys, tokens, and personal phone numbers live in git-ignored files. Copy the templates and fill in your own values:
+
+### 1. Backend Credentials (`backend/`)
+
+- Copy `backend/gemini_key.txt.example` -> `backend/gemini_key.txt` and paste your Gemini API key.
+- Copy `backend/telegram_token.txt.example` -> `backend/telegram_token.txt` and paste your Telegram bot token (if using Telegram control).
+- Copy `backend/telegram_owner.txt.example` -> `backend/telegram_owner.txt` and put your numeric Telegram chat ID.
+
+### 2. Frontend Environment (`frontend/`)
+
+- Copy `frontend/.env.example` -> `frontend/.env.local` and set:
+  - `GEMINI_API_KEY`
+  - `TAVILY_API_KEY` (optional, for live web search)
+  - `USER_PHONE_NUMBER` (your E.164 cellular/WhatsApp fallback number, e.g. `+1...` or `+91...`)
+
+### 3. Face Recognition Enrollment (Optional, Windows)
+
+1. Install Python dependencies: `pip install opencv-python numpy`
+2. Place YuNet and SFace ONNX models in `backend/voice/models/` (`face_detection_yunet_2023mar.onnx` and `face_recognition_sface_2021dec.onnx`).
+3. Enroll owner face photos with:
+   ```powershell
+   python backend/voice/face_auth.py enroll <photo1.jpg> <photo2.jpg>
+   ```
+   Embeddings are saved locally to git-ignored `backend/data/private/owner_face_embeddings.json`.
+
+## Build & Run
+
+### 1. Compile & Run Backend
+
+```powershell
+cd backend
+New-Item -ItemType Directory -Force -Path out | Out-Null
+$sources = Get-ChildItem -Path src\main\java -Recurse -Filter *.java | ForEach-Object { $_.FullName }
+javac -encoding UTF-8 -cp "lib/*" -d out $sources
+java -cp "out;lib/*;src/main/resources" chatbot.ChatbotServer
 ```
 
----
+### 2. Run Frontend HUD
 
-## 2. Quick Answers to Common Questions
+```powershell
+cd frontend
+npm install
+npm run dev
+```
 
-### Q1: Where is the Frontend?
-- **Location:** `JARVIS/frontend/`
-- **Framework:** Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS, Three.js.
-- **Port:** Runs locally at `http://localhost:3030`.
-- **Purpose:** Renders the 3D Iron Man cyber HUD, handles microphone voice input, speech synthesis audio playback, dual-stream executive brief output, and reactive audio visualizer.
+Open `http://localhost:3030` in your browser.
 
-### Q2: Where is the Backend?
-- **Location:** `JARVIS/backend/`
-- **Language / Runtime:** Java 25 Hotspot (built on lightweight zero-dependency `com.sun.net.httpserver`).
-- **Port:** Runs locally at `http://127.0.0.1:5000`.
-- **Purpose:** Acts as the primary OS Automation Agent. Hosts 34+ native tools including volume control, media control, app launcher, window management, WiFi scanner, battery metrics, WhatsApp automation, and security sandboxing.
+### 3. Recompile & Launch Security Sentinel (Optional, Windows)
 
-### Q3: Where is the Database / Storage?
-- **Location:** `JARVIS/backend/data/`
-- **Format:**
-  - `emergency_contacts.json`: Strict family contact list for emergency SOS.
-  - `all_contacts.json`: Synced phonebook contacts for WhatsApp messaging.
-  - `chat_log.csv`: Complete timestamped record of user commands and assistant responses.
-  - `jarvis_vault.enc`: Hardware-bound AES-256-GCM encrypted key-value store for private user memories and preferences.
+```powershell
+C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /optimize /out:backend\voice\JarvisSecuritySentinel.exe /reference:System.Drawing.dll,System.Windows.Forms.dll backend\voice\JarvisSecuritySentinel.cs
+```
 
-### Q4: Where are the API Keys Stored?
-- **Backend Keys:**
-  - `JARVIS/backend/gemini_key.txt`: Google Gemini API Key used by Java backend.
-  - `JARVIS/backend/telegram_token.txt`: Telegram Bot Token for mobile remote control.
-- **Frontend Keys:**
-  - `JARVIS/frontend/.env.local`: Contains `GEMINI_API_KEY`, `TAVILY_API_KEY`, and bridge tokens.
+## Automated Verification
 
-### Q5: How do the Frontend and Backend communicate?
-- The Next.js frontend calls the Java backend via HTTP REST endpoints at `http://127.0.0.1:5000/api/chat`.
-- The frontend sends user queries, receives structured JSON containing agent thought, execution tool outputs, speech text, and displays the response in the HUD.
+Run the full Java test suite (unit, security, architecture, golden behavior, and differential oracle checks) and TypeScript type-check:
 
-### Q6: How do I start the entire system?
-- Simply double-click `start_jarvis.bat` in the root `JARVIS/` directory.
-- This script automatically:
-  1. Starts the Java backend on port 5000 if not already running.
-  2. Starts the Next.js frontend on port 3030 if not already running.
-  3. Activates the background acoustic wake-word listener (`"Jarvis"`).
-  4. Automatically opens the HUD in Google Chrome application mode (`http://localhost:3030`).
+```powershell
+cd backend
+$main = Get-ChildItem -Path src\main\java -Recurse -Filter *.java | ForEach-Object { $_.FullName }
+$test = Get-ChildItem -Path src\test\java -Recurse -Filter *.java | ForEach-Object { $_.FullName }
+javac -encoding UTF-8 -cp "lib/*" -d out ($main + $test)
+java "-Djarvis.test=true" -cp "out;lib/*;src\test\resources" chatbot.AllTestsRunner
 
-### Q7: How do I stop the system?
-- Double-click `stop_jarvis.bat`.
-- It cleanly releases port 5000, port 3030, and terminates background speech sentinels.
+cd ..\frontend
+npm run build
+```
 
----
+## Security Controls
 
-## 3. Key Capabilities
-
-1. **Continuous Voice & Interruption:**
-   - Always-on background wake-word detection for "Jarvis".
-   - Instant barge-in / speech kill switch via Escape key, orb click, or natural stop words ("stop", "quiet", "pesatha").
-   - Follow-up listening window allowing continuous multi-turn dialogue without re-saying the wake word.
-
-2. **Dual-Stream Response Architecture:**
-   - Spoken Response: Delivers a brief, natural, high-level summary to the user's ears.
-   - Screen HUD: Displays full Markdown, code snippets, links, and detailed system telemetry.
-
-3. **Autonomous OS Control (34+ Tools):**
-   - Media playback, volume adjustments, battery checks, application launches, process inspections, file operations, web searches, and emergency WhatsApp messaging.
-
-4. **Security & Sandboxing:**
-   - Multi-tier risk gating with token-based authorization for sensitive OS modifications.
-   - Machine-bound AES-256-GCM vault protecting private data.
+- **Zero-Trust Execution (`SecurityGuard`)**: Destructive filesystem actions, unknown/mutating PowerShell, system power actions, closing all apps, workstation lock, and WhatsApp dispatches require explicit single-use confirmation tokens (`approve <token>`), bound to session ID and expiry.
+- **Secret & PII Redaction (`SecretFilter`)**: API keys, passwords, cards, PINs, and raw secrets are masked before audit logging (`SecurityGuard`), `ToolRegistry` results, `MemoryHandler` responses, and Gemini function responses.
+- **Prompt-Injection Defense**: Live Tavily web search snippets are wrapped in `<untrusted_web_search_data>` with bracket action tags (`[ACTION:...]`) sanitized before prompt assembly.
+- **Loopback Isolation (`LocalOnlyFilter`)**: Backend binds to `127.0.0.1:5000`, Next.js binds to `127.0.0.1:3030`, and local API routes enforce `Host`, `Origin`, and `Sec-Fetch-Site` validation plus path-containment checks.
+- **Dry-Run Mode**: Start the JVM with `-Djarvis.dryRun=true` (or call `ToolRegistry.getInstance().setDryRun(true)`) to log and inspect tool invocations without executing OS mutations.

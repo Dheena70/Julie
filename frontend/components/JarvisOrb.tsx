@@ -474,7 +474,7 @@ export default function JarvisOrb() {
         if (saved && saved !== "+91" && saved.length > 6) return saved;
       } catch {}
     }
-    return "+910000000000";
+    return "";
   });
   const [twilioSid, setTwilioSid] = useState<string>(() => {
     if (typeof window !== "undefined") {
@@ -3757,62 +3757,7 @@ export default function JarvisOrb() {
         }
       }
 
-      // =====================================================
-      //  AUTONOMOUS CODE RUNNER & TERMINAL EXEC
-      // =====================================================
-      const isRunCodeCmd =
-        lower.startsWith("run python:") ||
-        lower.startsWith("run code:") ||
-        lower.startsWith("exec:") ||
-        lower.startsWith("run powershell:") ||
-        lower.startsWith("run node:") ||
-        lower.startsWith("run js:") ||
-        lower.startsWith("execute script:");
-
-      if (isRunCodeCmd) {
-        let lang = "python";
-        let codeSnippet = "";
-
-        if (lower.startsWith("run python:")) {
-          lang = "python";
-          codeSnippet = question.slice("run python:".length).trim();
-        } else if (lower.startsWith("run node:") || lower.startsWith("run js:")) {
-          lang = "javascript";
-          codeSnippet = question.replace(/^run (?:node|js):/i, "").trim();
-        } else if (lower.startsWith("run powershell:")) {
-          lang = "powershell";
-          codeSnippet = question.slice("run powershell:".length).trim();
-        } else {
-          codeSnippet = question.replace(/^(?:run code:|exec:|execute script:)/i, "").trim();
-          if (codeSnippet.startsWith("python ")) {
-            lang = "python";
-            codeSnippet = codeSnippet.slice(7).trim();
-          }
-        }
-
-        const runResult = await callOsAgent("run_code", { language: lang, code: codeSnippet });
-        let reply = "";
-        if (runResult && runResult.success) {
-          const out = runResult.stdout ? `\n\n\`\`\`\n${runResult.stdout}\n\`\`\`` : " (No standard output)";
-          reply = ` AUTONOMOUS CODE EXECUTION COMPLETE (${runResult.durationMs}ms):\n${out}`;
-        } else {
-          const errDetail = runResult?.stderr || runResult?.error || "Unknown execution error";
-          reply = `️ CODE EXECUTION FAILED:\n\n\`\`\`\n${errDetail}\n\`\`\``;
-        }
-
-        const botReply: ChatMessage = {
-          id: "bot-" + Date.now(),
-          sender: "bot",
-          text: reply,
-          actionExecuted: `CODE EXEC: ${lang.toUpperCase()}`,
-          time: timeNow,
-        };
-        setChatMessages((prev) => [...prev, userMsg, botReply]);
-        speakText(
-          runResult?.success ? "Script execution completed successfully, Sir." : "Execution error encountered, Sir."
-        );
-        return;
-      }
+      // Direct unauthenticated code execution in browser HUD removed; routed through guarded backend.
 
       // =====================================================
       //  SMART HOME & AMBIENT IOT CONTROLLER (FEATURE 6)
@@ -4248,7 +4193,17 @@ export default function JarvisOrb() {
         lower.includes("mobile ku call") ||
         lower.includes("phone ku call")
       ) {
-        const phoneToCall = userRealPhone || "+910000000000";
+        const phoneToCall = (userRealPhone || "").trim();
+        if (!phoneToCall) {
+          const reply = "Boss, phone number set pannala. Phone Settings la unga number enter pannunga.";
+          setChatMessages((prev) => [
+            ...prev,
+            userMsg,
+            { id: "bot-" + Date.now(), sender: "bot", text: reply, actionExecuted: "CELLULAR CALL: UNCONFIGURED", time: timeNow },
+          ]);
+          speakText("Phone number set pannala Boss.");
+          return;
+        }
         void triggerRealPhoneCall("Boss, this is Julie. Real cellular satellite link active to your smartphone.", phoneToCall);
         const reply = `Saringa Boss! Unga mobile (${phoneToCall}) ku real call dispatch panniten. Cellular uplink connect aagudhu!`;
         const botReply: ChatMessage = {
@@ -4263,103 +4218,7 @@ export default function JarvisOrb() {
         return;
       }
 
-      // =====================================================
-      // WINDOWS PC SHUTDOWN & ABORT PROTOCOLS
-      // =====================================================
-      if (
-        lower.includes("shutdown") ||
-        lower.includes("turn off pc") ||
-        lower.includes("turn off system") ||
-        lower.includes("system shutdown") ||
-        lower.includes("pc shutdown") ||
-        lower.includes("power off") ||
-        lower.includes("system off") ||
-        lower.includes("pc off") ||
-        lower.includes("system close pannu") ||
-        lower.includes("pc close pannu")
-      ) {
-        void callOsAgent("shutdown_pc", { delay: 5 });
-        const reply = "Saringa Boss! Unga command accept aachu. 5 seconds la Windows PC shutdown aagidum. Good night Boss!";
-        const botReply: ChatMessage = {
-          id: "bot-" + Date.now(),
-          sender: "bot",
-          text: reply,
-          actionExecuted: "SYSTEM SHUTDOWN: 5s DELAY",
-          time: timeNow,
-        };
-        setChatMessages((prev) => [...prev, userMsg, botReply]);
-        speakText("Saringa Boss, 5 seconds la system shutdown aagudhu. Good night Boss!");
-        return;
-      }
-
-      if (
-        lower.includes("cancel shutdown") ||
-        lower.includes("stop shutdown") ||
-        lower.includes("abort shutdown")
-      ) {
-        void callOsAgent("cancel_shutdown", {});
-        const reply = "Saringa Boss! Shutdown abort panniyachu. Workstation continue aagudhu.";
-        const botReply: ChatMessage = {
-          id: "bot-" + Date.now(),
-          sender: "bot",
-          text: reply,
-          actionExecuted: "SHUTDOWN ABORTED",
-          time: timeNow,
-        };
-        setChatMessages((prev) => [...prev, userMsg, botReply]);
-        speakText("Shutdown abort panniyachu Boss.");
-        return;
-      }
-
-      // =====================================================
-      // WHATSAPP & DIRECT MESSAGING PROTOCOL
-      // =====================================================
-      if (
-        lower.includes("message anupu") ||
-        lower.includes("msg anupu") ||
-        lower.includes("message send") ||
-        lower.includes("msg send") ||
-        lower.includes("send message") ||
-        lower.includes("send msg") ||
-        lower.includes("whatsapp la msg") ||
-        lower.includes("whatsapp message") ||
-        lower.includes("whatsapp msg anupu")
-      ) {
-        let recipient = "Boss";
-        let targetPhone = userRealPhone || "+910000000000";
-
-        if (lower.includes("dinesh") || lower.includes("annan")) {
-          recipient = "Brother (Dinesh)";
-          targetPhone = "+910000000000";
-        } else if (lower.includes("dad") || lower.includes("appa") || lower.includes("rajaram")) {
-          recipient = "Dad (Rajaram)";
-          targetPhone = "+910000000000";
-        } else if (lower.includes("vinith")) {
-          recipient = "Brother (Vinith Kumar)";
-          targetPhone = "+910000000000";
-        } else if (lower.includes("aravind")) {
-          recipient = "Brother (Aravind)";
-          targetPhone = "+910000000000";
-        } else if (lower.includes("gayathri") || lower.includes("manni")) {
-          recipient = "Sister-in-law (Gayathri)";
-          targetPhone = "+910000000000";
-        }
-
-        const msgContent = "Vanakkam, Julie AI message dispatch from Boss.";
-        void callOsAgent("send_whatsapp", { phone: targetPhone, message: msgContent });
-
-        const reply = `Saringa Boss! ${recipient} (${targetPhone}) ku WhatsApp message ready panni dispatch panniten!`;
-        const botReply: ChatMessage = {
-          id: "bot-" + Date.now(),
-          sender: "bot",
-          text: reply,
-          actionExecuted: `WHATSAPP: DISPATCHED TO ${recipient.toUpperCase()}`,
-          time: timeNow,
-        };
-        setChatMessages((prev) => [...prev, userMsg, botReply]);
-        speakText(`${recipient} ku WhatsApp message send panniten Boss.`);
-        return;
-      }
+      // Shutdown and WhatsApp messaging route through guarded Java backend (/api/chat -> ChatEngine + ContactBook + SecurityGuard)
 
       // =====================================================
       // 5. SCREEN VISION (VIDEO 2: "Jarvis, what do you see?")

@@ -64,7 +64,8 @@ public class AllTestsRunner {
             "chatbot.HandlerOrderTest",
             "chatbot.ChatEngineDifferentialTest",
             "chatbot.GoldenExtraTest",
-            "chatbot.TelegramEmergencyNotifierTest"
+            "chatbot.TelegramEmergencyNotifierTest",
+            "chatbot.ToolRegistryTest"
         };
 
         System.out.println("Executing automated test suites...\n");

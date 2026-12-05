@@ -13,6 +13,67 @@ public class ToolRegistry {
 
     private static final ToolRegistry INSTANCE = new ToolRegistry();
     private final Map<String, Tool> tools = new HashMap<>();
+    private volatile boolean dryRun = Boolean.getBoolean("jarvis.dryRun");
+    private static final ThreadLocal<String> ACTIVE_SESSION_ID = new ThreadLocal<>();
+
+    public void setDryRun(boolean dryRun) {
+        this.dryRun = dryRun;
+    }
+
+    public boolean isDryRun() {
+        return dryRun;
+    }
+
+    protected static SecurityGuard.SecurityAssessment assessWithSession(String actionType, String param) {
+        return SecurityGuard.getInstance().assessAction(actionType, param, ACTIVE_SESSION_ID.get());
+    }
+
+    public String execute(String toolName, Map<String, String> args, String sessionId) {
+        Tool tool = get(toolName);
+        String maskedArgs = formatMaskedArgs(args);
+        if (tool == null) {
+            SecurityGuard.getInstance().logAudit(
+                    "TOOL_CALL_UNKNOWN tool=" + toolName + " session=" + sessionId + " args=" + maskedArgs);
+            return "ERROR: Unknown tool '" + toolName + "'";
+        }
+        if (dryRun) {
+            SecurityGuard.getInstance().logAudit(
+                    "TOOL_CALL_DRY_RUN tool=" + tool.name + " session=" + sessionId + " args=" + maskedArgs);
+            return "[DRY RUN] Would execute tool '" + tool.name + "' with args " + maskedArgs;
+        }
+        ACTIVE_SESSION_ID.set(sessionId);
+        try {
+            String rawResult = tool.run(args != null ? args : Map.of());
+            String maskedResult = chatbot.system.SecretFilter.mask(rawResult != null ? rawResult : "");
+            String summary = maskedResult.length() > 200 ? maskedResult.substring(0, 200) + "..." : maskedResult;
+            SecurityGuard.getInstance().logAudit(
+                    "TOOL_CALL tool=" + tool.name + " session=" + sessionId
+                            + " args=" + maskedArgs + " result=" + summary.replace('\n', ' ').replace('\r', ' '));
+            return maskedResult;
+        } finally {
+            ACTIVE_SESSION_ID.remove();
+        }
+    }
+
+    private static String formatMaskedArgs(Map<String, String> args) {
+        if (args == null || args.isEmpty()) return "{}";
+        StringBuilder sb = new StringBuilder("{");
+        boolean first = true;
+        for (Map.Entry<String, String> e : args.entrySet()) {
+            if (!first) sb.append(", ");
+            first = false;
+            String k = String.valueOf(e.getKey());
+            String v = e.getValue() == null ? "" : e.getValue();
+            if ("target".equalsIgnoreCase(k) || "phone".equalsIgnoreCase(k) || "recipient".equalsIgnoreCase(k)) {
+                String digits = v.replaceAll("[^0-9]", "");
+                v = digits.length() >= 7 ? ContactBook.maskPhone(v) : chatbot.system.SecretFilter.mask(v);
+            } else {
+                v = chatbot.system.SecretFilter.mask(v);
+            }
+            sb.append(k).append("=").append(v);
+        }
+        return sb.append("}").toString();
+    }
 
     private ToolRegistry() {
         registerDefaultTools();
@@ -79,7 +140,7 @@ public class ToolRegistry {
             args -> {
                 String app = args.getOrDefault("app_name", "");
                 SecurityGuard.SecurityAssessment assessment =
-                        SecurityGuard.getInstance().assessAction("close_app", app);
+                        assessWithSession("close_app", app);
                 if (!assessment.allowedImmediately) {
                     return "[SECURITY ALERT] **[HUMAN-IN-THE-LOOP SECURITY ALERT]**\n"
                          + "Jarvis Security Guard has sandboxed this action:\n"
@@ -103,7 +164,14 @@ public class ToolRegistry {
               "properties": {}
             }
             """,
-            args -> SystemController.closeAllApps()
+            args -> {
+                SecurityGuard.SecurityAssessment assessment = assessWithSession("close_all", "all");
+                if (!assessment.allowedImmediately) {
+                    return "[CONFIRMATION REQUIRED] Closing all applications requires approval ("
+                            + assessment.reason + "). Ask the user to approve action token: " + assessment.approvalToken;
+                }
+                return SystemController.closeAllApps();
+            }
         ));
 
         // 3. Take Screenshot
@@ -163,10 +231,24 @@ public class ToolRegistry {
               "required": ["target", "message"]
             }
             """,
-            args -> SystemController.sendWhatsApp(
-                args.getOrDefault("target", ""),
-                args.getOrDefault("message", "")
-            )
+            args -> {
+                String target = args.getOrDefault("target", "").trim();
+                String msg = args.getOrDefault("message", "").trim();
+                if (target.isEmpty() || msg.isEmpty()) {
+                    return "ERROR: Both 'target' and 'message' are required to send a WhatsApp message.";
+                }
+                String digitsOnly = target.replaceAll("[^0-9]", "");
+                if (digitsOnly.length() >= 7 || target.matches(".*\\d{3,}.*")) {
+                    return "REFUSED: Raw phone numbers cannot be messaged directly. Save or use a known contact name from ContactBook or EmergencyManager.";
+                }
+                SecurityGuard.SecurityAssessment assessment =
+                        assessWithSession("send_whatsapp", target + "|" + msg);
+                if (!assessment.allowedImmediately) {
+                    return "[CONFIRMATION REQUIRED] Sending WhatsApp message to '" + target + "' requires user approval ("
+                            + assessment.reason + "). Ask the user to approve action token: " + assessment.approvalToken;
+                }
+                return SystemController.sendWhatsApp(target, msg);
+            }
         ));
 
         // 6. Play YouTube
@@ -262,7 +344,7 @@ public class ToolRegistry {
 
                 // Ask SecurityGuard to assess the risk
                 SecurityGuard.SecurityAssessment assessment =
-                        SecurityGuard.getInstance().assessAction("powershell", command);
+                        assessWithSession("powershell", command);
 
                 if (!assessment.allowedImmediately) {
                     // Return the same style of message your old system used
@@ -300,10 +382,20 @@ public class ToolRegistry {
               "required": ["type", "state"]
             }
             """,
-            args -> SystemController.toggleRadio(
-                args.getOrDefault("type", "wifi"),
-                args.getOrDefault("state", "on")
-            )
+            args -> {
+                String radioType = args.getOrDefault("type", "wifi").trim().toLowerCase();
+                String state = args.getOrDefault("state", "on").trim().toLowerCase();
+                if (!"wifi".equals(radioType) && !"bluetooth".equals(radioType) && !"airplane".equals(radioType)) {
+                    return "REFUSED: Unsupported radio type '" + radioType + "'.";
+                }
+                SecurityGuard.SecurityAssessment assessment =
+                        assessWithSession("toggle_" + radioType, state);
+                if (!assessment.allowedImmediately) {
+                    return "[CONFIRMATION REQUIRED] Toggling " + radioType + " requires approval ("
+                            + assessment.reason + "). Ask the user to approve action token: " + assessment.approvalToken;
+                }
+                return SystemController.toggleRadio(radioType, state);
+            }
         ));
 
         // 11. Toggle Dark Mode
@@ -335,7 +427,15 @@ public class ToolRegistry {
               "properties": {}
             }
             """,
-            args -> SystemController.lockWorkstation()
+            args -> {
+                SecurityGuard.SecurityAssessment assessment =
+                        assessWithSession("lock_workstation", "lock");
+                if (!assessment.allowedImmediately) {
+                    return "[CONFIRMATION REQUIRED] Locking workstation requires user approval ("
+                            + assessment.reason + "). Ask the user to approve action token: " + assessment.approvalToken;
+                }
+                return SystemController.lockWorkstation();
+            }
         ));
 
         // 13. Turn Off Screen
@@ -557,7 +657,7 @@ public class ToolRegistry {
             """,
             args -> {
                 String key = args.getOrDefault("key", "").trim();
-                String value = MemoryVault.getInstance().recall(key);
+                String value = chatbot.system.SecretFilter.mask(MemoryVault.getInstance().recall(key));
                 if (value == null) return "I don't have any memory stored under '" + key + "', Boss.";
                 return key + ": " + value;
             }
@@ -590,7 +690,10 @@ public class ToolRegistry {
             """
             { "type": "object", "properties": {} }
             """,
-            args -> SystemController.getClipboardText()
+            args -> {
+                String text = SystemController.getClipboardText();
+                return chatbot.system.SecretFilter.mask(text);
+            }
         ));
 
         // 27. Smart Context

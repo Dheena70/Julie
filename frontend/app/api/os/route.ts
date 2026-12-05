@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import os from "os";
-import { exec } from "child_process";
+import { exec, execFile } from "child_process";
 import fs from "fs";
 import path from "path";
 import util from "util";
@@ -11,6 +11,42 @@ import { WORKSPACE_PRESETS } from "@/lib/workspaceOrchestrator";
 import { generateAutonomousVideoIdeasPdf } from "@/lib/documentAgent";
 
 const execPromise = util.promisify(exec);
+const execFilePromise = util.promisify(execFile);
+
+const BLOCKED_SHELL_BINARIES = new Set([
+  "cmd",
+  "cmd.exe",
+  "powershell",
+  "powershell.exe",
+  "pwsh",
+  "pwsh.exe",
+  "wscript",
+  "wscript.exe",
+  "cscript",
+  "cscript.exe",
+  "mshta",
+  "mshta.exe",
+  "rundll32",
+  "rundll32.exe",
+  "regsvr32",
+  "regsvr32.exe",
+  "certutil",
+  "certutil.exe",
+  "bitsadmin",
+  "bitsadmin.exe",
+]);
+
+function isAllowedLocalRequest(req: NextRequest): boolean {
+  const host = (req.headers.get("host") || "").trim().toLowerCase();
+  if (host && !/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)) {
+    return false;
+  }
+  const origin = req.headers.get("origin");
+  if (origin && !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin.trim())) {
+    return false;
+  }
+  return true;
+}
 
 const geminiApiKey = process.env.GEMINI_API_KEY;
 const ai = geminiApiKey ? new GoogleGenAI({ apiKey: geminiApiKey }) : null;
@@ -144,9 +180,16 @@ async function executeMediaControl(
 
   // 2. High-speed Windows Media Key simulation + Global WM_APPCOMMAND broadcast
   if (command === "pause" || command === "stop" || command === "wake_duck") {
-    try {
-      await execPromise(`powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\\Users\\ELCOT\\Desktop\\PENDING\\ultron\\scripts\\test_media_halt.ps1"`, { timeout: 2000 });
-    } catch {}
+    const haltScript = path.resolve(process.cwd(), "..", "scripts", "test_media_halt.ps1");
+    if (fs.existsSync(haltScript)) {
+      try {
+        await execFilePromise(
+          "powershell.exe",
+          ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", haltScript],
+          { timeout: 2000 }
+        );
+      } catch {}
+    }
   }
 
   let scriptBody = `Set w = CreateObject("WScript.Shell")\r\n`;
@@ -241,7 +284,10 @@ function getSystemTelemetry() {
   };
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  if (!isAllowedLocalRequest(req)) {
+    return NextResponse.json({ success: false, error: "Forbidden: local requests only." }, { status: 403 });
+  }
   try {
     const telemetry = getSystemTelemetry();
     return NextResponse.json({ success: true, telemetry, wakeTimestamp: latestWakeTimestamp });
@@ -252,6 +298,9 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  if (!isAllowedLocalRequest(req)) {
+    return NextResponse.json({ success: false, error: "Forbidden: local requests only." }, { status: 403 });
+  }
   try {
     const body = await req.json();
     const action = body.action || "telemetry";
@@ -274,9 +323,8 @@ export async function POST(req: NextRequest) {
       const target = WINDOWS_APPS[appKey];
 
       if (!target) {
-        // Fallback: check if safe alphanumeric app name
-        if (/^[a-zA-Z0-9_\-.: ]+$/.test(appKey)) {
-          await execPromise(`powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Start-Process '${appKey}'"`);
+        if (/^[a-zA-Z0-9_\-]+$/.test(appKey) && !BLOCKED_SHELL_BINARIES.has(appKey)) {
+          await execFilePromise("powershell.exe", ["-NoProfile", "-Command", "Start-Process", appKey]);
           return NextResponse.json({
             success: true,
             message: `Initiated process launch for '${appKey}', Sir.`,
@@ -289,13 +337,11 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      // Execute Windows process launch via PowerShell Start-Process (reliable interactive desktop spawn)
       if (target.startsWith("http://") || target.startsWith("https://")) {
-        await execPromise(`powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Start-Process '${target.replace(/'/g, "''")}'"`);
-      } else if (target.endsWith(":")) {
-        await execPromise(`powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Start-Process '${target}'"`);
+        const parsed = new URL(target);
+        await execFilePromise("powershell.exe", ["-NoProfile", "-Command", "Start-Process", parsed.toString()]);
       } else {
-        await execPromise(`powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Start-Process '${target}'"`);
+        await execFilePromise("powershell.exe", ["-NoProfile", "-Command", "Start-Process", target]);
       }
 
       return NextResponse.json({
@@ -306,20 +352,20 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // 2B. WINDOWS PC SHUTDOWN & ABORT
+    // 2B. WINDOWS PC SHUTDOWN & ABORT (shutdown disabled here; use guarded backend confirmation flow)
     if (action === "shutdown_pc" || action === "shutdown") {
-      const delay = typeof body.delay === "number" ? body.delay : 5;
-      await execPromise(`shutdown.exe /s /t ${delay} /c "ULTRON: Workstation shutdown requested by Boss"`);
-      return NextResponse.json({
-        success: true,
-        message: `System shutdown initiated. Powering off in ${delay} seconds, Boss.`,
-        delay,
-      });
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Direct shutdown via /api/os is disabled. Use the guarded backend confirmation flow.",
+        },
+        { status: 403 }
+      );
     }
 
     if (action === "cancel_shutdown" || action === "abort_shutdown") {
       try {
-        await execPromise(`shutdown.exe /a`);
+        await execFilePromise("shutdown.exe", ["/a"]);
       } catch {}
       return NextResponse.json({
         success: true,
@@ -329,18 +375,22 @@ export async function POST(req: NextRequest) {
 
     // 2C. WHATSAPP & SMS MESSAGING DISPATCH
     if (action === "send_whatsapp" || action === "send_message") {
-      const rawPhone = (body.phone || process.env.USER_PHONE_NUMBER || "+910000000000").toString().trim();
+      const rawPhone = (body.phone || process.env.USER_PHONE_NUMBER || "").toString().trim();
       const cleanPhone = rawPhone.replace(/\D/g, "");
+      if (cleanPhone.length < 10) {
+        return NextResponse.json(
+          { success: false, error: "Valid recipient phone number or USER_PHONE_NUMBER env var is required." },
+          { status: 400 }
+        );
+      }
       const msgText = (body.message || "Hi Boss, Ultron AI message dispatch.").toString().trim();
       const encodedMsg = encodeURIComponent(msgText);
       const waUrl = `https://api.whatsapp.com/send?phone=${cleanPhone}&text=${encodedMsg}`;
 
-      // Open WhatsApp web or desktop protocol
-      await execPromise(`cmd.exe /c start "" "${waUrl}"`);
+      await execFilePromise("powershell.exe", ["-NoProfile", "-Command", "Start-Process", waUrl]);
       return NextResponse.json({
         success: true,
-        message: `WhatsApp message dispatched for +${cleanPhone}, Boss.`,
-        phone: cleanPhone,
+        message: "WhatsApp message dispatched, Boss.",
         url: waUrl,
       });
     }
@@ -349,7 +399,7 @@ export async function POST(req: NextRequest) {
     if (action === "browse" || action === "open_url") {
       const mode = body.mode || (body.url ? "url" : "search");
       const query = (body.query || "").trim();
-      let targetUrl = body.url || "";
+      let targetUrl = (body.url || "").toString().trim();
 
       if (mode === "youtube" || body.service === "youtube") {
         const cleanQuery = query.replace(/youtube/gi, "").replace(/play/gi, "").trim();
@@ -363,12 +413,25 @@ export async function POST(req: NextRequest) {
         targetUrl = `https://${targetUrl}`;
       }
 
-      await execPromise(`powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Start-Process '${targetUrl.replace(/'/g, "''")}'"`);
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(targetUrl);
+      } catch {
+        return NextResponse.json({ success: false, error: "Invalid URL provided." }, { status: 400 });
+      }
+      if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+        return NextResponse.json(
+          { success: false, error: `Disallowed URL protocol '${parsedUrl.protocol}'` },
+          { status: 400 }
+        );
+      }
+
+      await execFilePromise("powershell.exe", ["-NoProfile", "-Command", "Start-Process", parsedUrl.toString()]);
 
       return NextResponse.json({
         success: true,
-        message: `Autonomous browser agent opened ${targetUrl}, Sir.`,
-        url: targetUrl,
+        message: `Autonomous browser agent opened ${parsedUrl.toString()}, Sir.`,
+        url: parsedUrl.toString(),
         mode,
       });
     }
@@ -463,93 +526,51 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(result);
     }
 
-    // 7. AUTONOMOUS CODE RUNNER & TERMINAL EXEC
+    // 7. AUTONOMOUS CODE RUNNER & TERMINAL EXEC (Disabled: unguarded arbitrary execution)
     if (action === "run_code") {
-      const language = (body.language || "python").toLowerCase().trim();
-      const code = (body.code || "").trim();
-
-      if (!code) {
-        return NextResponse.json({ success: false, error: "No code provided for execution." }, { status: 400 });
-      }
-
-      const ext =
-        language === "python" || language === "py"
-          ? "py"
-          : language === "javascript" || language === "js" || language === "node"
-          ? "js"
-          : language === "powershell" || language === "ps1"
-          ? "ps1"
-          : "bat";
-
-      const tmpScript = path.join(os.tmpdir(), `ultron_exec_${Date.now()}.${ext}`);
-      await fs.promises.writeFile(tmpScript, code, "utf8");
-
-      let execCmd = "";
-      if (ext === "py") execCmd = `python "${tmpScript}"`;
-      else if (ext === "js") execCmd = `node "${tmpScript}"`;
-      else if (ext === "ps1") execCmd = `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${tmpScript}"`;
-      else execCmd = `cmd.exe /c "${tmpScript}"`;
-
-      const startTime = Date.now();
-      try {
-        const { stdout, stderr } = await execPromise(execCmd, { timeout: 12000 });
-        const durationMs = Date.now() - startTime;
-        return NextResponse.json({
-          success: true,
-          language,
-          stdout: stdout || "",
-          stderr: stderr || "",
-          durationMs,
-          message: `Code executed successfully in ${durationMs}ms, Sir.`,
-        });
-      } catch (err: unknown) {
-        const durationMs = Date.now() - startTime;
-        const errObj = err as { stdout?: string; stderr?: string; message?: string };
-        return NextResponse.json({
+      return NextResponse.json(
+        {
           success: false,
-          language,
-          stdout: errObj.stdout || "",
-          stderr: errObj.stderr || errObj.message || String(err),
-          durationMs,
-          error: "Execution encountered an error.",
-        });
-      } finally {
-        try {
-          if (fs.existsSync(tmpScript)) await fs.promises.unlink(tmpScript);
-        } catch {}
-      }
+          error: "Direct arbitrary code execution (run_code) is disabled for security.",
+        },
+        { status: 403 }
+      );
     }
 
     // 8. WORKSPACE ONE-CLICK MACRO ORCHESTRATOR
     if (action === "setup_workspace" || action === "workspace_macro") {
       const presetKey = (body.preset || "work").toLowerCase();
       const preset = WORKSPACE_PRESETS[presetKey] || WORKSPACE_PRESETS.work;
+      const repoRoot = path.resolve(process.cwd(), "..");
 
       const launched: string[] = [];
 
-      // 1. Launch browser tabs (Instagram, X, Gmail)
+      // 1. Launch browser tabs (validated https:// URLs only)
       for (const tabUrl of preset.browserTabs) {
         try {
-          await execPromise(`cmd.exe /c start "" "${tabUrl}"`);
-          launched.push(tabUrl);
+          const parsed = new URL(tabUrl);
+          if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+            await execFilePromise("powershell.exe", ["-NoProfile", "-Command", "Start-Process", parsed.toString()]);
+            launched.push(parsed.toString());
+          }
         } catch {}
       }
 
-      // 2. Launch File Explorer / Finder behind them
+      // 2. Launch File Explorer at repo root
       try {
-        await execPromise(`cmd.exe /c explorer.exe "C:\\Users\\ELCOT\\Desktop\\PENDING\\ultron"`);
+        await execFilePromise("explorer.exe", [repoRoot]);
         launched.push("File Explorer");
       } catch {}
 
-      // 3. Launch CapCut / Video Editor
+      // 3. Launch CapCut web editor
       try {
-        await execPromise(`cmd.exe /c start "" "capcut:" || start "" "https://www.capcut.com/editor"`);
+        await execFilePromise("powershell.exe", ["-NoProfile", "-Command", "Start-Process", "https://www.capcut.com/editor"]);
         launched.push("CapCut Workspace");
       } catch {}
 
-      // 4. Launch VS Code or focus audio
+      // 4. Launch VS Code in repo root
       try {
-        await execPromise(`cmd.exe /c code .`);
+        await execFilePromise("powershell.exe", ["-NoProfile", "-Command", "Start-Process", "code", "-ArgumentList", repoRoot]);
         launched.push("Visual Studio Code");
       } catch {}
 
@@ -733,9 +754,12 @@ Return only valid JSON.`;
       pendingSystemIncident = null;
 
       try {
-        await execPromise(
-          'powershell.exe -NoProfile -Command "Remove-Item -Path $env:TEMP\\* -Recurse -Force -ErrorAction SilentlyContinue; Remove-Item -Path .next\\cache -Recurse -Force -ErrorAction SilentlyContinue"'
-        );
+        const tmpEntries = await fs.promises.readdir(os.tmpdir());
+        for (const entry of tmpEntries) {
+          if (entry.startsWith("ultron_")) {
+            await fs.promises.rm(path.join(os.tmpdir(), entry), { recursive: true, force: true }).catch(() => {});
+          }
+        }
       } catch {}
 
       const healedEvent: HealedEvent = {

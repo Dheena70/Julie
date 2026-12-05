@@ -3,9 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "next dev --webpack -H 0.0.0.0 -p 3030",
+    "dev": "next dev --webpack -H 127.0.0.1 -p 3030",
     "build": "next build",
-    "start": "next start -H 0.0.0.0 -p 3030"
+    "start": "next start -H 127.0.0.1 -p 3030"
   },
   "dependencies": {
     "@google/genai": "^2.13.0",

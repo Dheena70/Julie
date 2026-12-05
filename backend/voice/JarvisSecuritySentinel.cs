@@ -45,7 +45,7 @@ namespace Jarvis
         private static readonly string authFlagFile = Path.Combine(tempDir, "authorized_access.flag");
         private static readonly string faceAuthScript = Path.Combine(baseBackendDir, "voice", "face_auth.py");
         private static readonly string embeddingsPath = Path.Combine(baseBackendDir, "data", "private", "owner_face_embeddings.json");
-        private static readonly string defaultOwnerChatId = "1234567890";
+        private static readonly string defaultOwnerChatId = ""; // Fail closed if telegram_owner.txt is missing
 
         private static readonly object cameraLock = new object();
         private static readonly object logLock = new object();
@@ -681,6 +681,7 @@ namespace Jarvis
                     string token = GetTelegramToken();
                     if (string.IsNullOrEmpty(token)) continue;
                     string ownerId = GetOwnerChatId();
+                    if (string.IsNullOrEmpty(ownerId)) continue;
                     long offset = LoadOffset() + 1;
 
                     string url = string.Format("https://api.telegram.org/bot{0}/getUpdates?timeout=5&offset={1}", token, offset);
@@ -789,7 +790,7 @@ namespace Jarvis
 
                 string token = GetTelegramToken();
                 string chatId = GetOwnerChatId();
-                if (!string.IsNullOrEmpty(token))
+                if (!string.IsNullOrEmpty(token) && !string.IsNullOrEmpty(chatId))
                 {
                     string telegramCaption = string.Format("INTRUDER & USAGE CHECK, Boss! - Status: {0}{1} - Active App: {2} - Time: {3}",
                         isCurrentlyActive ? "ACTIVE NOW" : "IDLE", ownerNote, activeWin, timeStr);
@@ -851,7 +852,7 @@ namespace Jarvis
 
                     string token = GetTelegramToken();
                     string chatId = GetOwnerChatId();
-                    if (!string.IsNullOrEmpty(token))
+                    if (!string.IsNullOrEmpty(token) && !string.IsNullOrEmpty(chatId))
                     {
                         string faceSummary = dark ? "Camera covered/dark" : "Face did NOT match Owner";
                         string captionCam = string.Format("SENSITIVE FILE ACCESS ALERT, Boss! - {0} - Trigger: {1} - Target: '{2}' - Time: {3} - Device: Laptop (ELCOT)",
@@ -918,7 +919,7 @@ namespace Jarvis
                     string captionCam = string.Format("SECURITY ALERT, Boss! - Trigger: {0} - {1} - Time: {2} - Device: Laptop (ELCOT)",
                         triggerReason, faceNote, timeStr);
 
-                    if (!string.IsNullOrEmpty(token))
+                    if (!string.IsNullOrEmpty(token) && !string.IsNullOrEmpty(chatId))
                     {
                         bool camSent = false;
                         if (!string.IsNullOrEmpty(keptCam) && File.Exists(keptCam) && !dark && new FileInfo(keptCam).Length > 2000)
@@ -1047,8 +1048,8 @@ namespace Jarvis
                 if (files.Length == 0) return;
 
                 string token = GetTelegramToken();
-                if (string.IsNullOrEmpty(token)) return;
                 string chatId = GetOwnerChatId();
+                if (string.IsNullOrEmpty(token) || string.IsNullOrEmpty(chatId)) return;
 
                 string ping = HttpGet(string.Format("https://api.telegram.org/bot{0}/getMe", token), 4000);
                 if (string.IsNullOrEmpty(ping) || !ping.Contains("\"ok\":true")) return;

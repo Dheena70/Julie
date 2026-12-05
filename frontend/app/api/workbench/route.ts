@@ -55,7 +55,47 @@ function ensureViteServerRunning(): void {
   }
 }
 
+function isAllowedLocalRequest(request: Request): boolean {
+  const host = (request.headers.get("host") || "").trim().toLowerCase();
+  if (host && !/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)) {
+    return false;
+  }
+  const origin = request.headers.get("origin");
+  if (origin && !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin.trim())) {
+    return false;
+  }
+  return true;
+}
+
+function isSensitiveRelPath(relPath: string): boolean {
+  const normalized = relPath.replace(/\\/g, "/").trim().toLowerCase();
+  const segments = normalized.split("/").filter(Boolean);
+  return segments.some(
+    (seg) =>
+      seg === ".env" ||
+      seg.startsWith(".env.") ||
+      seg === ".git" ||
+      seg === "node_modules"
+  );
+}
+
+function resolveContainedPath(baseDir: string, relPath: string): string | null {
+  if (!relPath || path.isAbsolute(relPath) || isSensitiveRelPath(relPath)) {
+    return null;
+  }
+  const baseResolved = path.resolve(baseDir);
+  const targetResolved = path.resolve(baseResolved, relPath);
+  if (targetResolved === baseResolved) return baseResolved;
+  if (!targetResolved.startsWith(baseResolved + path.sep)) {
+    return null;
+  }
+  return targetResolved;
+}
+
 export async function GET(request: Request) {
+  if (!isAllowedLocalRequest(request)) {
+    return NextResponse.json({ error: "Forbidden: local requests only." }, { status: 403 });
+  }
   const aiAppsDir = ensureDesktopRootExists();
   const reelistDir = getReelistDir();
   const { searchParams } = new URL(request.url);
@@ -81,9 +121,11 @@ export async function GET(request: Request) {
 
   if (action === "open_folder") {
     try {
-      const folderToOpen = searchParams.get("folder")
-        ? [aiAppsDir, searchParams.get("folder")!].join(path.sep)
-        : aiAppsDir;
+      const folderParam = searchParams.get("folder");
+      const folderToOpen = folderParam ? resolveContainedPath(aiAppsDir, folderParam) : aiAppsDir;
+      if (!folderToOpen) {
+        return NextResponse.json({ error: "Forbidden folder path" }, { status: 403 });
+      }
       spawn("explorer.exe", [folderToOpen], { detached: true, stdio: "ignore" }).unref();
       return NextResponse.json({ success: true, opened: folderToOpen });
     } catch (e: any) {
@@ -117,8 +159,10 @@ export async function GET(request: Request) {
 
   if (action === "file") {
     const relPath = searchParams.get("path") || "src/App.jsx";
-    const safeRel = relPath.replace(/^(\.\.[\/\\])+/, "").replace(/^[\\\/]+/, "");
-    const fullPath = [reelistDir, safeRel].join(path.sep);
+    const fullPath = resolveContainedPath(reelistDir, relPath);
+    if (!fullPath) {
+      return NextResponse.json({ error: "Access denied for requested file path" }, { status: 403 });
+    }
 
     try {
       if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
@@ -126,11 +170,11 @@ export async function GET(request: Request) {
         const lines = content.split("\n").length;
         const size = fs.statSync(fullPath).size;
         return NextResponse.json({
-          path: safeRel,
+          path: relPath,
           content,
           lines,
           size,
-          extension: path.extname(safeRel),
+          extension: path.extname(fullPath),
         });
       }
     } catch (e: any) {
@@ -198,7 +242,6 @@ export async function GET(request: Request) {
               { name: "main.jsx", type: "file", path: "src/main.jsx", ext: "jsx" },
             ],
           },
-          { name: ".env", type: "file", path: ".env", ext: "env" },
           { name: ".env.example", type: "file", path: ".env.example", ext: "env" },
           { name: ".gitignore", type: "file", path: ".gitignore", ext: "gitignore" },
           { name: "eslint.config.js", type: "file", path: "eslint.config.js", ext: "js" },
@@ -217,26 +260,37 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  if (!isAllowedLocalRequest(request)) {
+    return NextResponse.json({ error: "Forbidden: local requests only." }, { status: 403 });
+  }
   try {
     const aiAppsDir = ensureDesktopRootExists();
     const body = await request.json();
     const { action, projectName, files } = body;
 
     if (action === "create_project" && projectName) {
-      const sanitizedName = projectName.replace(/[^a-zA-Z0-9_-]/g, "_");
-      const projectDir = [aiAppsDir, sanitizedName].join(path.sep);
+      const sanitizedName = String(projectName).replace(/[^a-zA-Z0-9_-]/g, "_");
+      if (!sanitizedName || sanitizedName === "." || sanitizedName === "..") {
+        return NextResponse.json({ error: "Invalid project name" }, { status: 400 });
+      }
+      const projectDir = resolveContainedPath(aiAppsDir, sanitizedName);
+      if (!projectDir) {
+        return NextResponse.json({ error: "Invalid project path" }, { status: 400 });
+      }
       if (!fs.existsSync(projectDir)) {
         fs.mkdirSync(projectDir, { recursive: true });
       }
 
-      // If custom files are provided, write them to the project directory
+      // If custom files are provided, write them safely within projectDir
       if (files && typeof files === "object") {
         for (const [relPath, content] of Object.entries(files)) {
-          const safeRel = (relPath as string).replace(/^(\.\.[\/\\])+/, "");
-          const fullFilePath = [projectDir, safeRel].join(path.sep);
+          const fullFilePath = resolveContainedPath(projectDir, String(relPath));
+          if (!fullFilePath) {
+            return NextResponse.json({ error: `Disallowed file path: ${relPath}` }, { status: 403 });
+          }
           const dir = path.dirname(fullFilePath);
           if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-          fs.writeFileSync(fullFilePath, content as string, "utf8");
+          fs.writeFileSync(fullFilePath, String(content), "utf8");
         }
       }
 
@@ -249,7 +303,10 @@ export async function POST(request: Request) {
     }
 
     if (action === "open_folder") {
-      const target = body.folder ? [aiAppsDir, body.folder].join(path.sep) : aiAppsDir;
+      const target = body.folder ? resolveContainedPath(aiAppsDir, String(body.folder)) : aiAppsDir;
+      if (!target) {
+        return NextResponse.json({ error: "Forbidden folder path" }, { status: 403 });
+      }
       spawn("explorer.exe", [target], { detached: true, stdio: "ignore" }).unref();
       return NextResponse.json({ success: true, opened: target });
     }

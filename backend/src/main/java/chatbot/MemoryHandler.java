@@ -19,8 +19,17 @@ public class MemoryHandler implements HttpHandler {
             int count = 0;
             for (Map.Entry<String, String> e : mems.entrySet()) {
                 if (count++ > 0) sb.append(",");
-                sb.append("\"").append(HttpUtil.escapeJson(e.getKey())).append("\":\"")
-                        .append(HttpUtil.escapeJson(e.getValue())).append("\"");
+                String k = e.getKey() == null ? "" : e.getKey();
+                String lowerK = k.toLowerCase();
+                String v = e.getValue() == null ? "" : e.getValue();
+                if (lowerK.contains("password") || lowerK.contains("pin") || lowerK.contains("secret")
+                        || lowerK.contains("token") || lowerK.contains("api_key") || lowerK.contains("apikey")) {
+                    v = "[REDACTED]";
+                } else {
+                    v = chatbot.system.SecretFilter.mask(v);
+                }
+                sb.append("\"").append(HttpUtil.escapeJson(k)).append("\":\"")
+                        .append(HttpUtil.escapeJson(v)).append("\"");
             }
             sb.append("}}");
             HttpUtil.sendJson(exchange, 200, sb.toString(), null);
