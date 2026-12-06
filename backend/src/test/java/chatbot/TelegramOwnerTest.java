@@ -24,6 +24,8 @@ public class TelegramOwnerTest {
         java.nio.file.Path fixtureOwner = java.nio.file.Files.createTempFile("tg_owner_test_", ".txt");
         java.nio.file.Files.writeString(fixtureOwner, "777000111");
         TelegramBot.setOwnerFileForTest(fixtureOwner);
+        java.nio.file.Path fixtureOffset = java.nio.file.Files.createTempFile("tg_offset_test_", ".txt");
+        TelegramBot.setOffsetFileForTest(fixtureOffset);
         try {
             long ownerId = TelegramBot.getOwnerChatId();
             check("Fixture owner chat ID matches configured owner", 777000111L, ownerId);
@@ -184,7 +186,9 @@ public class TelegramOwnerTest {
             System.out.println("Telegram Owner Tests: " + passed + " passed, 0 failed.");
         } finally {
             TelegramBot.setOwnerFileForTest(null);
+            TelegramBot.setOffsetFileForTest(null);
             java.nio.file.Files.deleteIfExists(fixtureOwner);
+            java.nio.file.Files.deleteIfExists(fixtureOffset);
         }
     }
 }

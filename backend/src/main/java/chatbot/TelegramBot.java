@@ -24,9 +24,14 @@ import java.util.concurrent.atomic.AtomicReference;
 public class TelegramBot {
 
     private static volatile java.nio.file.Path ownerFile = java.nio.file.Path.of("telegram_owner.txt");
+    private static volatile java.nio.file.Path offsetFile = java.nio.file.Path.of("telegram_last_offset.txt");
 
     static void setOwnerFileForTest(java.nio.file.Path path) {
         ownerFile = path != null ? path : java.nio.file.Path.of("telegram_owner.txt");
+    }
+
+    static void setOffsetFileForTest(java.nio.file.Path path) {
+        offsetFile = path != null ? path : java.nio.file.Path.of("telegram_last_offset.txt");
     }
 
     public static long getOwnerChatId() {
@@ -105,8 +110,9 @@ public class TelegramBot {
     }
 
     private void loadLastOffset() {
+        if (Boolean.getBoolean("jarvis.test")) return;
         try {
-            java.nio.file.Path p = java.nio.file.Path.of("telegram_last_offset.txt");
+            java.nio.file.Path p = offsetFile;
             if (Files.exists(p)) {
                 String s = Files.readString(p).trim();
                 long val = Long.parseLong(s);
@@ -119,8 +125,9 @@ public class TelegramBot {
     }
 
     private void saveLastOffset(long offset) {
+        if (Boolean.getBoolean("jarvis.test")) return;
         try {
-            Files.writeString(java.nio.file.Path.of("telegram_last_offset.txt"), String.valueOf(offset));
+            Files.writeString(offsetFile, String.valueOf(offset));
         } catch (Exception ignored) {}
     }
 
