@@ -28,6 +28,11 @@ public class ToolRegistry {
         return SecurityGuard.getInstance().assessAction(actionType, param, ACTIVE_SESSION_ID.get());
     }
 
+    protected static String getCurrentSessionId() {
+        String s = ACTIVE_SESSION_ID.get();
+        return (s == null || s.isBlank()) ? "default" : s;
+    }
+
     public String execute(String toolName, Map<String, String> args, String sessionId) {
         Tool tool = get(toolName);
         String maskedArgs = formatMaskedArgs(args);
@@ -635,7 +640,10 @@ public class ToolRegistry {
                         : "https://www.google.com/search?q=" + encoded;
 
                 String launchStatus = chatbot.system.ChromeProfileHelper.launchChrome(profile, targetUrl);
-                String liveResults = chatbot.system.LiveSearchHelper.searchWebAndPlaces(query, location);
+                chatbot.system.BrowserSessionHelper.recordProfileAndLinks(
+                        getCurrentSessionId(), res.displayName(), targetUrl, null);
+                String liveResults = chatbot.system.LiveSearchHelper.searchWebAndPlaces(
+                        query, location, getCurrentSessionId());
                 return launchStatus + "\n\n" + liveResults;
             }
         ));
@@ -912,6 +920,8 @@ public class ToolRegistry {
                                 + assessment.approvalToken;
                     }
                 }
+                chatbot.system.BrowserSessionHelper.recordProfileAndLinks(
+                        getCurrentSessionId(), res.displayName(), url.isEmpty() ? null : url, null);
                 return chatbot.system.ChromeProfileHelper.launchChrome(profile, url.isEmpty() ? null : url);
             }
         ));
@@ -938,8 +948,123 @@ public class ToolRegistry {
             """,
             args -> chatbot.system.LiveSearchHelper.searchWebAndPlaces(
                     args.getOrDefault("query", ""),
-                    args.getOrDefault("location", "")
+                    args.getOrDefault("location", ""),
+                    getCurrentSessionId()
             )
+        ));
+
+        // 37. Open Nth Link From Last Search or Page
+        register(new Tool(
+            "open_search_link",
+            "Open the 1st, 2nd, 3rd (etc.) link from the latest search or inspected webpage inside the active Chrome profile, then inspect sub-links and form fields on that page.",
+            """
+            {
+              "type": "object",
+              "properties": {
+                "index": {
+                  "type": "string",
+                  "description": "1-based link number to open (e.g. '1' for first link, '2' for second link)"
+                },
+                "match": {
+                  "type": "string",
+                  "description": "Optional keyword/title match if index is not specified"
+                }
+              }
+            }
+            """,
+            args -> {
+                int idx = -1;
+                String idxStr = args.getOrDefault("index", "").replaceAll("[^0-9]", "");
+                if (!idxStr.isEmpty()) {
+                    try { idx = Integer.parseInt(idxStr); } catch (Exception ignored) {}
+                }
+                String match = args.getOrDefault("match", "").trim();
+                return chatbot.system.BrowserSessionHelper.openLink(getCurrentSessionId(), idx, match);
+            }
+        ));
+
+        // 38. Scroll Active Chrome Page
+        register(new Tool(
+            "scroll_browser_page",
+            "Scroll the active Chrome webpage down, up, to top, or to bottom.",
+            """
+            {
+              "type": "object",
+              "properties": {
+                "direction": {
+                  "type": "string",
+                  "description": "Direction to scroll: 'down', 'up', 'top', or 'bottom'"
+                },
+                "steps": {
+                  "type": "string",
+                  "description": "Number of page scroll steps (1 to 10, default 2)"
+                }
+              }
+            }
+            """,
+            args -> {
+                String dir = args.getOrDefault("direction", "down").trim();
+                int steps = 2;
+                String st = args.getOrDefault("steps", "2").replaceAll("[^0-9]", "");
+                if (!st.isEmpty()) {
+                    try { steps = Integer.parseInt(st); } catch (Exception ignored) {}
+                }
+                return chatbot.system.BrowserSessionHelper.scrollBrowser(dir, steps);
+            }
+        ));
+
+        // 39. Inspect Active Webpage Links and Form Controls
+        register(new Tool(
+            "inspect_browser_page",
+            "Inspect the active Chrome webpage (or optional URL) to list its clickable links and form input fields.",
+            """
+            {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "description": "Optional URL; omits to inspect the currently open session page"
+                }
+              }
+            }
+            """,
+            args -> chatbot.system.BrowserSessionHelper.inspectPage(
+                    getCurrentSessionId(), args.getOrDefault("url", ""))
+        ));
+
+        // 40. Fill Form Controls in Active Chrome Page
+        register(new Tool(
+            "fill_browser_form",
+            "Fill out visible form fields in the active Chrome window using a JSON map of field label/name to value. Submitting forms or entering secrets requires SecurityGuard approval.",
+            """
+            {
+              "type": "object",
+              "properties": {
+                "fields_json": {
+                  "type": "string",
+                  "description": "JSON object mapping field name/label/placeholder to value, e.g. {\\\"fname\\\":\\\"Dheena\\\",\\\"lname\\\":\\\"R\\\"}"
+                },
+                "submit": {
+                  "type": "string",
+                  "description": "'true' to press Enter/submit after filling, 'false' (default) to fill without submitting"
+                }
+              },
+              "required": ["fields_json"]
+            }
+            """,
+            args -> {
+                String fieldsJson = args.getOrDefault("fields_json", "").trim();
+                boolean submit = "true".equalsIgnoreCase(args.getOrDefault("submit", "false").trim());
+                if (submit || chatbot.system.SecretFilter.containsSecret(fieldsJson)) {
+                    SecurityGuard.SecurityAssessment assessment =
+                            assessWithSession("submit_browser_form", fieldsJson);
+                    if (!assessment.allowedImmediately) {
+                        return "[CONFIRMATION REQUIRED] Submitting or entering sensitive form data requires approval. Approve token: "
+                                + assessment.approvalToken;
+                    }
+                }
+                return chatbot.system.BrowserSessionHelper.fillActiveForm(fieldsJson, submit);
+            }
         ));
     }
 }

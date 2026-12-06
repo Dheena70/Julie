@@ -196,6 +196,10 @@ public class TelegramOwnerTest {
                 TelegramBot.isUserPhotoRequest("Enagu system munadi vera yaaro ukkanthu irukka maari thonuthu"));
         check("Normal screenshot command IS screenshot", true,
                 TelegramBot.isScreenshotRequest("take screenshot of laptop"));
+        check("Compound open+search+screenshot detected as compound task", true,
+                TelegramBot.hasCompoundTaskWithScreenshot("open chrome in personal account and search w3school and send me the screenshot"));
+        check("Standalone screenshot is NOT compound task", false,
+                TelegramBot.hasCompoundTaskWithScreenshot("send me the screenshot"));
 
             System.out.println("Telegram Owner Tests: " + passed + " passed, 0 failed.");
         } finally {

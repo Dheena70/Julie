@@ -152,7 +152,7 @@ public class ChatHandler implements HttpHandler {
 
                     if (attachments == null || attachments.isEmpty()) {
                         System.out.println("[Jarvis] Using Pro Agent (tool-calling mode)");
-                        reply = aiClient.askWithTools(message, history);
+                        reply = aiClient.askWithTools(message, history, sessionId);
                         intent = "ai_agent";
                     } else {
                         System.out.println("[Jarvis] Using multimodal vision path");

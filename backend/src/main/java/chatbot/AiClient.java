@@ -275,10 +275,20 @@ public class AiClient {
      * Gemini can call tools multiple times before giving a final answer.
      */
     public String askWithTools(String userMessage, List<Turn> history) throws IOException, InterruptedException {
-        return askWithTools(userMessage, history, List.of());
+        return askWithTools(userMessage, history, List.of(), null);
+    }
+
+    public String askWithTools(String userMessage, List<Turn> history, String sessionId)
+            throws IOException, InterruptedException {
+        return askWithTools(userMessage, history, List.of(), sessionId);
     }
 
     public String askWithTools(String userMessage, List<Turn> history, List<Attachment> attachments)
+            throws IOException, InterruptedException {
+        return askWithTools(userMessage, history, attachments, null);
+    }
+
+    public String askWithTools(String userMessage, List<Turn> history, List<Attachment> attachments, String sessionId)
             throws IOException, InterruptedException {
 
         // Build conversation so far
@@ -337,7 +347,7 @@ public class AiClient {
             // Execute the tool through ToolRegistry.execute (audited, dry-run aware, masked)
             Map<String, String> args = parseSimpleArgs(argsJson);
             String toolResult = chatbot.system.SecretFilter.mask(
-                    ToolRegistry.getInstance().execute(toolName, args, null));
+                    ToolRegistry.getInstance().execute(toolName, args, sessionId));
 
             System.out.println("[Agent] Tool result: " + toolResult);
 

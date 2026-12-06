@@ -323,7 +323,7 @@ public class TelegramBot {
                 }
                 return;
             }
-            if (isScreenshotRequest(lowerT)) {
+            if (isScreenshotRequest(lowerT) && !hasCompoundTaskWithScreenshot(lowerT)) {
                 sendChatAction(chatId, "upload_photo");
                 File screenshotFile = SystemController.captureScreenshotFile();
                 if (screenshotFile != null && screenshotFile.exists()) {
@@ -435,6 +435,15 @@ public class TelegramBot {
             }
         } catch (Exception ignored) {}
         return null;
+    }
+
+    static boolean hasCompoundTaskWithScreenshot(String text) {
+        if (text == null) return false;
+        String s = text.trim().toLowerCase();
+        return s.contains("open ") || s.contains("launch ") || s.contains("search ")
+                || s.contains("scroll") || s.contains("click ") || s.contains("link")
+                || s.contains("fill ") || s.contains("form") || s.contains("type ")
+                || s.contains("play ") || s.contains(" then ") || s.contains(" and ");
     }
 
     static boolean isUserPhotoRequest(String text) {
@@ -791,8 +800,10 @@ public class TelegramBot {
             return;
         }
 
-        // Live Screenshot command (matches "send me screenshot", "screenshot", "take screenshot", etc.)
-        if (isScreenshotRequest(lower)) {
+        boolean trailingScreenshot = isScreenshotRequest(lower);
+
+        // Live Screenshot command ONLY when standalone (no open/search/link/scroll/fill task alongside it)
+        if (trailingScreenshot && !hasCompoundTaskWithScreenshot(lower)) {
             sendChatAction(chatId, "upload_photo");
             File screenshotFile = SystemController.captureScreenshotFile();
             if (screenshotFile != null && screenshotFile.exists()) {
@@ -810,18 +821,23 @@ public class TelegramBot {
         String reply = ChatbotServer.processUserMessage(text, TELEGRAM_SESSION_ID);
         if (reply == null || reply.isBlank()) reply = "Done, Sir.";
 
-        // If the reply itself indicates a screenshot was triggered by the engine, deliver the photo directly!
+        sendMessage(chatId, reply);
+
+        // If command asked for an action AND trailing screenshot, or engine captured a screenshot, send the live photo now!
         String lowerReply = reply.toLowerCase();
-        if (lowerReply.contains("screenshot captured") || lowerReply.contains("saved to your desktop") || lowerReply.contains("saved directly to your desktop")) {
+        if (trailingScreenshot
+                || lowerReply.contains("screenshot captured")
+                || lowerReply.contains("saved to your desktop")
+                || lowerReply.contains("saved directly to your desktop")) {
+            if (trailingScreenshot) {
+                try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
+            }
             sendChatAction(chatId, "upload_photo");
             File screenshotFile = SystemController.captureScreenshotFile();
             if (screenshotFile != null && screenshotFile.exists()) {
                 sendPhoto(chatId, screenshotFile, "Here is your laptop screen, Boss.");
-                return;
             }
         }
-
-        sendMessage(chatId, reply);
 
         // If recording stopped, deliver the video directly to Telegram!
         if (lowerReply.contains("screen recording stopped")) {

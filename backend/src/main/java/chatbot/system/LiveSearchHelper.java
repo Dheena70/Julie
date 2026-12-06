@@ -14,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
@@ -124,12 +125,17 @@ public final class LiveSearchHelper {
     }
 
     public static String searchWebAndPlaces(String rawQuery, String explicitLocation) {
+        return searchWebAndPlaces(rawQuery, explicitLocation, null);
+    }
+
+    public static String searchWebAndPlaces(String rawQuery, String explicitLocation, String sessionId) {
         if (Boolean.getBoolean("jarvis.test")) {
             return "Live search disabled in test mode.";
         }
         if (rawQuery == null || rawQuery.isBlank()) {
             return "Search query cannot be empty.";
         }
+        String targetSessionId = (sessionId == null || sessionId.isBlank()) ? "default" : sessionId;
 
         String locationLabel = explicitLocation != null ? explicitLocation.trim() : "";
         LocationInfo detected = null;
@@ -158,6 +164,7 @@ public final class LiveSearchHelper {
         }
 
         StringBuilder untrustedBody = new StringBuilder();
+        List<BrowserSessionHelper.LinkItem> capturedLinks = new ArrayList<>();
         String tavilyKey = resolveTavilyApiKey();
         boolean gotResults = false;
         if (tavilyKey != null) {
@@ -198,6 +205,9 @@ public final class LiveSearchHelper {
                             String content = item.has("content") && !item.get("content").isJsonNull()
                                     ? sanitizeUntrusted(item.get("content").getAsString()) : "";
                             if (content.length() > 300) content = content.substring(0, 300) + "...";
+                            if (!url.isEmpty() && UriGuard.isAllowed(url)) {
+                                capturedLinks.add(new BrowserSessionHelper.LinkItem(idx, title, url));
+                            }
                             untrustedBody.append(idx++).append(". Title: ").append(title)
                                     .append("\n   URL: ").append(url)
                                     .append("\n   Maps Share Query: https://www.google.com/maps/search/?api=1&query=")
@@ -231,16 +241,24 @@ public final class LiveSearchHelper {
                         String disp = item.has("display_name") ? sanitizeUntrusted(item.get("display_name").getAsString()) : "";
                         String lat = item.has("lat") ? item.get("lat").getAsString() : "";
                         String lon = item.has("lon") ? item.get("lon").getAsString() : "";
+                        String mapUrl = (!lat.isEmpty() && !lon.isEmpty())
+                                ? "https://www.google.com/maps/search/?api=1&query=" + lat + "," + lon : "";
+                        if (!mapUrl.isEmpty()) {
+                            capturedLinks.add(new BrowserSessionHelper.LinkItem(idx, disp, mapUrl));
+                        }
                         untrustedBody.append(idx++).append(". ").append(disp);
-                        if (!lat.isEmpty() && !lon.isEmpty()) {
-                            untrustedBody.append(" | Maps: https://www.google.com/maps/search/?api=1&query=")
-                                    .append(lat).append(",").append(lon);
+                        if (!mapUrl.isEmpty()) {
+                            untrustedBody.append(" | Maps: ").append(mapUrl);
                         }
                         untrustedBody.append("\n");
                         gotResults = true;
                     }
                 }
             } catch (Exception ignored) {}
+        }
+
+        if (!capturedLinks.isEmpty()) {
+            BrowserSessionHelper.recordProfileAndLinks(targetSessionId, null, null, capturedLinks);
         }
 
         if (!gotResults) {

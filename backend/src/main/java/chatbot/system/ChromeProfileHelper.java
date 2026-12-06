@@ -208,6 +208,7 @@ public final class ChromeProfileHelper {
         List<String> cmd = new ArrayList<>();
         cmd.add(chromeExe.getAbsolutePath());
         cmd.add("--profile-directory=" + res.directory());
+        cmd.add("--force-renderer-accessibility");
 
         String finalUrl = null;
         if (url != null && !url.isBlank()) {
