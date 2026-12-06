@@ -481,17 +481,40 @@ public class ToolRegistry {
             args -> SystemController.turnOffScreen()
         ));
 
-        // 14. Pause / Stop Media
+        // 14. Pause / Stop Media (with optional timed resume)
         register(new Tool(
             "pause_media",
-            "Pause or stop currently playing music, YouTube, Spotify or any media.",
+            "Pause or stop currently playing movie, video, music, YouTube, or Spotify. Pass 'minutes' or 'seconds' to automatically resume playback after that duration.",
             """
             {
               "type": "object",
-              "properties": {}
+              "properties": {
+                "minutes": {
+                  "type": "string",
+                  "description": "Optional number of minutes to pause before auto-resuming"
+                },
+                "seconds": {
+                  "type": "string",
+                  "description": "Optional number of seconds to pause before auto-resuming"
+                }
+              }
             }
             """,
-            args -> SystemController.pauseMedia()
+            args -> {
+                int totalSeconds = 0;
+                String minsStr = args.getOrDefault("minutes", "").replaceAll("[^0-9]", "");
+                String secsStr = args.getOrDefault("seconds", "").replaceAll("[^0-9]", "");
+                if (!minsStr.isEmpty()) {
+                    try { totalSeconds += Integer.parseInt(minsStr) * 60; } catch (Exception ignored) {}
+                }
+                if (!secsStr.isEmpty()) {
+                    try { totalSeconds += Integer.parseInt(secsStr); } catch (Exception ignored) {}
+                }
+                if (totalSeconds > 0) {
+                    return chatbot.system.MediaControlHelper.pauseMediaTimed(totalSeconds);
+                }
+                return SystemController.pauseMedia();
+            }
         ));
 
         // 15. Play Spotify

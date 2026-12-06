@@ -1368,7 +1368,6 @@ public class SystemController {
                 "  Remove-Item $tempFile -Force -ErrorAction SilentlyContinue; " +
                 "  Write-Output 'Spoken successfully with neural voice.'; " +
                 "} else { " +
-                "  # Fallback to old Windows SAPI if edge-tts fails " +
                 "  Add-Type -AssemblyName System.Speech; " +
                 "  $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer; " +
                 "  $synth.Rate = 0; $synth.Volume = 100; " +

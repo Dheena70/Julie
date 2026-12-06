@@ -74,12 +74,42 @@ public class ProactiveManager {
     private volatile String lastEveningWishDate = "";
     private volatile String lastLateNightCareDate = "";
 
-    // Hydration tracker (cooldown 60 minutes / 1 hour)
+    // Hydration tracker (cooldown 60 minutes / 1 hour, persisted across restarts)
     private final AtomicLong lastHydrationAlertTime = new AtomicLong(0);
     private static final long HYDRATION_COOLDOWN = 60 * 60 * 1000L; // 60 minutes
+    private static volatile java.nio.file.Path hydrationStateFile =
+            java.nio.file.Paths.get("temp", "hydration_last_alert.txt");
 
     public static long getHydrationCooldownMs() {
         return HYDRATION_COOLDOWN;
+    }
+
+    static void setHydrationStateFileForTest(java.nio.file.Path p) {
+        hydrationStateFile = p;
+    }
+
+    private void loadHydrationState() {
+        if (Boolean.getBoolean("jarvis.test") && hydrationStateFile == null) return;
+        try {
+            if (hydrationStateFile != null && java.nio.file.Files.exists(hydrationStateFile)) {
+                long saved = Long.parseLong(java.nio.file.Files.readString(hydrationStateFile).trim());
+                if (saved > 0) {
+                    lastHydrationAlertTime.compareAndSet(0, saved);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void saveHydrationState(long ts) {
+        if (Boolean.getBoolean("jarvis.test") && hydrationStateFile == null) return;
+        try {
+            if (hydrationStateFile != null) {
+                if (hydrationStateFile.getParent() != null) {
+                    java.nio.file.Files.createDirectories(hydrationStateFile.getParent());
+                }
+                java.nio.file.Files.writeString(hydrationStateFile, String.valueOf(ts));
+            }
+        } catch (Exception ignored) {}
     }
 
     private volatile TelegramBot telegramBot = null;
@@ -95,6 +125,7 @@ public class ProactiveManager {
     public synchronized void start() {
         if (running.get()) return;
         running.set(true);
+        loadHydrationState();
 
         // 1. Initial startup greeting (after 2.5s delay so TTS audio device settles)
         scheduler.schedule(() -> {
@@ -304,8 +335,11 @@ public class ProactiveManager {
 
         // 7. Periodic Daytime Water & Hydration Reminder (Every 1 hour between 10:00 AM and 10:00 PM)
         if (hour >= 10 && hour <= 22) {
-            if (currentMs - lastHydrationAlertTime.get() > HYDRATION_COOLDOWN) {
+            loadHydrationState();
+            long prev = lastHydrationAlertTime.get();
+            if (currentMs - prev >= HYDRATION_COOLDOWN) {
                 lastHydrationAlertTime.set(currentMs);
+                saveHydrationState(currentMs);
                 String voice = "Boss, hydration check: please drink a glass of water.";
                 String tele = "Boss, hydration reminder: konjam thanni kudicheengala? Oru glass thanni kudichittu continue pannunga Boss.";
                 dispatchHealthCare(voice, tele);

@@ -164,6 +164,12 @@ public class ToolRegistryTest {
             check("fill_browser_form allows non-submitting fill cleanly",
                     formFillBenign.contains("Simulated filling 1 field"));
 
+            chatbot.system.MediaControlHelper.setTestMode(true);
+            String timedPause = registry.execute("pause_media", Map.of("minutes", "2"), "sess-media-1");
+            check("pause_media supports timed pause for 2 minutes",
+                    timedPause.contains("2 minute(s)"));
+            chatbot.system.MediaControlHelper.setTestMode(false);
+
             chatbot.system.BrowserSessionHelper.clearSessionForTest("sess-browser-1");
         } finally {
             chatbot.system.BrowserSessionHelper.setTestMode(false);
