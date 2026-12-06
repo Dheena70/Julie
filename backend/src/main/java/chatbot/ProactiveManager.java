@@ -74,9 +74,13 @@ public class ProactiveManager {
     private volatile String lastEveningWishDate = "";
     private volatile String lastLateNightCareDate = "";
 
-    // Hydration tracker (cooldown 90 minutes)
+    // Hydration tracker (cooldown 60 minutes / 1 hour)
     private final AtomicLong lastHydrationAlertTime = new AtomicLong(0);
-    private static final long HYDRATION_COOLDOWN = 90 * 60 * 1000L; // 90 minutes
+    private static final long HYDRATION_COOLDOWN = 60 * 60 * 1000L; // 60 minutes
+
+    public static long getHydrationCooldownMs() {
+        return HYDRATION_COOLDOWN;
+    }
 
     private volatile TelegramBot telegramBot = null;
 
@@ -298,7 +302,7 @@ public class ProactiveManager {
             }
         }
 
-        // 7. Periodic Daytime Water & Hydration Reminder (Every 90 minutes between 10:00 AM and 10:00 PM)
+        // 7. Periodic Daytime Water & Hydration Reminder (Every 1 hour between 10:00 AM and 10:00 PM)
         if (hour >= 10 && hour <= 22) {
             if (currentMs - lastHydrationAlertTime.get() > HYDRATION_COOLDOWN) {
                 lastHydrationAlertTime.set(currentMs);
@@ -379,7 +383,7 @@ public class ProactiveManager {
             sb.append("2. Afternoon Routine (1:30 PM): Good Afternoon wish & Lunch check\n");
             sb.append("3. Evening Routine (5:30 PM): Good Evening wish & Eye break / tea reminder\n");
             sb.append("4. Night Routine (9:00 PM): Dinner reminder & Good Night wish\n");
-            sb.append("5. Hydration Guardian: Every 1.5 - 2 hours-ku thanni kudikka solli Telegram & voice alert\n");
+            sb.append("5. Hydration Guardian: Every 1 hour-ku thanni kudikka solli Telegram & voice alert\n");
             sb.append("6. Late Night Guardian: Midnight aanaal thoonga solli sleep care alert\n\n");
             sb.append("Ini time-ku ellathayum kavanikka naan irukken Boss. First ippo poi konjam thanni kudichittu paduthu thoongunga Boss!");
         } else if (hour >= 5 && hour < 12) {
