@@ -431,21 +431,24 @@ namespace Jarvis
                     LogLine(string.Format("Jarvis Security Sentinel started with Owner Face Gate (uptime: {0}m, isLogon: {1}).",
                         uptimeMs / 60000, isLogonOrStartup));
 
-                    // Fresh boot after shutdown/restart always re-arms face verification gate
-                    if (uptimeMs < 900000 && IsAccessAuthorized())
+                    // Any logon/startup, shutdown, signout, or fresh boot always re-arms face verification gate
+                    // (handles Windows Fast Startup shutdown and Sign-out where TickCount uptime stays > 15m)
+                    lastOwnerVerifiedAt = DateTime.MinValue;
+                    lastAlertTime = DateTime.MinValue;
+                    if ((isLogonOrStartup || uptimeMs < 900000) && IsAccessAuthorized())
                     {
-                        RevokeAccessAuthorization("Fresh boot after shutdown/restart");
+                        RevokeAccessAuthorization("Logon / boot after shutdown, restart, or signout");
                     }
 
-                    // Startup alert on system power-on / logon (face-verified first)
+                    // Startup check on system power-on / sign-in / restart (face-verified first)
                     if (!IsAccessAuthorized())
                     {
                         Thread startupAlertThread = new Thread(() =>
                         {
-                            Thread.Sleep(3000);
+                            Thread.Sleep(3500);
                             if (!IsAccessAuthorized())
                             {
-                                TriggerSecurityAlert("Workstation Powered On & Logged In with Password");
+                                TriggerSecurityAlert("Workstation Powered On / Signed In");
                             }
                         });
                         startupAlertThread.IsBackground = true;
@@ -455,7 +458,9 @@ namespace Jarvis
                     // Revoke authorization on Windows shutdown / restart / logoff
                     SystemEvents.SessionEnding += (sender, e) =>
                     {
-                        RevokeAccessAuthorization("Workstation shutting down or logging off");
+                        lastOwnerVerifiedAt = DateTime.MinValue;
+                        lastAlertTime = DateTime.MinValue;
+                        RevokeAccessAuthorization("Workstation shutting down, restarting, or signing out");
                     };
 
                     // Re-verify face on sleep/hibernate resume
@@ -463,11 +468,14 @@ namespace Jarvis
                     {
                         if (e.Mode == PowerModes.Suspend)
                         {
+                            lastOwnerVerifiedAt = DateTime.MinValue;
+                            lastAlertTime = DateTime.MinValue;
                             RevokeAccessAuthorization("Workstation suspending");
                         }
                         else if (e.Mode == PowerModes.Resume)
                         {
                             lastOwnerVerifiedAt = DateTime.MinValue;
+                            lastAlertTime = DateTime.MinValue;
                             if (!IsAccessAuthorized())
                             {
                                 Thread resumeThread = new Thread(() =>
@@ -484,22 +492,36 @@ namespace Jarvis
                         }
                     };
 
-                    // Windows Session Lock / Unlock / Logon Listener
+                    // Windows Session Lock / Unlock / Logon / Signout Listener
                     SystemEvents.SessionSwitch += (sender, e) =>
                     {
                         if (e.Reason == SessionSwitchReason.SessionUnlock || e.Reason == SessionSwitchReason.SessionLogon)
                         {
                             isWorkstationLocked = false;
-                            lastOwnerVerifiedAt = DateTime.MinValue; // Always re-verify face after unlock
-                            if (!IsAccessAuthorized())
+                            lastOwnerVerifiedAt = DateTime.MinValue;
+                            lastAlertTime = DateTime.MinValue;
+                            string evtLabel = (e.Reason == SessionSwitchReason.SessionLogon)
+                                ? "Workstation Signed In"
+                                : "Workstation Unlocked";
+                            Thread unlockThread = new Thread(() =>
                             {
-                                TriggerSecurityAlert("Workstation Unlocked with Password");
-                            }
+                                Thread.Sleep(1200);
+                                if (!isWorkstationLocked && !IsAccessAuthorized())
+                                {
+                                    TriggerSecurityAlert(evtLabel);
+                                }
+                            });
+                            unlockThread.IsBackground = true;
+                            unlockThread.Start();
                         }
-                        else if (e.Reason == SessionSwitchReason.SessionLock)
+                        else if (e.Reason == SessionSwitchReason.SessionLock || e.Reason == SessionSwitchReason.SessionLogoff)
                         {
-                            isWorkstationLocked = true;
-                            RevokeAccessAuthorization("Workstation locked");
+                            isWorkstationLocked = (e.Reason == SessionSwitchReason.SessionLock);
+                            lastOwnerVerifiedAt = DateTime.MinValue;
+                            lastAlertTime = DateTime.MinValue;
+                            RevokeAccessAuthorization(e.Reason == SessionSwitchReason.SessionLogoff
+                                ? "Workstation signed out"
+                                : "Workstation locked");
                         }
                     };
 
@@ -909,13 +931,31 @@ namespace Jarvis
                     string keptCam;
                     bool dark;
                     string faceDiag;
+                    string timeStr = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
                     if (IsOwnerPresentInWebcam("intruder_cam", out keptCam, out dark, out faceDiag))
                     {
-                        LogLine(string.Format("OWNER VERIFIED on {0} -> alert suppressed ({1}).", triggerReason, faceDiag));
+                        LogLine(string.Format("OWNER VERIFIED on {0} -> sending single confirmation ({1}).", triggerReason, faceDiag));
+                        string tokenOk = GetTelegramToken();
+                        string chatIdOk = GetOwnerChatId();
+                        string okText = string.Format(
+                            "System ON / Active, Boss. Event: {0} at {1}. Owner face verified (follow-up alerts suppressed while it's you).",
+                            triggerReason, timeStr);
+                        bool sent = false;
+                        if (!string.IsNullOrEmpty(tokenOk) && !string.IsNullOrEmpty(chatIdOk))
+                        {
+                            for (int attempt = 1; attempt <= 3 && !sent; attempt++)
+                            {
+                                sent = SendTelegramText(tokenOk, chatIdOk, okText);
+                                if (!sent && attempt < 3) Thread.Sleep(2000);
+                            }
+                        }
+                        if (!sent)
+                        {
+                            QueueOfflineAlert(triggerReason, timeStr, "", "", okText);
+                        }
                         return;
                     }
 
-                    string timeStr = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
                     string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
                     string screenPhoto = Path.Combine(tempDir, "intruder_screen_" + stamp + ".png");
 
@@ -1083,15 +1123,22 @@ namespace Jarvis
 
                         string syncCaption = string.Format("[OFFLINE SYNC ALERT, Boss!] (Captured while offline at {0}) - {1}", time, caption);
 
+                        bool sentCam = false;
                         if (!string.IsNullOrEmpty(cam) && File.Exists(cam) && !IsCameraClosedOrDark(cam))
                         {
-                            SendTelegramPhoto(token, chatId, cam, syncCaption);
+                            sentCam = SendTelegramPhoto(token, chatId, cam, syncCaption);
                         }
 
+                        bool sentScreen = false;
                         if (!string.IsNullOrEmpty(screen) && File.Exists(screen))
                         {
                             string scrCap = string.Format("[OFFLINE SYNC SCREEN] Screen capture taken while offline at {0}", time);
-                            SendTelegramPhoto(token, chatId, screen, scrCap);
+                            sentScreen = SendTelegramPhoto(token, chatId, screen, scrCap);
+                        }
+
+                        if (!sentCam && !sentScreen && !string.IsNullOrEmpty(caption))
+                        {
+                            SendTelegramText(token, chatId, "[OFFLINE SYNC] " + caption);
                         }
 
                         SafeDelete(cam);
