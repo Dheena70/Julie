@@ -309,8 +309,20 @@ public class TelegramBot {
             System.out.println("[Telegram] Transcript: " + transcript);
             sendMessage(chatId, "[MIC] _Heard:_ \"" + transcript + "\"");
 
-            // Check if voice note was a screenshot command
+            // Check if voice note requested live user/webcam photo (must run before screenshot check)
             String lowerT = transcript.trim().toLowerCase();
+            if (isUserPhotoRequest(lowerT)) {
+                sendChatAction(chatId, "upload_photo");
+                File camFile = chatbot.system.WebcamCaptureHelper.captureWebcamFile();
+                if (camFile != null && camFile.exists()) {
+                    String faceNote = chatbot.system.WebcamCaptureHelper.verifyOwnerFaceSummary(camFile);
+                    sendPhoto(chatId, camFile, "Live webcam user capture, Boss." + (faceNote.isEmpty() ? "" : " " + faceNote));
+                    camFile.delete();
+                } else {
+                    sendMessage(chatId, "Could not capture webcam user photo right now, Boss.");
+                }
+                return;
+            }
             if (isScreenshotRequest(lowerT)) {
                 sendChatAction(chatId, "upload_photo");
                 File screenshotFile = SystemController.captureScreenshotFile();
@@ -425,9 +437,46 @@ public class TelegramBot {
         return null;
     }
 
-    private boolean isScreenshotRequest(String text) {
+    static boolean isUserPhotoRequest(String text) {
         if (text == null) return false;
         String s = text.trim().toLowerCase();
+        if (s.contains("user photo") || s.contains("person photo") || s.contains("face photo")
+                || s.contains("webcam") || s.contains("camera photo") || s.contains("cam photo")
+                || s.contains("front camera") || s.contains("selfie")) {
+            return true;
+        }
+        if (s.contains("vera yaaro") || s.contains("vera yar")
+                || s.contains("yaaru iru") || s.contains("yaru iru")
+                || s.contains("yaar iru") || s.contains("yar iru")
+                || s.contains("who is sitting") || s.contains("someone sitting")
+                || s.contains("somebody sitting") || s.contains("who is in front")
+                || s.contains("who is at the laptop") || s.contains("who is on my laptop")
+                || s.contains("show user") || s.contains("show person") || s.contains("show face")) {
+            return true;
+        }
+        boolean negScreen = s.contains("screenshot venam") || s.contains("screenshot venda")
+                || s.contains("screenshot vendam") || s.contains("screenshot illa")
+                || s.contains("no screenshot") || s.contains("not screenshot")
+                || s.contains("without screenshot") || s.contains("screen shot venam");
+        boolean asksPhoto = s.contains("photo") || s.contains("pic") || s.contains("capture") || s.contains("eduthu anup");
+        return asksPhoto && (negScreen || !s.contains("screen"));
+    }
+
+    static boolean isScreenshotRequest(String text) {
+        if (text == null) return false;
+        String s = text.trim().toLowerCase();
+        if (s.contains("screenshot venam") || s.contains("screenshot venda")
+                || s.contains("screenshot vendam") || s.contains("screenshot illa")
+                || s.contains("screen shot venam") || s.contains("screen shot venda")
+                || s.contains("no screenshot") || s.contains("not screenshot")
+                || s.contains("without screenshot") || s.contains("dont send screenshot")
+                || s.contains("don't send screenshot") || s.contains("dont take screenshot")
+                || s.contains("don't take screenshot")) {
+            return false;
+        }
+        if (isUserPhotoRequest(s)) {
+            return false;
+        }
         if (s.contains("screenshot") || s.contains("screen shot")) {
             return true;
         }
@@ -726,6 +775,20 @@ public class TelegramBot {
                 });
                 return;
             }
+        }
+
+        // Live Webcam User Photo command (must run before screenshot & fallback)
+        if (isUserPhotoRequest(lower)) {
+            sendChatAction(chatId, "upload_photo");
+            File camFile = chatbot.system.WebcamCaptureHelper.captureWebcamFile();
+            if (camFile != null && camFile.exists()) {
+                String faceNote = chatbot.system.WebcamCaptureHelper.verifyOwnerFaceSummary(camFile);
+                sendPhoto(chatId, camFile, "Live webcam user capture, Boss." + (faceNote.isEmpty() ? "" : " " + faceNote));
+                camFile.delete();
+            } else {
+                sendMessage(chatId, "Could not capture webcam user photo right now, Boss (camera may be busy or blocked).");
+            }
+            return;
         }
 
         // Live Screenshot command (matches "send me screenshot", "screenshot", "take screenshot", etc.)

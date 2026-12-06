@@ -183,6 +183,20 @@ public class TelegramOwnerTest {
         }
         check("trust_owner_its_me: owner 'it's me' triggers authorizeAccess", true, reachedTrust);
 
+        // Webcam user photo vs negated screenshot matching
+        check("Negated screenshot with Tanglish photo request is NOT screenshot", false,
+                TelegramBot.isScreenshotRequest("Screenshot venam anga yaaru irugga nu photo eduthu anupu"));
+        check("Negated screenshot with user photo request is NOT screenshot", false,
+                TelegramBot.isScreenshotRequest("Dei screenshot venam user photo venum"));
+        check("Negated screenshot with Tanglish photo request IS user photo", true,
+                TelegramBot.isUserPhotoRequest("Screenshot venam anga yaaru irugga nu photo eduthu anupu"));
+        check("User photo request IS user photo", true,
+                TelegramBot.isUserPhotoRequest("Dei screenshot venam user photo venum"));
+        check("Vera yaaro sitting suspicion triggers user photo check", true,
+                TelegramBot.isUserPhotoRequest("Enagu system munadi vera yaaro ukkanthu irukka maari thonuthu"));
+        check("Normal screenshot command IS screenshot", true,
+                TelegramBot.isScreenshotRequest("take screenshot of laptop"));
+
             System.out.println("Telegram Owner Tests: " + passed + " passed, 0 failed.");
         } finally {
             TelegramBot.setOwnerFileForTest(null);

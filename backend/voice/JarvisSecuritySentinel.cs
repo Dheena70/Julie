@@ -748,7 +748,9 @@ namespace Jarvis
                 }
                 else if (lower == "/check" || lower == "check" || lower == "/intruder"
                     || lower == "show me" || lower == "show" || lower == "who is there"
-                    || lower == "who is using" || lower == "send photo" || lower == "photo" || lower == "pic")
+                    || lower == "who is using" || lower == "send photo" || lower == "photo" || lower == "pic"
+                    || lower.Contains("user photo") || lower.Contains("yaaru iru") || lower.Contains("vera yaaro")
+                    || lower.Contains("photo eduthu"))
                 {
                     ThreadPool.QueueUserWorkItem(_ => PerformOnDemandCheck());
                 }
