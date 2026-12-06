@@ -82,6 +82,9 @@ public final class SecurityHandlers {
             return SYS_ACTIONS.closeAllApps();
         } else if ("lock_workstation".equals(action.actionType)) {
             return SYS_ACTIONS.lockWorkstation();
+        } else if ("open_private_chrome_profile".equals(action.actionType)) {
+            String[] p = action.parameter != null ? action.parameter.split("\\|", 2) : new String[] { "pavithra", "" };
+            return chatbot.system.ChromeProfileHelper.launchChrome(p[0], p.length > 1 ? p[1] : null);
         } else if ("hotkey".equals(action.actionType)) {
             return SYS_ACTIONS.simulateHotkey(action.parameter);
         } else if ("video_edit".equals(action.actionType) || "executeVideoEdit".equals(action.actionType)) {

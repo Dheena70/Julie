@@ -235,6 +235,9 @@ public class SystemController {
                     return "Opening " + entry.alias() + " for you, Boss.";
                 case "exe":
                 default:
+                    if ("chrome".equalsIgnoreCase(entry.alias()) || "chrome.exe".equalsIgnoreCase(entry.launchTarget())) {
+                        return chatbot.system.ChromeProfileHelper.launchChrome("alone", null);
+                    }
                     String target = entry.launchTarget();
                     if (target.endsWith(".exe")) {
                         ShellRunner.spawn(List.of("rundll32.exe", "url.dll,FileProtocolHandler", target));
@@ -304,7 +307,12 @@ public class SystemController {
                 chromeExe = new File("C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe");
             }
             if (chromeExe.exists()) {
-                ShellRunner.spawn(List.of(chromeExe.getAbsolutePath(), url));
+                String defaultProfileDir = chatbot.system.ChromeProfileHelper.resolveDefaultPersonalProfileDir();
+                if (defaultProfileDir != null && !defaultProfileDir.isBlank()) {
+                    ShellRunner.spawn(List.of(chromeExe.getAbsolutePath(), "--profile-directory=" + defaultProfileDir, url));
+                } else {
+                    ShellRunner.spawn(List.of(chromeExe.getAbsolutePath(), url));
+                }
                 return "Opening link in your browser.";
             }
             ShellRunner.spawn(List.of("rundll32.exe", "url.dll,FileProtocolHandler", url));

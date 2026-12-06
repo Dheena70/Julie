@@ -105,7 +105,7 @@ public class ToolRegistry {
         // 1. Open Application / Website
         register(new Tool(
             "open_app",
-            "Launch an application or open a website on the user's Windows computer.",
+            "Launch an application or open a website on the user's Windows computer. For Chrome, optionally pass 'profile' (Alone=personal, Thala=professional, Safehire=project, Peral/Mallika=family).",
             """
             {
               "type": "object",
@@ -113,12 +113,37 @@ public class ToolRegistry {
                 "app_name": {
                   "type": "string",
                   "description": "Name of the app or website (e.g. notepad, chrome, youtube, calculator, whatsapp)"
+                },
+                "profile": {
+                  "type": "string",
+                  "description": "Optional Chrome profile or role when opening Chrome (Alone/personal, Thala/professional, Safehire/project, Peral, Mallika)"
                 }
               },
               "required": ["app_name"]
             }
             """,
-            args -> SystemController.launchApp(args.getOrDefault("app_name", ""))
+            args -> {
+                String appName = args.getOrDefault("app_name", "");
+                String profile = args.getOrDefault("profile", "").trim();
+                if ("chrome".equalsIgnoreCase(appName.trim()) || "google chrome".equalsIgnoreCase(appName.trim()) || !profile.isEmpty()) {
+                    chatbot.system.ChromeProfileHelper.Resolution res =
+                            chatbot.system.ChromeProfileHelper.resolveProfile(profile);
+                    if (res.isPrivate()) {
+                        SecurityGuard.SecurityAssessment assessment =
+                                assessWithSession("open_private_chrome_profile", res.displayName() + "|");
+                        if (!assessment.allowedImmediately) {
+                            return "[CONFIRMATION REQUIRED] Profile '" + res.displayName()
+                                    + "' is marked Private (Friend account) and requires explicit owner approval. Approve token: "
+                                    + assessment.approvalToken;
+                        }
+                    }
+                    if (!res.ok()) {
+                        return res.message();
+                    }
+                    return chatbot.system.ChromeProfileHelper.launchChrome(profile, null);
+                }
+                return SystemController.launchApp(appName);
+            }
         ));
 
         // 2. Close Application
@@ -557,10 +582,10 @@ public class ToolRegistry {
             args -> SystemController.createDesktopFolder(args.getOrDefault("name", "New Folder"))
         ));
 
-        // 19. Search Google
+        // 19. Search Google + Fetch Live Results in Specific Chrome Profile
         register(new Tool(
             "search_google",
-            "Open Google search results for a query in the browser.",
+            "Open a Google/Maps search in the user's Chrome profile AND return live verified search/place results with shareable links. Defaults to 'Alone' (Personal) unless another role/profile is specified.",
             """
             {
               "type": "object",
@@ -568,12 +593,51 @@ public class ToolRegistry {
                 "query": {
                   "type": "string",
                   "description": "Search query"
+                },
+                "profile": {
+                  "type": "string",
+                  "description": "Optional Chrome profile name or role: Alone (personal default), Thala (professional), Safehire (project), Peral (family), Mallika (family)"
+                },
+                "location": {
+                  "type": "string",
+                  "description": "Optional city/area if specified by user"
                 }
               },
               "required": ["query"]
             }
             """,
-            args -> SystemController.searchGoogle(args.getOrDefault("query", ""))
+            args -> {
+                String query = args.getOrDefault("query", "").trim();
+                if (query.isEmpty()) {
+                    return "Please provide a search query.";
+                }
+                String profile = args.getOrDefault("profile", "alone").trim();
+                String location = args.getOrDefault("location", "").trim();
+
+                chatbot.system.ChromeProfileHelper.Resolution res =
+                        chatbot.system.ChromeProfileHelper.resolveProfile(profile);
+                if (res.isPrivate()) {
+                    SecurityGuard.SecurityAssessment assessment =
+                            assessWithSession("open_private_chrome_profile", res.displayName() + "|");
+                    if (!assessment.allowedImmediately) {
+                        return "[CONFIRMATION REQUIRED] Profile '" + res.displayName()
+                                + "' is a Private (Friend) Chrome account and requires explicit approval. Approve token: "
+                                + assessment.approvalToken;
+                    }
+                }
+                if (!res.ok()) {
+                    return res.message();
+                }
+
+                String encoded = java.net.URLEncoder.encode(query, java.nio.charset.StandardCharsets.UTF_8);
+                String targetUrl = chatbot.system.LiveSearchHelper.needsLocationContext(query)
+                        ? "https://www.google.com/maps/search/?api=1&query=" + encoded
+                        : "https://www.google.com/search?q=" + encoded;
+
+                String launchStatus = chatbot.system.ChromeProfileHelper.launchChrome(profile, targetUrl);
+                String liveResults = chatbot.system.LiveSearchHelper.searchWebAndPlaces(query, location);
+                return launchStatus + "\n\n" + liveResults;
+            }
         ));
 
         // 20. Speak text
@@ -808,6 +872,74 @@ public class ToolRegistry {
                 boolean stopped = SystemController.stopSpeaking();
                 return stopped ? "Voice playback interrupted and silenced, Sir." : "No speech was active, Sir.";
             }
+        ));
+
+        // 35. Open Specific Chrome Profile (Privacy-Aware)
+        register(new Tool(
+            "open_chrome_profile",
+            "Open Google Chrome directly into a named profile or role (Alone=Personal default, Thala=Professional, Safehire=Project, Peral/Mallika=Family; Pavithra is Private/Friend and gated), optionally opening a URL, or list available profiles.",
+            """
+            {
+              "type": "object",
+              "properties": {
+                "profile": {
+                  "type": "string",
+                  "description": "Profile name or role: 'Alone'/'personal', 'Thala'/'professional', 'Safehire'/'project', 'Peral', 'Mallika', or 'list'"
+                },
+                "url": {
+                  "type": "string",
+                  "description": "Optional URL to open inside that Chrome profile"
+                }
+              },
+              "required": ["profile"]
+            }
+            """,
+            args -> {
+                String profile = args.getOrDefault("profile", "alone").trim();
+                String url = args.getOrDefault("url", "").trim();
+                if ("list".equalsIgnoreCase(profile)) {
+                    return "Configured Chrome Accounts:\n" + chatbot.system.ChromeProfileHelper.listAvailableProfilesSummary();
+                }
+                chatbot.system.ChromeProfileHelper.Resolution res =
+                        chatbot.system.ChromeProfileHelper.resolveProfile(profile);
+                if (res.isPrivate()) {
+                    SecurityGuard.SecurityAssessment assessment =
+                            assessWithSession("open_private_chrome_profile",
+                                    res.displayName() + "|" + url);
+                    if (!assessment.allowedImmediately) {
+                        return "[CONFIRMATION REQUIRED] Profile '" + res.displayName()
+                                + "' is a Private (Friend) Chrome account and requires explicit approval. Approve token: "
+                                + assessment.approvalToken;
+                    }
+                }
+                return chatbot.system.ChromeProfileHelper.launchChrome(profile, url.isEmpty() ? null : url);
+            }
+        ));
+
+        // 36. Live Web & Nearby Places Search
+        register(new Tool(
+            "search_places_and_web",
+            "Search live web results or nearby places/businesses with approximate location and return real names, snippets, and shareable Google Maps links without inventing anything.",
+            """
+            {
+              "type": "object",
+              "properties": {
+                "query": {
+                  "type": "string",
+                  "description": "Search query (e.g. 'top rated salon nearby' or 'weather in Chennai')"
+                },
+                "location": {
+                  "type": "string",
+                  "description": "Optional explicit city, neighborhood, or area"
+                }
+              },
+              "required": ["query"]
+            }
+            """,
+            args -> chatbot.system.LiveSearchHelper.searchWebAndPlaces(
+                    args.getOrDefault("query", ""),
+                    args.getOrDefault("location", "")
+            )
         ));
     }
 }
