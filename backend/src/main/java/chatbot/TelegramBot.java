@@ -576,7 +576,9 @@ public class TelegramBot {
         }
 
         // Fast-path: Intruder / Usage check
-        if (lower.equals("/check") || lower.equals("check") || lower.equals("/user") || lower.equals("/intruder") || lower.contains("yaarachum use") || lower.contains("yarachum system use")) {
+        if (lower.equals("/check") || lower.equals("check") || lower.equals("/user") || lower.equals("/intruder")
+                || lower.equals("show me") || lower.equals("who is there") || lower.equals("who is using")
+                || lower.equals("send photo") || lower.contains("yaarachum use") || lower.contains("yarachum system use")) {
             String res = SystemController.checkSystemUsageStatus();
             sendMessage(chatId, res);
             return;

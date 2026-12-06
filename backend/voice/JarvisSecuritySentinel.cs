@@ -746,7 +746,9 @@ namespace Jarvis
                     RevokeAccessAuthorization("Telegram /resume");
                     SendTelegramText(token, ownerId, "Surveillance reactivated, Boss. Unknown face alerts armed.");
                 }
-                else if (lower == "/check" || lower == "check" || lower == "/intruder")
+                else if (lower == "/check" || lower == "check" || lower == "/intruder"
+                    || lower == "show me" || lower == "show" || lower == "who is there"
+                    || lower == "who is using" || lower == "send photo" || lower == "photo" || lower == "pic")
                 {
                     ThreadPool.QueueUserWorkItem(_ => PerformOnDemandCheck());
                 }
@@ -754,6 +756,12 @@ namespace Jarvis
                 {
                     SendTelegramText(token, ownerId, "Locking workstation now, Boss.");
                     LockWorkStation();
+                }
+                else
+                {
+                    SendTelegramText(token, ownerId,
+                        "Hey Boss! I am in offline Security Sentinel mode right now (full JARVIS Java backend is offline). "
+                        + "Available commands here: 'show me', '/check', '/lock', '/resume', or 'it\\'s me'. Start the JARVIS backend for full AI conversation.");
                 }
             }
         }
