@@ -765,12 +765,14 @@ public class TelegramBot {
             }
         }
 
-        // Fast-path: Specific application open / launch
+        // Fast-path: Specific application open / launch (skip compound/Chrome-profile requests so Pro Agent handles them)
         if ((lower.startsWith("open ") || lower.startsWith("launch ") || lower.startsWith("start ")
                 || lower.endsWith(" open pannu") || lower.contains(" ah open") || lower.contains(" a open"))
                 && !lower.contains("youtube") && !lower.contains("song") && !lower.contains("music")
                 && !lower.contains("ultron") && !lower.contains("camera") && !lower.contains("record")
-                && !lower.contains("whatsapp") && !lower.contains("screenshot") && !lower.contains("menu")) {
+                && !lower.contains("whatsapp") && !lower.contains("screenshot") && !lower.contains("menu")
+                && !lower.contains("account") && !lower.contains("profile")
+                && !lower.contains(" and ") && !lower.contains(" then ")) {
             String targetApp = lower
                     .replaceAll("(?i)^(?:open|launch|start)\\s+", "")
                     .replaceAll("(?i)\\s*(?:ah|a)?\\s*(?:open\\s+pannu|open|launch\\s+pannu)\\s*$", "")

@@ -48,11 +48,11 @@ This map documents every distinct sequential block in `ChatEngine.java`'s `getRe
 | 43 | L1435-L1456 | System Shutdown & Restart Commands | `jarvis_cancel_shutdown`, `jarvis_shutdown`, `jarvis_restart` | actions.shutdown, actions.restart, actions.cancelShutdown | rawTrimLower |
 | 44 | L1457-L1515 | System Intruder & Security Surveillance Check | `jarvis_check_usage`, `jarvis_authorize_access`, `jarvis_resume_surveillance` | actions.checkSystemUsageStatus, actions.authorizeAccess | rawTrimLower |
 | 45 | L1516-L1566 | Proactive Healthcare & Greeting Intent Check | `jarvis_health_care`, `fallback` | ProactiveManager checks, health care routine | rawTrimLower, state.preferredLanguage |
-| 46 | L1567-L1614 | App Launch Directly via AppResolver | `jarvis_ultron_open`, `jarvis_app` | actions.launchApp | rawTrimLower |
-| 47 | L1615-L1646 | Music & Song Playback (YouTube & Spotify) | `jarvis_play`, `jarvis_spotify` | actions.playMedia, actions.launchSpotify | rawTrimLower |
-| 48 | L1647-L1718 | App Close Directly via AppResolver | `jarvis_close`, `jarvis_close_tab`, `jarvis_close_all`, `jarvis_ultron_close`, `jarvis_close_antigravity` | actions.closeApp, actions.closeTab | rawTrimLower |
-| 49 | L1719-L1723 | Hardware, Battery & Telemetry Telemetry | `jarvis_battery` | actions.getBatteryStatus | rawTrimLower |
-| 50 | L1724-L1741 | Image Generation Intent Fast-Path | `jarvis_generate_image`, `jarvis_generate_image_refused` | actions.generateImage | rawTrimLower |
-| 51 | L1742-L1748 | 3D Water Simulation Fast-Path | `jarvis_3d_water` | actions.openWaterSimulation | rawTrimLower |
-| 52 | L1749-L1817 | Video Editing Planning Fast-Path & Language Greeting | `jarvis_video_edit`, `jarvis_video_edit_refused`, `greeting`, `fallback` | VideoEditPlanner.plan, multi-lingual greeting postprocessor | rawTrimLower, state.preferredLanguage |
-| 53 | L1818-L2069 | Dynamic Placeholder Replacements, Actions & Fallback Dispatch | `<csv_intents>`, `fallback` | Executes actions for CSV placeholders, logs chat, AI dispatch | message, currentSessionId, state |
+| 46 | L1568-L1618 | App Launch Directly via AppResolver | `jarvis_ultron_open`, `jarvis_app` | actions.launchApp | rawTrimLower |
+| 47 | L1620-L1650 | Music & Song Playback (YouTube & Spotify) | `jarvis_play`, `jarvis_spotify` | actions.playMedia, actions.launchSpotify | rawTrimLower |
+| 48 | L1652-L1722 | App Close Directly via AppResolver | `jarvis_close`, `jarvis_close_tab`, `jarvis_close_all`, `jarvis_ultron_close`, `jarvis_close_antigravity` | actions.closeApp, actions.closeTab | rawTrimLower |
+| 49 | L1724-L1727 | Hardware, Battery & Telemetry Telemetry | `jarvis_battery` | actions.getBatteryStatus | rawTrimLower |
+| 50 | L1729-L1745 | Image Generation Intent Fast-Path | `jarvis_generate_image`, `jarvis_generate_image_refused` | actions.generateImage | rawTrimLower |
+| 51 | L1747-L1752 | 3D Water Simulation Fast-Path | `jarvis_3d_water` | actions.openWaterSimulation | rawTrimLower |
+| 52 | L1754-L1821 | Video Editing Planning Fast-Path & Language Greeting | `jarvis_video_edit`, `jarvis_video_edit_refused`, `greeting`, `fallback` | VideoEditPlanner.plan, multi-lingual greeting postprocessor | rawTrimLower, state.preferredLanguage |
+| 53 | L1822-L2072 | Dynamic Placeholder Replacements, Actions & Fallback Dispatch | `<csv_intents>`, `fallback` | Executes actions for CSV placeholders, logs chat, AI dispatch | message, currentSessionId, state |

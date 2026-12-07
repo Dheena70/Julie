@@ -101,6 +101,9 @@ public class ChatEngineTest {
         ChatEngine.ChatResult timerRes = engine.getResponse("set timer");
         check("set timer matches 'jarvis_timer'", "jarvis_timer", timerRes.intent);
 
+        ChatEngine.ChatResult whereSongRes = engine.getResponse("but where the song is playing");
+        check("'but where the song is playing' does NOT hijack to jarvis_play", true, !"jarvis_play".equals(whereSongRes.intent));
+
         System.out.println();
         System.out.println(passed + " passed, " + failed + " failed");
         if (failed > 0) {

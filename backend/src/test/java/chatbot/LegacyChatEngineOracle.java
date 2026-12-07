@@ -1959,7 +1959,10 @@ if (isRestartCommand) {
 
         // PRIORITY ACTION 2: Launch Apps & Websites Directly (English & Tamil)
         boolean isMemoryOrFavoriteQuestion = rawTrimLower.contains("favorite") || rawTrimLower.contains("favourite")
-                || rawTrimLower.contains("remember") || rawTrimLower.contains("memory") || rawTrimLower.contains("know about");
+                || rawTrimLower.contains("remember") || rawTrimLower.contains("memory") || rawTrimLower.contains("know about")
+                || rawTrimLower.startsWith("where ") || rawTrimLower.startsWith("but where ")
+                || rawTrimLower.startsWith("which song") || rawTrimLower.startsWith("what song")
+                || rawTrimLower.contains("where the song") || rawTrimLower.contains("where is the song");
 
         boolean hasSongKeywords = !isStopMedia && !isMemoryOrFavoriteQuestion && (rawTrimLower.contains("song") || rawTrimLower.contains("songs") || rawTrimLower.contains("music")
                 || rawTrimLower.contains("paatu") || rawTrimLower.contains("paattu") || rawTrimLower.contains("track")
