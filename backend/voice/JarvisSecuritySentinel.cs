@@ -498,6 +498,7 @@ namespace Jarvis
                         if (e.Reason == SessionSwitchReason.SessionUnlock || e.Reason == SessionSwitchReason.SessionLogon)
                         {
                             isWorkstationLocked = false;
+                            wasIdle = false;
                             lastOwnerVerifiedAt = DateTime.MinValue;
                             lastAlertTime = DateTime.MinValue;
                             string evtLabel = (e.Reason == SessionSwitchReason.SessionLogon)
@@ -538,7 +539,7 @@ namespace Jarvis
                                 {
                                     wasIdle = true;
                                 }
-                                else if (wasIdle && idleMs < 3000)
+                                else if (wasIdle && idleMs < 3000 && !isWorkstationLocked)
                                 {
                                     wasIdle = false;
                                     lastOwnerVerifiedAt = DateTime.MinValue;
@@ -626,6 +627,28 @@ namespace Jarvis
             catch (Exception ex)
             {
                 LogLine("Sentinel Top-Level Exception: " + ex.Message);
+            }
+        }
+
+        private static void StartBackendProcess()
+        {
+            try
+            {
+                if (IsPortOpen("127.0.0.1", 5000, 300)) return;
+                ProcessStartInfo psi = new ProcessStartInfo
+                {
+                    FileName = "java",
+                    Arguments = "-Xms32m -Xmx384m -cp \"out;src/main/resources;lib/*\" chatbot.ChatbotServer",
+                    WorkingDirectory = baseBackendDir,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                Process.Start(psi);
+                LogLine("Started JARVIS ChatbotServer via Sentinel offline /start command.");
+            }
+            catch (Exception ex)
+            {
+                LogLine("Failed to start JARVIS backend: " + ex.Message);
             }
         }
 
@@ -781,11 +804,16 @@ namespace Jarvis
                     SendTelegramText(token, ownerId, "Locking workstation now, Boss.");
                     LockWorkStation();
                 }
+                else if (lower == "/start" || lower == "/startbackend" || lower == "start backend" || lower == "start jarvis")
+                {
+                    StartBackendProcess();
+                    SendTelegramText(token, ownerId, "Starting JARVIS Java backend now, Boss. Full AI mode will be ready in a few seconds.");
+                }
                 else
                 {
                     SendTelegramText(token, ownerId,
                         "Hey Boss! I am in offline Security Sentinel mode right now (full JARVIS Java backend is offline). "
-                        + "Available commands here: 'show me', '/check', '/lock', '/resume', or 'it\\'s me'. Start the JARVIS backend for full AI conversation.");
+                        + "Available commands here: 'show me', '/check', '/lock', '/resume', '/start', or 'it's me'. Reply '/start' to boot the JARVIS backend remotely.");
                 }
             }
         }
