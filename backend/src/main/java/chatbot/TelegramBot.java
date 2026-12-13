@@ -1002,6 +1002,14 @@ public class TelegramBot {
 
                 String diag = SystemController.getPowerDiagnostics();
                 int percent = extractBatteryPercent(diag);
+                boolean unknownStatus = diag == null || diag.toLowerCase().contains("unknown");
+                if (percent < 0 || percent > 100 || unknownStatus) {
+                    continue;
+                }
+                if (lastBatteryPercent >= 35 && percent <= 5) {
+                    // Single-sample telemetry glitch guard (cannot drop from >=35% to <=5% in 45s)
+                    continue;
+                }
                 boolean charging = diag.toLowerCase().contains("online") || diag.toLowerCase().contains("charging");
 
                 long now = System.currentTimeMillis();
@@ -1033,12 +1041,13 @@ public class TelegramBot {
         }
     }
 
-    private int extractBatteryPercent(String info) {
-        if (info == null) return -1;
+    static int extractBatteryPercent(String info) {
+        if (info == null || info.toLowerCase().contains("unknown")) return -1;
         try {
-            java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d{1,3})\\s*%").matcher(info);
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?<!-)(\\d{1,3})\\s*%").matcher(info);
             if (m.find()) {
-                return Integer.parseInt(m.group(1));
+                int p = Integer.parseInt(m.group(1));
+                return (p >= 0 && p <= 100) ? p : -1;
             }
         } catch (Exception ignored) {}
         return -1;

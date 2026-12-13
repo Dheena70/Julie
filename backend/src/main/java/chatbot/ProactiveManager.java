@@ -526,13 +526,14 @@ public class ProactiveManager {
     }
 
     private int extractBatteryPercent(String info) {
-        if (info == null) return -1;
+        if (info == null || info.toLowerCase().contains("unknown")) return -1;
         try {
             java.util.regex.Matcher m = java.util.regex.Pattern
-                    .compile("(\\d{1,3})\\s*%")
+                    .compile("(?<!-)(\\d{1,3})\\s*%")
                     .matcher(info);
             if (m.find()) {
-                return Integer.parseInt(m.group(1));
+                int p = Integer.parseInt(m.group(1));
+                return (p >= 0 && p <= 100) ? p : -1;
             }
         } catch (Exception ignored) {}
         return -1;

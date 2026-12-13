@@ -220,6 +220,12 @@ public class TelegramOwnerTest {
                         && TelegramBot.hasCompoundTaskWithScreenshot("show mee and athu ellam enna enna nu paathu sollu"));
         check("'show me contacts' does NOT trigger screenshot", false,
                 TelegramBot.isScreenshotRequest("show me contacts"));
+        check("Negative -1% diagnostic is never parsed as 1% low battery", -1,
+                TelegramBot.extractBatteryPercent("Percent: -1%, Status: Unknown"));
+        check("Unknown battery status diagnostic returns -1", -1,
+                TelegramBot.extractBatteryPercent("Percent: unknown, Status: Unknown"));
+        check("Valid 53% Offline battery diagnostic parses as 53", 53,
+                TelegramBot.extractBatteryPercent("Percent: 53%, Status: Offline"));
 
             System.out.println("Telegram Owner Tests: " + passed + " passed, 0 failed.");
         } finally {

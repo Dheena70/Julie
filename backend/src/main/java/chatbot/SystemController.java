@@ -580,11 +580,15 @@ public class SystemController {
     /** Returns power diagnostics including percentage and online/offline (charging) status. */
     public static String getPowerDiagnostics() {
         guardTest("getPowerDiagnostics");
-        ShellRunner.Result r = ShellRunner.powershell("Add-Type -AssemblyName System.Windows.Forms; $p = [System.Windows.Forms.SystemInformation]::PowerStatus; Write-Output \"Percent: $([int]($p.BatteryLifePercent * 100))%, Status: $($p.PowerLineStatus)\"", Duration.ofSeconds(4));
-        if (r.exitCode() == 0 && !r.output().isBlank()) {
+        ShellRunner.Result r = ShellRunner.powershell(
+                "$b = Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1; "
+                + "if ($b) { $st = if ($b.BatteryStatus -eq 2 -or $b.BatteryStatus -eq 6 -or $b.BatteryStatus -eq 7 -or $b.BatteryStatus -eq 8 -or $b.BatteryStatus -eq 9) { 'Online' } else { 'Offline' }; "
+                + "Write-Output \"Percent: $($b.EstimatedChargeRemaining)%, Status: $st\" } else { Write-Output 'Percent: unknown, Status: Unknown' }",
+                Duration.ofSeconds(8));
+        if (r.exitCode() == 0 && r.output() != null && !r.output().isBlank()) {
             return r.output().trim();
         }
-        return "Percent: -1%, Status: Unknown";
+        return "Percent: unknown, Status: Unknown";
     }
 
     /** Returns free and total disk space on the primary drive. */
