@@ -115,6 +115,7 @@ public final class ChromeProfileHelper {
         }
 
         if (clean.contains("thala") || clean.contains("dheena") || clean.contains("professional")
+                || clean.contains("perfesional") || clean.contains("proffesional") || clean.contains("profesional")
                 || clean.contains("work") || clean.contains("office") || clean.contains("job")) {
             return buildResolution(POLICIES.get("thala"), dirs);
         }

@@ -103,6 +103,11 @@ public class ToolRegistryTest {
             var rProf = chatbot.system.ChromeProfileHelper.resolveProfile("professional");
             check("Professional resolves to Thala (Default)",
                     rProf.ok() && "Thala".equals(rProf.displayName()) && "Default".equals(rProf.directory()));
+            var rDheena = chatbot.system.ChromeProfileHelper.resolveProfile("Dheena");
+            var rTypo = chatbot.system.ChromeProfileHelper.resolveProfile("perfesional");
+            check("Dheena and perfesional resolve to Thala (Default)",
+                    rDheena.ok() && "Thala".equals(rDheena.displayName())
+                            && rTypo.ok() && "Thala".equals(rTypo.displayName()));
             var rProj = chatbot.system.ChromeProfileHelper.resolveProfile("project");
             check("Project resolves to Safehire (Profile 5)",
                     rProj.ok() && "Safehire".equals(rProj.displayName()) && "Profile 5".equals(rProj.directory()));

@@ -908,14 +908,14 @@ public class ToolRegistry {
         // 35. Open Specific Chrome Profile (Privacy-Aware)
         register(new Tool(
             "open_chrome_profile",
-            "Open Google Chrome directly into a named profile or role (Alone=Personal default, Thala=Professional, Safehire=Project, Peral/Mallika=Family; Pavithra is Private/Friend and gated), optionally opening a URL, or list available profiles.",
+            "Open Google Chrome directly into a named profile or role (Thala/Dheena=Professional and DEFAULT for ALL email/Gmail checks; Alone=Personal default for general web searches; Safehire=Project; Peral/Mallika=Family; Pavithra is Private/Friend and gated), optionally opening a URL, or list available profiles.",
             """
             {
               "type": "object",
               "properties": {
                 "profile": {
                   "type": "string",
-                  "description": "Profile name or role: 'Alone'/'personal', 'Thala'/'professional', 'Safehire'/'project', 'Peral', 'Mallika', or 'list'"
+                  "description": "Profile name or role: 'Thala'/'Dheena'/'professional' (DEFAULT for Gmail/email checks), 'Alone'/'personal' (general browsing), 'Safehire'/'project', 'Peral', 'Mallika', or 'list'"
                 },
                 "url": {
                   "type": "string",
