@@ -221,6 +221,9 @@ public final class ChromeProfileHelper {
                 return "Blocked invalid or unsafe URL: " + candidate;
             }
             finalUrl = candidate;
+            if (finalUrl.contains("mail.google.com")) {
+                cmd.add("--new-window");
+            }
             cmd.add(finalUrl);
         }
 

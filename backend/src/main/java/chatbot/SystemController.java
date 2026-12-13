@@ -922,15 +922,15 @@ public class SystemController {
             // Run interactive screen capture via Windows Task Scheduler
             ShellRunner.exec(List.of("schtasks", "/run", "/tn", "JarvisScreenCapture"), Duration.ofSeconds(3));
 
-            // Wait up to 2 seconds for the interactive screenshot to land
-            for (int i = 0; i < 20; i++) {
-                if (latest.exists() && latest.length() > 5000) {
+            // Wait up to 3 seconds for complete PNG (checks 8-byte IEND trailer so file isn't truncated)
+            for (int i = 0; i < 30; i++) {
+                if (latest.exists() && latest.length() > 5000 && isCompletePng(latest)) {
                     break;
                 }
                 Thread.sleep(100);
             }
 
-            if (latest.exists() && latest.length() > 5000) {
+            if (latest.exists() && latest.length() > 5000 && isCompletePng(latest)) {
                 return latest;
             }
 
@@ -944,6 +944,21 @@ public class SystemController {
         } catch (Exception e) {
             System.err.println("Could not capture screenshot file: " + e.getMessage());
             return null;
+        }
+    }
+
+    private static boolean isCompletePng(File file) {
+        try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(file, "r")) {
+            long len = raf.length();
+            if (len < 16) return false;
+            raf.seek(len - 8);
+            byte[] tail = new byte[8];
+            raf.readFully(tail);
+            return tail[0] == 0x49 && tail[1] == 0x45 && tail[2] == 0x4E && tail[3] == 0x44
+                    && (tail[4] & 0xFF) == 0xAE && (tail[5] & 0xFF) == 0x42
+                    && (tail[6] & 0xFF) == 0x60 && (tail[7] & 0xFF) == 0x82;
+        } catch (Exception e) {
+            return false;
         }
     }
 

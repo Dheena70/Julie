@@ -2,14 +2,13 @@ package chatbot.system;
 
 import java.io.File;
 import java.io.IOException;
-import java.nio.file.FileVisitOption;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.stream.Stream;
 
 /**
  * Safe read-only helper for locating and validating user documents (such as resumes/PDFs)
@@ -19,6 +18,8 @@ public final class UserFileHelper {
 
     private static final long MAX_PDF_BYTES = 6L * 1024 * 1024;
     private static final long MAX_TEXT_BYTES = 100_000L;
+    private static final int MAX_DEPTH = 3;
+    private static final int MAX_RESULTS = 20;
     private static volatile List<Path> rootsOverride = null;
 
     private UserFileHelper() {}
@@ -60,19 +61,45 @@ public final class UserFileHelper {
         String needle = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
         List<File> matches = new ArrayList<>();
         for (Path root : getAllowedUserRoots()) {
-            try (Stream<Path> walk = Files.walk(root, 3, FileVisitOption.FOLLOW_LINKS)) {
-                walk.filter(Files::isRegularFile).forEach(p -> {
-                    if (matches.size() >= 20) return;
-                    String fname = p.getFileName().toString().toLowerCase(Locale.ROOT);
-                    if (isSensitiveFilename(fname)) return;
-                    if (needle.isEmpty() || fname.contains(needle)) {
-                        matches.add(p.toFile());
-                    }
-                });
-            } catch (IOException ignored) {}
-            if (matches.size() >= 20) break;
+            scanDirectory(root, 0, needle, matches);
+            if (matches.size() >= MAX_RESULTS) break;
         }
         return matches;
+    }
+
+    private static void scanDirectory(Path dir, int depth, String needle, List<File> matches) {
+        if (dir == null || depth > MAX_DEPTH || matches.size() >= MAX_RESULTS) return;
+        if (Files.isSymbolicLink(dir)) return;
+        String dirName = dir.getFileName() != null ? dir.getFileName().toString() : "";
+        if (depth > 0 && (dirName.equalsIgnoreCase("My Music")
+                || dirName.equalsIgnoreCase("My Pictures")
+                || dirName.equalsIgnoreCase("My Videos")
+                || dirName.startsWith("."))) {
+            return;
+        }
+
+        List<Path> subdirs = new ArrayList<>();
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir)) {
+            for (Path entry : stream) {
+                if (matches.size() >= MAX_RESULTS) break;
+                try {
+                    if (Files.isRegularFile(entry)) {
+                        String fname = entry.getFileName().toString().toLowerCase(Locale.ROOT);
+                        if (!isSensitiveFilename(fname) && (needle.isEmpty() || fname.contains(needle))) {
+                            matches.add(entry.toFile());
+                        }
+                    } else if (Files.isDirectory(entry) && !Files.isSymbolicLink(entry) && depth < MAX_DEPTH) {
+                        subdirs.add(entry);
+                    }
+                } catch (Exception ignored) {}
+            }
+        } catch (Exception ignored) {
+            return;
+        }
+        for (Path sub : subdirs) {
+            if (matches.size() >= MAX_RESULTS) break;
+            scanDirectory(sub, depth + 1, needle, matches);
+        }
     }
 
     public static final class ValidationResult {
