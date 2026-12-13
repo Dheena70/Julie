@@ -205,6 +205,24 @@ public class ToolRegistryTest {
             check("read_user_document blocks paths outside Desktop/Documents/Downloads",
                     outsideBlocked.contains("Access denied"));
 
+            chatbot.system.BrowserSessionHelper.setTestMode(true);
+            String uiList = registry.execute("inspect_ui_controls", Map.of("filter", "apply"), "sess-ui-1");
+            check("inspect_ui_controls lists clickable UI elements cleanly",
+                    uiList.contains("Easy Apply") && uiList.contains("Upload resume"));
+
+            String nonSubmitClick = registry.execute("click_ui_element", Map.of("label", "Easy Apply"), "sess-ui-1");
+            check("click_ui_element allows non-submit UI buttons cleanly",
+                    nonSubmitClick.contains("Easy Apply"));
+
+            String submitClickGate = registry.execute("click_ui_element", Map.of("label", "Submit application"), "sess-ui-1");
+            check("click_ui_element gates final submit buttons via SecurityGuard",
+                    submitClickGate.contains("[CONFIRMATION REQUIRED]"));
+
+            String uploadRes = registry.execute("upload_resume_file", Map.of("path", "resume"), "sess-ui-1");
+            check("upload_resume_file uses remembered resume safely in file picker",
+                    uploadRes.contains("Deena_R_Resume.txt"));
+            chatbot.system.BrowserSessionHelper.setTestMode(false);
+
             chatbot.system.BrowserSessionHelper.clearSessionForTest("sess-browser-1");
         } finally {
             chatbot.system.UserFileHelper.setUserRootsForTest(null);

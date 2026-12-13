@@ -371,4 +371,192 @@ public final class BrowserSessionHelper {
         }
         return "Form fill result: " + out + (submit ? " (Enter submitted)" : " (filled without submitting; say submit if ready)");
     }
+
+    public static boolean isFinalSubmitLabel(String label) {
+        if (label == null) return false;
+        String s = label.trim().toLowerCase(Locale.ROOT);
+        return s.contains("submit application")
+                || s.contains("submit form")
+                || s.contains("confirm & submit")
+                || s.contains("confirm and submit")
+                || s.contains("send application")
+                || s.contains("complete application")
+                || s.contains("place order")
+                || s.contains("pay now")
+                || s.equals("submit");
+    }
+
+    /**
+     * Lists interactive buttons, links, tabs, checkboxes, and inputs in the foreground Chrome window
+     * via Windows UI Automation (no blind coordinates needed).
+     */
+    public static String listUiControls(String filter) {
+        String needle = filter == null ? "" : filter.trim().toLowerCase(Locale.ROOT);
+        if (isTestMode()) {
+            return "Simulated Chrome UI controls"
+                    + (needle.isEmpty() ? "" : " matching '" + needle + "'")
+                    + ":\n[1] Button | Easy Apply\n[2] Button | Upload resume\n[3] Button | Submit application";
+        }
+
+        StringBuilder ps = new StringBuilder();
+        ps.append("Add-Type -AssemblyName UIAutomationClient; ");
+        ps.append("Add-Type -AssemblyName UIAutomationTypes; ");
+        ps.append("$procs = Get-Process -Name chrome -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }; ");
+        ps.append("if (-not $procs) { Write-Output 'NO_CHROME_WINDOW'; exit 0 }; ");
+        ps.append("$hwnd = ($procs | Select-Object -First 1).MainWindowHandle; ");
+        ps.append("$root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd); ");
+        ps.append("$cond = New-Object System.Windows.Automation.OrCondition(");
+        ps.append("New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button),");
+        ps.append("New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Hyperlink),");
+        ps.append("New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::MenuItem),");
+        ps.append("New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::CheckBox),");
+        ps.append("New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::RadioButton),");
+        ps.append("New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::TabItem)); ");
+        ps.append("$all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond); ");
+        ps.append("$needle = ").append(ShellRunner.psQuote(needle)).append("; ");
+        ps.append("$out = @(); $idx = 0; ");
+        ps.append("foreach ($el in $all) { ");
+        ps.append("  $nm = ''; try { $nm = $el.Current.Name } catch {}; ");
+        ps.append("  if ([string]::IsNullOrWhiteSpace($nm)) { continue }; ");
+        ps.append("  if (-not $el.Current.IsEnabled) { continue }; ");
+        ps.append("  $idx++; ");
+        ps.append("  if ($needle -and -not $nm.ToLower().Contains($needle)) { continue }; ");
+        ps.append("  $role = $el.Current.ControlType.ProgrammaticName.Replace('ControlType.',''); ");
+        ps.append("  $out += ('[' + $idx + '] ' + $role + ' | ' + $nm.Replace(\"`n\",' ').Replace(\"`r\",' ')); ");
+        ps.append("  if ($out.Count -ge 40) { break } ");
+        ps.append("}; ");
+        ps.append("if ($out.Count -eq 0) { Write-Output 'NO_CONTROLS_MATCHED' } else { Write-Output ($out -join \"`n\") }");
+
+        ShellRunner.Result res = ShellRunner.powershell(ps.toString(), Duration.ofSeconds(12));
+        String out = res.output() != null ? res.output().trim() : "";
+        if (out.contains("NO_CHROME_WINDOW")) {
+            return "No active Google Chrome window is open to inspect, Boss.";
+        }
+        if (out.isEmpty() || out.contains("NO_CONTROLS_MATCHED")) {
+            return "No matching interactive controls found in Chrome"
+                    + (needle.isEmpty() ? "." : " for '" + needle + "'.");
+        }
+        return "Interactive Chrome controls:\n" + out;
+    }
+
+    /**
+     * Clicks a button, link, tab, checkbox, or list item inside the active Chrome window by
+     * visible label substring or 1-based index using UI Automation Invoke/Select/bounding-rect click.
+     */
+    public static String clickUiElement(String label, int oneBasedIndex) {
+        String needle = label == null ? "" : label.trim();
+        if (needle.isEmpty() && oneBasedIndex < 1) {
+            return "Please provide a button/link label or 1-based control index to click.";
+        }
+        if (isTestMode()) {
+            return "Simulated clicking Chrome UI control"
+                    + (!needle.isEmpty() ? " '" + needle + "'" : " #" + oneBasedIndex);
+        }
+
+        StringBuilder ps = new StringBuilder();
+        ps.append("Add-Type -AssemblyName UIAutomationClient; ");
+        ps.append("Add-Type -AssemblyName UIAutomationTypes; ");
+        ps.append("Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class JClick { [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int X, int Y); [DllImport(\"user32.dll\")] public static extern void mouse_event(uint dwFlags, int dx, int dy, uint dwData, int dwExtraInfo); }'; ");
+        ps.append("$ws = New-Object -ComObject WScript.Shell; ");
+        ps.append("$procs = Get-Process -Name chrome -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }; ");
+        ps.append("if (-not $procs) { Write-Output 'NO_CHROME_WINDOW'; exit 0 }; ");
+        ps.append("$p = $procs | Select-Object -First 1; ");
+        ps.append("$ws.AppActivate($p.Id) | Out-Null; Start-Sleep -Milliseconds 200; ");
+        ps.append("$root = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle); ");
+        ps.append("$cond = New-Object System.Windows.Automation.OrCondition(");
+        ps.append("New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button),");
+        ps.append("New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Hyperlink),");
+        ps.append("New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::MenuItem),");
+        ps.append("New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::CheckBox),");
+        ps.append("New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::RadioButton),");
+        ps.append("New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::TabItem)); ");
+        ps.append("$all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond); ");
+        ps.append("$needle = ").append(ShellRunner.psQuote(needle.toLowerCase(Locale.ROOT))).append("; ");
+        ps.append("$wantIdx = ").append(oneBasedIndex).append("; ");
+        ps.append("$target = $null; $idx = 0; ");
+        ps.append("foreach ($el in $all) { ");
+        ps.append("  $nm = ''; try { $nm = $el.Current.Name } catch {}; ");
+        ps.append("  if ([string]::IsNullOrWhiteSpace($nm) -or -not $el.Current.IsEnabled) { continue }; ");
+        ps.append("  $idx++; ");
+        ps.append("  if ($wantIdx -gt 0 -and $idx -eq $wantIdx) { $target = $el; break }; ");
+        ps.append("  if ($needle -and $nm.ToLower().Contains($needle)) { $target = $el; break } ");
+        ps.append("}; ");
+        ps.append("if (-not $target) { Write-Output 'CONTROL_NOT_FOUND'; exit 0 }; ");
+        ps.append("$tName = $target.Current.Name; ");
+        ps.append("$ip = $null; $sp = $null; $tp = $null; ");
+        ps.append("if ($target.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$ip)) { $ip.Invoke(); Write-Output ('CLICKED_INVOKE:' + $tName); exit 0 }; ");
+        ps.append("if ($target.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$tp)) { $tp.Toggle(); Write-Output ('CLICKED_TOGGLE:' + $tName); exit 0 }; ");
+        ps.append("if ($target.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$sp)) { $sp.Select(); Write-Output ('CLICKED_SELECT:' + $tName); exit 0 }; ");
+        ps.append("$rect = $target.Current.BoundingRectangle; ");
+        ps.append("if ($rect.IsEmpty -or $rect.Width -le 0) { Write-Output ('NO_BOUNDS:' + $tName); exit 0 }; ");
+        ps.append("$cx = [int]($rect.Left + ($rect.Width / 2)); $cy = [int]($rect.Top + ($rect.Height / 2)); ");
+        ps.append("[JClick]::SetCursorPos($cx, $cy) | Out-Null; Start-Sleep -Milliseconds 60; ");
+        ps.append("[JClick]::mouse_event(2, 0, 0, 0, 0); [JClick]::mouse_event(4, 0, 0, 0, 0); ");
+        ps.append("Write-Output ('CLICKED_MOUSE:' + $tName + ' @ ' + $cx + ',' + $cy)");
+
+        ShellRunner.Result res = ShellRunner.powershell(ps.toString(), Duration.ofSeconds(12));
+        String out = res.output() != null ? res.output().trim() : "";
+        if (out.contains("NO_CHROME_WINDOW")) {
+            return "No active Google Chrome window is open to click controls, Boss.";
+        }
+        if (out.contains("CONTROL_NOT_FOUND")) {
+            return "Could not find an enabled Chrome button/link matching '"
+                    + (!needle.isEmpty() ? needle : "#" + oneBasedIndex)
+                    + "'. Try inspect_ui_controls first to see exact control names.";
+        }
+        return "Chrome UI click result: " + out;
+    }
+
+    /**
+     * Completes an active Windows File Explorer "Open" / file-upload dialog by typing a validated
+     * local document path (e.g., Deena R - Resume.pdf) and confirming Open.
+     */
+    public static String uploadResumeInFileDialog(String validatedAbsolutePath) {
+        if (validatedAbsolutePath == null || validatedAbsolutePath.isBlank()) {
+            return "No validated document path provided for upload dialog.";
+        }
+        if (isTestMode()) {
+            return "Simulated uploading file in Windows File Picker dialog: " + validatedAbsolutePath;
+        }
+
+        StringBuilder ps = new StringBuilder();
+        ps.append("Add-Type -AssemblyName UIAutomationClient; ");
+        ps.append("Add-Type -AssemblyName UIAutomationTypes; ");
+        ps.append("Add-Type -AssemblyName System.Windows.Forms; ");
+        ps.append("$root = [System.Windows.Automation.AutomationElement]::RootElement; ");
+        ps.append("$dlg = $null; ");
+        ps.append("for ($try = 0; $try -lt 6 -and -not $dlg; $try++) { ");
+        ps.append("  $wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Window))); ");
+        ps.append("  foreach ($w in $wins) { ");
+        ps.append("    $cls = ''; $ttl = ''; try { $cls = $w.Current.ClassName; $ttl = $w.Current.Name } catch {}; ");
+        ps.append("    if ($cls -eq '#32770' -and ($ttl -match '(?i)open|choose|upload|select file')) { $dlg = $w; break }; ");
+        ps.append("    if ($ttl -match '(?i)^open$|^file upload$|^choose file to upload$') { $dlg = $w; break } ");
+        ps.append("  }; ");
+        ps.append("  if (-not $dlg) { Start-Sleep -Milliseconds 400 } ");
+        ps.append("}; ");
+        ps.append("if (-not $dlg) { Write-Output 'NO_FILE_DIALOG'; exit 0 }; ");
+        ps.append("$edit = $dlg.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty,'1148'))); ");
+        ps.append("if (-not $edit) { $edit = $dlg.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Edit))) }; ");
+        ps.append("if (-not $edit) { Write-Output 'NO_FILENAME_INPUT'; exit 0 }; ");
+        ps.append("$edit.SetFocus(); Start-Sleep -Milliseconds 120; ");
+        ps.append("$vp = $null; ");
+        ps.append("if ($edit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) { ");
+        ps.append("  $vp.SetValue(").append(ShellRunner.psQuote(validatedAbsolutePath)).append(") ");
+        ps.append("} else { ");
+        ps.append("  [System.Windows.Forms.Clipboard]::SetText(").append(ShellRunner.psQuote(validatedAbsolutePath)).append("); ");
+        ps.append("  [System.Windows.Forms.SendKeys]::SendWait('^a^v'); ");
+        ps.append("}; ");
+        ps.append("Start-Sleep -Milliseconds 150; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); ");
+        ps.append("Write-Output 'UPLOAD_DIALOG_SUBMITTED'");
+
+        ShellRunner.Result res = ShellRunner.powershell(ps.toString(), Duration.ofSeconds(12));
+        String out = res.output() != null ? res.output().trim() : "";
+        if (out.contains("NO_FILE_DIALOG")) {
+            return "No active Windows File Upload ('Open') dialog was found. Click the portal's Upload/Attach Resume button first using click_ui_element, then call upload_resume_file.";
+        }
+        if (out.contains("UPLOAD_DIALOG_SUBMITTED")) {
+            return "Selected and submitted file in Windows File Picker dialog: " + validatedAbsolutePath;
+        }
+        return "File dialog upload attempt result: " + out;
+    }
 }

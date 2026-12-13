@@ -1183,25 +1183,8 @@ public class ToolRegistry {
             }
             """,
             args -> {
-                String pathArg = args.getOrDefault("path", "").trim();
+                String pathArg = resolveResumeOrDocPath(args.getOrDefault("path", "").trim());
                 String question = args.getOrDefault("question", "").trim();
-                if (pathArg.isEmpty() || "resume".equalsIgnoreCase(pathArg) || "my resume".equalsIgnoreCase(pathArg)) {
-                    String saved = MemoryVault.getInstance().recall("resume_path");
-                    if (saved != null && !saved.isBlank() && java.nio.file.Files.exists(java.nio.file.Paths.get(saved))) {
-                        pathArg = saved;
-                    } else {
-                        List<java.io.File> matches = chatbot.system.UserFileHelper.findFiles("resume");
-                        for (java.io.File f : matches) {
-                            if (f.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".pdf")) {
-                                pathArg = f.getAbsolutePath();
-                                break;
-                            }
-                        }
-                        if (pathArg.isEmpty() && !matches.isEmpty()) {
-                            pathArg = matches.get(0).getAbsolutePath();
-                        }
-                    }
-                }
                 chatbot.system.UserFileHelper.ValidationResult vr =
                         chatbot.system.UserFileHelper.validateReadableDocument(pathArg);
                 if (!vr.ok) {
@@ -1214,5 +1197,107 @@ public class ToolRegistry {
                 return ChatbotServer.analyzeDocumentFile(vr.file, question);
             }
         ));
+
+        // 44. Inspect Interactive UI Controls in Active Chrome Window
+        register(new Tool(
+            "inspect_ui_controls",
+            "List visible clickable buttons, links, tabs, checkboxes, and radio controls inside the active Chrome window via Windows UI Automation so you can click exact buttons like 'Easy Apply', 'Apply now', 'Next', or 'Upload resume'.",
+            """
+            {
+              "type": "object",
+              "properties": {
+                "filter": {
+                  "type": "string",
+                  "description": "Optional text filter (e.g. 'apply', 'upload', 'next', 'submit', or empty for all)"
+                }
+              }
+            }
+            """,
+            args -> chatbot.system.BrowserSessionHelper.listUiControls(args.getOrDefault("filter", ""))
+        ));
+
+        // 45. Click a UI Button / Link / Tab in Active Chrome Window
+        register(new Tool(
+            "click_ui_element",
+            "Click a button, link, email row, tab, or checkbox inside the active Chrome window by visible label substring or 1-based index from inspect_ui_controls. Final submit/apply-submit buttons require SecurityGuard approval.",
+            """
+            {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "description": "Visible button or link text to click (e.g. 'Easy Apply', 'Apply now', 'Upload resume', 'Next')"
+                },
+                "index": {
+                  "type": "string",
+                  "description": "Optional 1-based control index from inspect_ui_controls if clicking by number"
+                }
+              }
+            }
+            """,
+            args -> {
+                String label = args.getOrDefault("label", "").trim();
+                int idx = -1;
+                String idxStr = args.getOrDefault("index", "").replaceAll("[^0-9]", "");
+                if (!idxStr.isEmpty()) {
+                    try { idx = Integer.parseInt(idxStr); } catch (Exception ignored) {}
+                }
+                if (chatbot.system.BrowserSessionHelper.isFinalSubmitLabel(label)) {
+                    SecurityGuard.SecurityAssessment assessment =
+                            assessWithSession("click_browser_submit", label);
+                    if (!assessment.allowedImmediately) {
+                        return "[CONFIRMATION REQUIRED] Clicking final submit button '" + label
+                                + "' requires explicit approval. Approve token: " + assessment.approvalToken;
+                    }
+                }
+                return chatbot.system.BrowserSessionHelper.clickUiElement(label, idx);
+            }
+        ));
+
+        // 46. Complete Windows File Picker Upload Dialog with Validated Resume PDF
+        register(new Tool(
+            "upload_resume_file",
+            "Select and upload the user's validated resume PDF (or local document in Desktop/Documents/Downloads) when a Windows File Explorer 'Open' / Upload dialog is visible after clicking an Upload/Attach Resume button.",
+            """
+            {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "description": "File path or 'resume' (defaults to saved resume_path such as Deena R - Resume.pdf)"
+                }
+              }
+            }
+            """,
+            args -> {
+                String pathArg = resolveResumeOrDocPath(args.getOrDefault("path", "resume").trim());
+                chatbot.system.UserFileHelper.ValidationResult vr =
+                        chatbot.system.UserFileHelper.validateReadableDocument(pathArg);
+                if (!vr.ok) {
+                    return vr.error;
+                }
+                return chatbot.system.BrowserSessionHelper.uploadResumeInFileDialog(vr.file.getAbsolutePath());
+            }
+        ));
+    }
+
+    private static String resolveResumeOrDocPath(String pathArg) {
+        if (pathArg == null || pathArg.isEmpty() || "resume".equalsIgnoreCase(pathArg) || "my resume".equalsIgnoreCase(pathArg)) {
+            String saved = MemoryVault.getInstance().recall("resume_path");
+            if (saved != null && !saved.isBlank() && java.nio.file.Files.exists(java.nio.file.Paths.get(saved))) {
+                return saved;
+            }
+            List<java.io.File> matches = chatbot.system.UserFileHelper.findFiles("resume");
+            for (java.io.File f : matches) {
+                if (f.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".pdf")) {
+                    return f.getAbsolutePath();
+                }
+            }
+            if (!matches.isEmpty()) {
+                return matches.get(0).getAbsolutePath();
+            }
+            return "";
+        }
+        return pathArg;
     }
 }

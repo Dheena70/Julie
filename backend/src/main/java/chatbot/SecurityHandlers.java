@@ -87,6 +87,8 @@ public final class SecurityHandlers {
             return chatbot.system.ChromeProfileHelper.launchChrome(p[0], p.length > 1 ? p[1] : null);
         } else if ("submit_browser_form".equals(action.actionType)) {
             return chatbot.system.BrowserSessionHelper.fillActiveForm(action.parameter, true);
+        } else if ("click_browser_submit".equals(action.actionType)) {
+            return chatbot.system.BrowserSessionHelper.clickUiElement(action.parameter, -1);
         } else if ("hotkey".equals(action.actionType)) {
             return SYS_ACTIONS.simulateHotkey(action.parameter);
         } else if ("video_edit".equals(action.actionType) || "executeVideoEdit".equals(action.actionType)) {
