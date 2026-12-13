@@ -54,6 +54,8 @@ namespace Jarvis
         private static DateTime lastAlertTime = DateTime.MinValue;
         private static DateTime lastSensitiveTriggerTime = DateTime.MinValue;
         private static DateTime lastOwnerVerifiedAt = DateTime.MinValue;
+        private static DateTime lastBackendStartAttempt = DateTime.MinValue;
+        private static readonly object backendBootLock = new object();
         private static bool wasIdle = false;
         private static volatile bool isWorkstationLocked = false;
 
@@ -618,15 +620,22 @@ namespace Jarvis
                     telegramCommandThread.IsBackground = true;
                     telegramCommandThread.Start();
 
-                    // Offline Queue Sync Worker Thread
+                    // Offline Queue Sync + 24/7 Backend Keepalive Watchdog Thread
                     Thread offlineSyncThread = new Thread(() =>
                     {
+                        int loopCount = 0;
                         while (true)
                         {
                             try
                             {
                                 Thread.Sleep(25000);
+                                loopCount++;
                                 FlushPendingAlertsQueue();
+                                // Keep ChatbotServer online 24/7 whenever port 5000 drops
+                                if (!IsPortOpen("127.0.0.1", 5000, 400))
+                                {
+                                    StartBackendProcess();
+                                }
                             }
                             catch { }
                         }
@@ -647,7 +656,12 @@ namespace Jarvis
         {
             try
             {
-                if (IsPortOpen("127.0.0.1", 5000, 300)) return;
+                lock (backendBootLock)
+                {
+                    if (IsPortOpen("127.0.0.1", 5000, 300)) return;
+                    if ((DateTime.Now - lastBackendStartAttempt).TotalSeconds < 45) return;
+                    lastBackendStartAttempt = DateTime.Now;
+                }
                 ProcessStartInfo psi = new ProcessStartInfo
                 {
                     FileName = "java",
@@ -657,7 +671,7 @@ namespace Jarvis
                     CreateNoWindow = true
                 };
                 Process.Start(psi);
-                LogLine("Started JARVIS ChatbotServer via Sentinel offline /start command.");
+                LogLine("Started JARVIS ChatbotServer via Sentinel 24/7 watchdog / boot.");
             }
             catch (Exception ex)
             {
@@ -929,6 +943,13 @@ namespace Jarvis
                             reason, windowTitle, faceDiag));
                         return;
                     }
+                    if (dark)
+                    {
+                        LogLine(string.Format("Camera closed/dark during Sensitive Access ({0}): '{1}' -> alert suppressed.",
+                            reason, windowTitle));
+                        SafeDelete(keptCam);
+                        return;
+                    }
 
                     string timeStr = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
                     string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
@@ -1013,16 +1034,23 @@ namespace Jarvis
                         return;
                     }
 
+                    if (dark)
+                    {
+                        LogLine(string.Format("Camera closed/dark on {0} ({1}) -> alert suppressed as requested.", triggerReason, faceDiag));
+                        SafeDelete(keptCam);
+                        return;
+                    }
+
                     string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
                     string screenPhoto = Path.Combine(tempDir, "intruder_screen_" + stamp + ".png");
 
-                    LogLine(string.Format("ALERT TRIGGERED (Face Mismatch / Blocked): {0} diag={1}", triggerReason, faceDiag));
+                    LogLine(string.Format("ALERT TRIGGERED (Face Mismatch): {0} diag={1}", triggerReason, faceDiag));
 
                     CaptureDesktopScreen(screenPhoto);
 
                     string token = GetTelegramToken();
                     string chatId = GetOwnerChatId();
-                    string faceNote = dark ? "Notice: Camera shutter is closed or obscured." : "Face did NOT match Owner.";
+                    string faceNote = "Face did NOT match Owner.";
                     string captionCam = string.Format("SECURITY ALERT, Boss! - Trigger: {0} - {1} - Time: {2} - Device: Laptop (ELCOT)",
                         triggerReason, faceNote, timeStr);
 
@@ -1176,6 +1204,15 @@ namespace Jarvis
                             else if (l.StartsWith("CAM=")) cam = l.Substring(4);
                             else if (l.StartsWith("SCREEN=")) screen = l.Substring(7);
                             else if (l.StartsWith("CAPTION=")) caption = l.Substring(8);
+                        }
+
+                        if (caption.IndexOf("Camera shutter", StringComparison.OrdinalIgnoreCase) >= 0
+                                || caption.IndexOf("obscured", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            SafeDelete(cam);
+                            SafeDelete(screen);
+                            File.Delete(f);
+                            continue;
                         }
 
                         string syncCaption = string.Format("[OFFLINE SYNC ALERT, Boss!] (Captured while offline at {0}) - {1}", time, caption);
