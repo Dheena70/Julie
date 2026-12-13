@@ -1960,9 +1960,7 @@ if (isRestartCommand) {
         // PRIORITY ACTION 2: Launch Apps & Websites Directly (English & Tamil)
         boolean isMemoryOrFavoriteQuestion = rawTrimLower.contains("favorite") || rawTrimLower.contains("favourite")
                 || rawTrimLower.contains("remember") || rawTrimLower.contains("memory") || rawTrimLower.contains("know about")
-                || rawTrimLower.startsWith("where ") || rawTrimLower.startsWith("but where ")
-                || rawTrimLower.startsWith("which song") || rawTrimLower.startsWith("what song")
-                || rawTrimLower.contains("where the song") || rawTrimLower.contains("where is the song");
+                || rawTrimLower.startsWith("where ") || rawTrimLower.startsWith("but where ") || rawTrimLower.contains("where the song") || rawTrimLower.contains("where is the song") || rawTrimLower.contains("which song is playing");
 
         boolean hasSongKeywords = !isStopMedia && !isMemoryOrFavoriteQuestion && (rawTrimLower.contains("song") || rawTrimLower.contains("songs") || rawTrimLower.contains("music")
                 || rawTrimLower.contains("paatu") || rawTrimLower.contains("paattu") || rawTrimLower.contains("track")
@@ -1978,7 +1976,7 @@ if (isRestartCommand) {
                 || rawTrimLower.contains(" ah open") || rawTrimLower.contains(" a open")
                 || rawTrimLower.contains(" launch pannu") || rawTrimLower.contains(" start pannu")
                 || rawTrimLower.equals("youtube") || rawTrimLower.equals("instagram") || rawTrimLower.equals("insta")
-                || rawTrimLower.equals("whatsapp") || rawTrimLower.equals("spotify") || rawTrimLower.equals("notepad")
+                || rawTrimLower.equals("spotify") || rawTrimLower.equals("notepad")
                 || rawTrimLower.equals("calculator") || rawTrimLower.equals("calc") || rawTrimLower.equals("chrome"))
                 && !hasSongKeywords && !rawTrimLower.contains("record");
 

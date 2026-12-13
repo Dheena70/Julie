@@ -73,16 +73,16 @@ public class ProactiveManager {
     private volatile String lastMorningWishDate = "";
     private volatile String lastEveningWishDate = "";
     private volatile String lastLateNightCareDate = "";
+    private final AtomicLong lastLateNightCareTime = new AtomicLong(0);
+    private static final long LATE_NIGHT_CARE_COOLDOWN = 8 * 60 * 60 * 1000L; // 8 hours (once per night)
+    private static volatile java.nio.file.Path lateNightStateFile =
+            java.nio.file.Paths.get("temp", "latenight_last_alert.txt");
 
-    // Hydration & late-night cooldown trackers (persisted across restarts)
+    // Hydration tracker (cooldown 60 minutes / 1 hour, persisted across restarts)
     private final AtomicLong lastHydrationAlertTime = new AtomicLong(0);
-    private final AtomicLong lastLateNightAlertTime = new AtomicLong(0);
     private static final long HYDRATION_COOLDOWN = 60 * 60 * 1000L; // 60 minutes
-    private static final long LATE_NIGHT_CARE_COOLDOWN = 6 * 60 * 60 * 1000L; // 6 hours (prevents 11:53 PM + 12:00 AM double alert)
     private static volatile java.nio.file.Path hydrationStateFile =
             java.nio.file.Paths.get("temp", "hydration_last_alert.txt");
-    private static volatile java.nio.file.Path lateNightStateFile =
-            java.nio.file.Paths.get("temp", "late_night_last_alert.txt");
 
     public static long getHydrationCooldownMs() {
         return HYDRATION_COOLDOWN;
@@ -101,11 +101,25 @@ public class ProactiveManager {
                     lastHydrationAlertTime.compareAndSet(0, saved);
                 }
             }
+        } catch (Exception ignored) {}
+        try {
             if (lateNightStateFile != null && java.nio.file.Files.exists(lateNightStateFile)) {
-                long savedLate = Long.parseLong(java.nio.file.Files.readString(lateNightStateFile).trim());
-                if (savedLate > 0) {
-                    lastLateNightAlertTime.compareAndSet(0, savedLate);
+                long savedNight = Long.parseLong(java.nio.file.Files.readString(lateNightStateFile).trim());
+                if (savedNight > 0) {
+                    lastLateNightCareTime.compareAndSet(0, savedNight);
                 }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void saveLateNightState(long ts) {
+        if (Boolean.getBoolean("jarvis.test") && lateNightStateFile == null) return;
+        try {
+            if (lateNightStateFile != null) {
+                if (lateNightStateFile.getParent() != null) {
+                    java.nio.file.Files.createDirectories(lateNightStateFile.getParent());
+                }
+                java.nio.file.Files.writeString(lateNightStateFile, String.valueOf(ts));
             }
         } catch (Exception ignored) {}
     }
@@ -330,20 +344,14 @@ public class ProactiveManager {
             }
         }
 
-        // 6. Late Night Sleep & Health Care (11:30 PM - 4:30 AM, max once per 6 hours across midnight/restarts)
+        // 6. Late Night Sleep & Health Care (11:30 PM - 4:30 AM, persisted max once per 8h night)
         if (hour >= 23 || hour < 4) {
+            loadHydrationState();
             if (!today.equals(lastLateNightCareDate)
-                    && (currentMs - lastLateNightAlertTime.get() >= LATE_NIGHT_CARE_COOLDOWN)) {
+                    && (currentMs - lastLateNightCareTime.get() >= LATE_NIGHT_CARE_COOLDOWN)) {
                 lastLateNightCareDate = today;
-                lastLateNightAlertTime.set(currentMs);
-                try {
-                    if (!(Boolean.getBoolean("jarvis.test") && hydrationStateFile == null) && lateNightStateFile != null) {
-                        if (lateNightStateFile.getParent() != null) {
-                            java.nio.file.Files.createDirectories(lateNightStateFile.getParent());
-                        }
-                        java.nio.file.Files.writeString(lateNightStateFile, String.valueOf(currentMs));
-                    }
-                } catch (Exception ignored) {}
+                lastLateNightCareTime.set(currentMs);
+                saveLateNightState(currentMs);
                 String voice = "Boss, it is late night. Your health and rest are top priority. Please drink some water and get proper sleep.";
                 String tele = "Boss, time romba late aagiduchu!\n"
                             + "Olunga thoongunga Boss. Continuous-aa muzhikkirathu udambukku nallathilla.\n"

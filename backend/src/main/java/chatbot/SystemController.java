@@ -403,7 +403,20 @@ public class SystemController {
                 if (videoId != null) {
                     String watchUrl = "https://www.youtube.com/watch?v=" + videoId + "&autoplay=1";
                     openUrl(watchUrl);
-                    return "Playing \"" + cleanQuery + "\" directly on YouTube in your Chrome Personal profile ('Alone'), Sir! ";
+
+                    // Background thread: activate Chrome and press Space to trigger playback
+                    new Thread(() -> {
+                        try {
+                            Thread.sleep(2200);
+                            activateAppWindow("Chrome");
+                            Thread.sleep(400);
+                            Robot robot = new Robot();
+                            robot.keyPress(KeyEvent.VK_SPACE);
+                            robot.keyRelease(KeyEvent.VK_SPACE);
+                        } catch (Exception ignored) {}
+                    }).start();
+
+                    return "Playing \"" + cleanQuery + "\" directly on YouTube, Sir! ";
                 }
             }
         } catch (Exception e) {
@@ -1588,16 +1601,12 @@ public class SystemController {
             return closeAllApps();
         }
 
-        String procName;
-        if ("whatsapp".equals(clean)) {
-            procName = "WhatsApp.Root,WhatsApp";
-        } else {
-            Optional<AppResolver.AppEntry> resolved = AppResolver.getInstance().resolve(appName);
-            if (resolved.isEmpty()) {
-                return "I don't have '" + appName + "' in my app list, Boss.";
-            }
-            procName = resolved.get().processName();
+        Optional<AppResolver.AppEntry> resolved = AppResolver.getInstance().resolve(appName);
+        if (resolved.isEmpty()) {
+            return "I don't have '" + appName + "' in my app list, Boss.";
         }
+        AppResolver.AppEntry entry = resolved.get();
+        String procName = entry.processName();
         if (procName == null || procName.isBlank() || procName.equalsIgnoreCase("explorer")
                 || procName.equalsIgnoreCase("system") || procName.equalsIgnoreCase("svchost")
                 || procName.equalsIgnoreCase("antigravity")) {

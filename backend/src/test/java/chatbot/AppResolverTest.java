@@ -58,6 +58,13 @@ public class AppResolverTest {
         Optional<AppEntry> taskmgr = resolver.resolve("task manager");
         assertTrue("Resolve task manager", taskmgr.isPresent() && "taskmgr.exe".equals(taskmgr.get().launchTarget()));
 
+        Optional<AppEntry> whatsapp = resolver.resolve("whatsapp");
+        assertTrue("Resolve whatsapp with WhatsApp.Root process",
+                whatsapp.isPresent() && whatsapp.get().processName().contains("WhatsApp.Root"));
+
+        Optional<AppEntry> edge = resolver.resolve("edge");
+        assertTrue("Resolve edge", edge.isPresent() && "msedge.exe".equals(edge.get().launchTarget()));
+
         Optional<AppEntry> chrome = resolver.resolve("chrome");
         assertTrue("Resolve chrome", chrome.isPresent() && "chrome.exe".equals(chrome.get().launchTarget()));
 

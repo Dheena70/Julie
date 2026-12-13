@@ -28,3 +28,6 @@ chrome	chrome.exe	chrome	exe
 camera	microsoft.windows.camera:	WindowsCamera	uri
 spotify	spotify.exe	Spotify	exe
 youtube	https://www.youtube.com	chrome	url
+whatsapp	whatsapp:	WhatsApp.Root,WhatsApp	uri
+edge	msedge.exe	msedge	exe
+unigram	unigram.exe	Unigram	exe

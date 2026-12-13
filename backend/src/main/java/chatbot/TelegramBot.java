@@ -258,7 +258,14 @@ public class TelegramBot {
                 }
 
                 long msgId = parseLongAfter(updateBlock, 0, "\"message\"", "\"message_id\"");
+                long msgDate = parseLongAfter(updateBlock, 0, "\"message\"", "\"date\"");
                 if (text != null && !text.isBlank()) {
+                    if (isStaleActionCommand(msgDate, text, System.currentTimeMillis() / 1000L)) {
+                        System.out.println("[Telegram] Ignored stale queued command: " + text);
+                        if (nextUpdateIdx == -1) break;
+                        idx = nextUpdateIdx;
+                        continue;
+                    }
                     final String finalText = text;
                     final long finalMsgId = msgId;
                     System.out.println("[Telegram] Message from " + finalChatId + ": " + finalText);
@@ -435,6 +442,38 @@ public class TelegramBot {
             }
         } catch (Exception ignored) {}
         return null;
+    }
+
+    static boolean isStaleActionCommand(long msgDateSec, String text, long nowEpochSec) {
+        if (msgDateSec <= 0 || text == null || nowEpochSec - msgDateSec <= 120) return false;
+        String lower = text.trim().toLowerCase();
+        return lower.equals("/lock") || lower.equals("lock") || lower.contains("lock workstation")
+                || lower.equals("/shutdown") || lower.equals("shutdown")
+                || lower.equals("/restart") || lower.equals("restart") || lower.equals("reboot")
+                || lower.equals("/sleep") || lower.equals("sleep")
+                || lower.equals("/resume") || lower.contains("resume surveillance");
+    }
+
+    static String extractAppTargetClean(String trimmedRemainder) {
+        if (trimmedRemainder == null) return "";
+        return trimmedRemainder
+                .replaceAll("(?i)^(?:the\\s+|my\\s+)", "")
+                .replaceAll("(?i)\\s+(?:app|application|program|software|window)$", "")
+                .trim();
+    }
+
+    static boolean isComplexOpenCommand(String lower) {
+        if (lower == null) return false;
+        return lower.contains("profile") || lower.contains("account")
+                || lower.contains("thala") || lower.contains("alone")
+                || lower.contains("safehire") || lower.contains("peral")
+                || lower.contains("mallika") || lower.contains("pavithra")
+                || lower.contains("personal") || lower.contains("professional")
+                || lower.contains("project") || lower.contains("family")
+                || lower.contains("friend") || lower.contains("private")
+                || lower.contains("link") || lower.contains("1st") || lower.contains("2nd") || lower.contains("3rd")
+                || lower.contains("first") || lower.contains("second")
+                || lower.contains(" and ") || lower.contains(" then ");
     }
 
     static boolean hasCompoundTaskWithScreenshot(String text) {
@@ -745,17 +784,18 @@ public class TelegramBot {
             return;
         }
 
-        // Fast-path: Specific application close
+        // Fast-path: Specific application close (only when target resolves to a real app, else let AI/ChatEngine handle)
         if ((lower.startsWith("close ") || lower.startsWith("kill ") || lower.startsWith("terminate ")
                 || lower.endsWith(" close pannu") || lower.endsWith(" close")
                 || lower.contains(" ah close") || lower.contains(" a close"))
                 && !lower.contains("all") && !lower.contains("everything") && !lower.contains("camera")) {
-            String targetApp = lower
+            String rawTarget = lower
                     .replaceAll("(?i)^(?:close|kill|terminate|exit)\\s+", "")
                     .replaceAll("(?i)\\s*(?:ah|a)?\\s*(?:close\\s+pannu|close|moodu)\\s*$", "")
                     .replaceAll("(?i)\\b(?:ah|a)\\b$", "")
                     .trim();
-            if (!targetApp.isEmpty()) {
+            String targetApp = extractAppTargetClean(rawTarget);
+            if (!targetApp.isEmpty() && chatbot.system.AppResolver.getInstance().isAllowed(targetApp)) {
                 String res = SystemController.closeApp(targetApp);
                 sendMessage(chatId, res);
                 Thread.startVirtualThread(() -> {
@@ -765,20 +805,20 @@ public class TelegramBot {
             }
         }
 
-        // Fast-path: Specific application open / launch (skip compound/Chrome-profile requests so Pro Agent handles them)
+        // Fast-path: Specific application open / launch (skip profile/multi-step browser commands -> Pro Agent)
         if ((lower.startsWith("open ") || lower.startsWith("launch ") || lower.startsWith("start ")
                 || lower.endsWith(" open pannu") || lower.contains(" ah open") || lower.contains(" a open"))
+                && !isComplexOpenCommand(lower)
                 && !lower.contains("youtube") && !lower.contains("song") && !lower.contains("music")
                 && !lower.contains("ultron") && !lower.contains("camera") && !lower.contains("record")
-                && !lower.contains("whatsapp") && !lower.contains("screenshot") && !lower.contains("menu")
-                && !lower.contains("account") && !lower.contains("profile")
-                && !lower.contains(" and ") && !lower.contains(" then ")) {
-            String targetApp = lower
+                && !lower.contains("whatsapp") && !lower.contains("screenshot") && !lower.contains("menu")) {
+            String rawTarget = lower
                     .replaceAll("(?i)^(?:open|launch|start)\\s+", "")
                     .replaceAll("(?i)\\s*(?:ah|a)?\\s*(?:open\\s+pannu|open|launch\\s+pannu)\\s*$", "")
                     .replaceAll("(?i)\\b(?:ah|a)\\b$", "")
                     .trim();
-            if (!targetApp.isEmpty()) {
+            String targetApp = extractAppTargetClean(rawTarget);
+            if (!targetApp.isEmpty() && chatbot.system.AppResolver.getInstance().isAllowed(targetApp)) {
                 String res = SystemController.launchApp(targetApp);
                 sendMessage(chatId, res);
                 Thread.startVirtualThread(() -> {

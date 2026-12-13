@@ -201,6 +201,17 @@ public class TelegramOwnerTest {
         check("Standalone screenshot is NOT compound task", false,
                 TelegramBot.hasCompoundTaskWithScreenshot("send me the screenshot"));
 
+        // Stale update & natural open/close target checks
+        long nowSec = System.currentTimeMillis() / 1000L;
+        check("Old queued /lock command (>120s) is rejected as stale", true,
+                TelegramBot.isStaleActionCommand(nowSec - 3600, "lock", nowSec));
+        check("Fresh /lock command (<120s) is accepted", false,
+                TelegramBot.isStaleActionCommand(nowSec - 5, "/lock", nowSec));
+        check("App target cleaner extracts whatsapp from 'the whatsapp application'", "whatsapp",
+                TelegramBot.extractAppTargetClean("the whatsapp application"));
+        check("Profile open command bypasses naive Telegram launchApp fast-path", true,
+                TelegramBot.isComplexOpenCommand("open chrome on my personal account"));
+
             System.out.println("Telegram Owner Tests: " + passed + " passed, 0 failed.");
         } finally {
             TelegramBot.setOwnerFileForTest(null);

@@ -191,7 +191,8 @@ namespace Jarvis
             if (string.IsNullOrEmpty(windowTitle)) return false;
             string lower = windowTitle.ToLower();
 
-            if (lower == "desktop" || lower == "program manager" || lower == "windows default lock screen" || lower.Length < 3)
+            if (lower == "desktop" || lower == "program manager" || lower == "windows default lock screen" || lower.Length < 3
+                || lower.Contains("jarvissecuritysentinel"))
             {
                 return false;
             }
@@ -441,6 +442,18 @@ namespace Jarvis
                     }
 
                     // Startup check on system power-on / sign-in / restart (face-verified first)
+                    // Also auto-boot full JARVIS ChatbotServer on logon if port 5000 is not already up
+                    if (isLogonOrStartup)
+                    {
+                        Thread autoBootBackend = new Thread(() =>
+                        {
+                            Thread.Sleep(2000);
+                            StartBackendProcess();
+                        });
+                        autoBootBackend.IsBackground = true;
+                        autoBootBackend.Start();
+                    }
+
                     if (!IsAccessAuthorized())
                     {
                         Thread startupAlertThread = new Thread(() =>
@@ -778,6 +791,22 @@ namespace Jarvis
 
                 string rawText = Regex.Unescape(textMatch.Groups[1].Value).Trim();
                 string lower = rawText.ToLowerInvariant();
+                Match dateMatch = Regex.Match(block, "\"date\"\\s*:\\s*(\\d+)");
+                if (dateMatch.Success)
+                {
+                    long msgDateSec;
+                    if (long.TryParse(dateMatch.Groups[1].Value, out msgDateSec) && msgDateSec > 0)
+                    {
+                        long nowSec = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+                        bool isAction = lower == "/lock" || lower == "lock" || lower == "lock system" || lower == "lock pc"
+                            || lower == "/resume" || lower == "/start" || lower == "/startbackend" || IsTrustCommand(lower);
+                        if (isAction && (nowSec - msgDateSec) > 120)
+                        {
+                            LogLine("Ignored stale offline Telegram command (>" + (nowSec - msgDateSec) + "s old): " + rawText);
+                            continue;
+                        }
+                    }
+                }
                 LogLine("Offline Sentinel Telegram command from Owner: " + rawText);
 
                 if (IsTrustCommand(lower))
