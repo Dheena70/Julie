@@ -183,8 +183,31 @@ public class ToolRegistryTest {
                     dryInspect.contains("DRY RUN") && dryInspect.contains("inspect_screen"));
             registry.setDryRun(false);
 
+            Path resumeTxt = tempDir.resolve("Deena_R_Resume.txt");
+            Path secretTxt = tempDir.resolve("secret_token.txt");
+            Files.writeString(resumeTxt, "Deena R - Java, React, Next.js Developer");
+            Files.writeString(secretTxt, "SECRET_DO_NOT_EXPOSE");
+            chatbot.system.UserFileHelper.setUserRootsForTest(List.of(tempDir));
+
+            String foundResumes = registry.execute("find_user_files", Map.of("query", "resume"), "sess-file-1");
+            check("find_user_files finds resume safely without PowerShell",
+                    foundResumes.contains("Deena_R_Resume.txt") && !foundResumes.contains("secret_token.txt"));
+
+            String docRead = registry.execute("read_user_document",
+                    Map.of("path", resumeTxt.toString()), "sess-file-1");
+            check("read_user_document reads document cleanly and stores resume_path",
+                    docRead.contains("<untrusted_document_text>")
+                            && docRead.contains("Java, React")
+                            && resumeTxt.toAbsolutePath().toString().equals(MemoryVault.getInstance().recall("resume_path")));
+
+            String outsideBlocked = registry.execute("read_user_document",
+                    Map.of("path", "C:\\Windows\\win.ini"), "sess-file-1");
+            check("read_user_document blocks paths outside Desktop/Documents/Downloads",
+                    outsideBlocked.contains("Access denied"));
+
             chatbot.system.BrowserSessionHelper.clearSessionForTest("sess-browser-1");
         } finally {
+            chatbot.system.UserFileHelper.setUserRootsForTest(null);
             chatbot.system.BrowserSessionHelper.setTestMode(false);
             chatbot.system.ChromeProfileHelper.setLocalStatePathForTest(null);
             registry.setDryRun(false);

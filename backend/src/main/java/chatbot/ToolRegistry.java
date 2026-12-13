@@ -353,7 +353,7 @@ public class ToolRegistry {
         // 9. Run PowerShell (PROTECTED by SecurityGuard)
         register(new Tool(
             "run_powershell",
-            "Execute a PowerShell command on the user's computer. Only use when no other tool can do the job. High-risk actions will require user approval.",
+            "Execute a PowerShell command on the user's computer. Only use when no other tool can do the job. NEVER use PowerShell to search for or read resumes, PDFs, or Desktop/Documents files — use find_user_files and read_user_document instead! High-risk actions will require user approval.",
             """
             {
               "type": "object",
@@ -1127,6 +1127,91 @@ public class ToolRegistry {
                 }
                 String analysis = ChatbotServer.analyzeImageFile(shot, question);
                 return "Active Window: " + activeWin + "\n" + analysis;
+            }
+        ));
+
+        // 42. Safe Read-Only User File Finder (Desktop, Documents, Downloads; no PowerShell)
+        register(new Tool(
+            "find_user_files",
+            "Safely find files (such as resumes, PDFs, or documents) inside the user's Desktop, Documents, and Downloads folders without triggering PowerShell security prompts.",
+            """
+            {
+              "type": "object",
+              "properties": {
+                "query": {
+                  "type": "string",
+                  "description": "Filename keyword to search for (e.g. 'resume', 'deena', '.pdf')"
+                }
+              },
+              "required": ["query"]
+            }
+            """,
+            args -> {
+                String q = args.getOrDefault("query", "").trim();
+                List<java.io.File> found = chatbot.system.UserFileHelper.findFiles(q);
+                if (found.isEmpty()) {
+                    return "No matching files found for '" + q + "' in Desktop, Documents, or Downloads.";
+                }
+                StringBuilder sb = new StringBuilder("Found " + found.size() + " matching file(s):\n");
+                for (int i = 0; i < found.size(); i++) {
+                    java.io.File f = found.get(i);
+                    sb.append(i + 1).append(". ").append(f.getName())
+                      .append(" -> ").append(f.getAbsolutePath())
+                      .append(" (").append(f.length()).append(" bytes)\n");
+                }
+                return sb.toString().trim();
+            }
+        ));
+
+        // 43. Safe Read-Only Resume / PDF / Document Reader (no PowerShell)
+        register(new Tool(
+            "read_user_document",
+            "Safely read a PDF or text document (especially the user's resume) inside Desktop, Documents, or Downloads. If path is omitted or 'resume', uses the remembered resume path or finds '*resume*.pdf'. Automatically remembers the resume path when reading a resume.",
+            """
+            {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "description": "Full file path (e.g. C:\\Users\\ELCOT\\Desktop\\Deena R - Resume.pdf) or 'resume' to use stored/default resume"
+                },
+                "question": {
+                  "type": "string",
+                  "description": "What to extract (e.g. 'Extract skills, experience level, education, and projects')"
+                }
+              }
+            }
+            """,
+            args -> {
+                String pathArg = args.getOrDefault("path", "").trim();
+                String question = args.getOrDefault("question", "").trim();
+                if (pathArg.isEmpty() || "resume".equalsIgnoreCase(pathArg) || "my resume".equalsIgnoreCase(pathArg)) {
+                    String saved = MemoryVault.getInstance().recall("resume_path");
+                    if (saved != null && !saved.isBlank() && java.nio.file.Files.exists(java.nio.file.Paths.get(saved))) {
+                        pathArg = saved;
+                    } else {
+                        List<java.io.File> matches = chatbot.system.UserFileHelper.findFiles("resume");
+                        for (java.io.File f : matches) {
+                            if (f.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".pdf")) {
+                                pathArg = f.getAbsolutePath();
+                                break;
+                            }
+                        }
+                        if (pathArg.isEmpty() && !matches.isEmpty()) {
+                            pathArg = matches.get(0).getAbsolutePath();
+                        }
+                    }
+                }
+                chatbot.system.UserFileHelper.ValidationResult vr =
+                        chatbot.system.UserFileHelper.validateReadableDocument(pathArg);
+                if (!vr.ok) {
+                    return vr.error;
+                }
+                String lowerName = vr.file.getName().toLowerCase(java.util.Locale.ROOT);
+                if (lowerName.contains("resume") || lowerName.contains("cv")) {
+                    MemoryVault.getInstance().remember("resume_path", vr.file.getAbsolutePath());
+                }
+                return ChatbotServer.analyzeDocumentFile(vr.file, question);
             }
         ));
     }
