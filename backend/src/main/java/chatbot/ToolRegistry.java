@@ -1111,6 +1111,14 @@ public class ToolRegistry {
             """,
             args -> {
                 String question = args.getOrDefault("question", "").trim();
+                String qLower = question.toLowerCase(java.util.Locale.ROOT);
+                if (qLower.contains("gmail") || qLower.contains("inbox") || qLower.contains("mail")
+                        || qLower.contains("linkedin") || qLower.contains("indeed") || qLower.contains("job")
+                        || qLower.contains("chrome") || qLower.contains("portal") || qLower.contains("browser")) {
+                    String hint = qLower.contains("linkedin") ? "linkedin"
+                            : (qLower.contains("indeed") ? "indeed" : "gmail");
+                    chatbot.system.BrowserSessionHelper.focusChromeWindow(hint);
+                }
                 int waitSec = 0;
                 String ws = args.getOrDefault("wait_seconds", "0").replaceAll("[^0-9]", "");
                 if (!ws.isEmpty()) {

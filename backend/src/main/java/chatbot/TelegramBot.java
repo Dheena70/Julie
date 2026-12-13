@@ -462,6 +462,14 @@ public class TelegramBot {
                 .trim();
     }
 
+    static boolean isWakeGreetingFastPath(String lower) {
+        if (lower == null) return false;
+        String s = lower.trim().replaceAll("[!.,?]+$", "").trim();
+        return s.equals("julie") || s.equals("hey julie") || s.equals("hi julie") || s.equals("hello julie")
+                || s.equals("jarvis") || s.equals("hey jarvis") || s.equals("hi jarvis") || s.equals("hello jarvis")
+                || s.equals("hey") || s.equals("hi") || s.equals("hello");
+    }
+
     static boolean isComplexOpenCommand(String lower) {
         if (lower == null) return false;
         return lower.contains("profile") || lower.contains("account")
@@ -618,6 +626,12 @@ public class TelegramBot {
             chatbot.system.PinLockoutTracker.getInstance().reset();
             SecurityGuard.getInstance().logAudit("TELEGRAM_PIN_LOCKOUT_CLEARED: Owner cleared PIN lockout via Telegram");
             sendMessage(chatId, "PIN lockout cleared successfully, Boss.");
+            return;
+        }
+
+        // Fast-path: Instant wake-word / greeting reply (< 5ms, never blocks on Gemini quota/latency)
+        if (isWakeGreetingFastPath(lower)) {
+            sendMessage(chatId, "At your service, Boss. How can I assist you?");
             return;
         }
 
@@ -868,12 +882,32 @@ public class TelegramBot {
             }
         }
 
-        // Send typing indicator
+        // Keep Telegram "typing..." indicator alive every 4s while Pro Agent executes multi-step tools
+        final AtomicBoolean typingActive = new AtomicBoolean(true);
         sendChatAction(chatId, "typing");
+        Thread typingKeeper = Thread.startVirtualThread(() -> {
+            while (typingActive.get() && running.get()) {
+                try {
+                    Thread.sleep(4000);
+                    if (typingActive.get() && running.get()) {
+                        sendChatAction(chatId, "typing");
+                    }
+                } catch (InterruptedException ignored) {
+                    break;
+                }
+            }
+        });
 
-        String reply = ChatbotServer.processUserMessage(text, TELEGRAM_SESSION_ID);
+        String reply;
+        try {
+            reply = ChatbotServer.processUserMessage(text, TELEGRAM_SESSION_ID);
+        } finally {
+            typingActive.set(false);
+            typingKeeper.interrupt();
+        }
         if (reply == null || reply.isBlank()) reply = "Done, Sir.";
 
+        System.out.println("[Telegram] Replied to " + chatId + " (" + reply.length() + " chars)");
         sendMessage(chatId, reply);
 
         // If command asked for an action AND trailing screenshot, or engine captured a screenshot, send the live photo now!

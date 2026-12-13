@@ -147,8 +147,7 @@ public class ChatHandler implements HttpHandler {
 
             if (needsAi) {
                 try {
-                    List<AiClient.Turn> history = List.copyOf(
-                            sessionHistory.getOrDefault(sessionId, new ArrayDeque<>()));
+                    List<AiClient.Turn> history = getHistory(sessionId);
 
                     if (attachments == null || attachments.isEmpty()) {
                         System.out.println("[Jarvis] Using Pro Agent (tool-calling mode)");
@@ -408,11 +407,18 @@ public class ChatHandler implements HttpHandler {
                     && aiClient != null && aiClient.isConfigured();
 
             if (needsAi) {
-                List<AiClient.Turn> history = List.copyOf(
-                        sessionHistory.getOrDefault(sessionId, new ArrayDeque<>()));
+                List<AiClient.Turn> history = getHistory(sessionId);
 
                 System.out.println("[Jarvis] Using Pro Agent (tool-calling mode)");
-                reply = aiClient.askWithTools(message, history);
+                try {
+                    reply = aiClient.askWithTools(message, history, sessionId);
+                } catch (Exception aiEx) {
+                    if (aiEx.getMessage() != null && aiEx.getMessage().contains("429")) {
+                        reply = "Gemini AI rate limit reached right now, Boss — please wait 30 seconds and try again.";
+                    } else {
+                        reply = "Sorry Boss, AI request timed out or hit an error: " + aiEx.getMessage();
+                    }
+                }
                 intent = "ai_agent";
             }
 

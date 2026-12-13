@@ -559,4 +559,28 @@ public final class BrowserSessionHelper {
         }
         return "File dialog upload attempt result: " + out;
     }
+
+    /**
+     * Brings the Chrome window matching a title hint (e.g. "Gmail", "LinkedIn") to the foreground
+     * so inspect_screen sees Chrome instead of Unigram or an IDE window.
+     */
+    public static boolean focusChromeWindow(String titleHint) {
+        if (isTestMode()) return true;
+        String hint = titleHint == null ? "" : titleHint.trim().toLowerCase(Locale.ROOT);
+        String ps = "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; "
+                + "public class JWin { [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr h, int c); "
+                + "[DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr h); }'; "
+                + "$procs = Get-Process -Name chrome -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }; "
+                + "if (-not $procs) { Write-Output 'NO_CHROME'; exit 0 }; "
+                + "$hint = " + ShellRunner.psQuote(hint) + "; "
+                + "$pick = $null; "
+                + "if ($hint) { $pick = $procs | Where-Object { $_.MainWindowTitle.ToLower().Contains($hint) } | Select-Object -First 1 }; "
+                + "if (-not $pick) { $pick = $procs | Where-Object { $_.MainWindowTitle.ToLower().Contains('gmail') -or $_.MainWindowTitle.ToLower().Contains('inbox') } | Select-Object -First 1 }; "
+                + "if (-not $pick) { $pick = $procs | Select-Object -First 1 }; "
+                + "[JWin]::ShowWindow($pick.MainWindowHandle, 9) | Out-Null; "
+                + "[JWin]::SetForegroundWindow($pick.MainWindowHandle) | Out-Null; "
+                + "Write-Output ('FOCUSED:' + $pick.MainWindowTitle)";
+        ShellRunner.Result res = ShellRunner.powershell(ps, Duration.ofSeconds(4));
+        return res.output() != null && res.output().contains("FOCUSED:");
+    }
 }

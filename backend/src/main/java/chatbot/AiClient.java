@@ -27,10 +27,10 @@ import java.util.Map;
 public class AiClient {
 
     private static final String[] DEFAULT_MODELS = {
-        "gemini-flash-lite-latest",
-        "gemini-3.5-flash",
+        "gemini-2.5-flash",
         "gemini-flash-latest",
-        "gemini-3.8-flash"
+        "gemini-2.5-flash-lite",
+        "gemini-flash-lite-latest"
     };
 
     static {
@@ -44,7 +44,8 @@ public class AiClient {
     public AiClient(String apiKey) {
         this.apiKey = apiKey;
         this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(10))
+                .version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(Duration.ofSeconds(8))
                 .build();
         String envModel = System.getenv("GEMINI_MODEL");
         if (envModel != null && !envModel.isBlank()) {
@@ -269,7 +270,7 @@ public class AiClient {
             try {
                 HttpRequest request = HttpRequest.newBuilder()
                         .uri(URI.create(apiUrl))
-                        .timeout(Duration.ofSeconds(60))
+                        .timeout(Duration.ofSeconds(35))
                         .header("Content-Type", "application/json")
                         .header("x-goog-api-key", apiKey)
                         .POST(HttpRequest.BodyPublishers.ofString(requestBody))
@@ -373,7 +374,7 @@ public class AiClient {
         String systemInstruction = buildAgentSystemPrompt();
 
         // Maximum tool calls to prevent infinite loops
-        final int MAX_STEPS = 6;
+        final int MAX_STEPS = 10;
         String finalReply = null;
 
         for (int step = 0; step < MAX_STEPS; step++) {
@@ -477,12 +478,13 @@ public class AiClient {
 
     private String callGemini(String requestBody) throws IOException, InterruptedException {
         Exception lastException = null;
+        boolean sawRateLimit = false;
         for (String model : models) {
             String apiUrl = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
             try {
                 HttpRequest request = HttpRequest.newBuilder()
                         .uri(URI.create(apiUrl))
-                        .timeout(Duration.ofSeconds(90))
+                        .timeout(Duration.ofSeconds(25))
                         .header("Content-Type", "application/json")
                         .header("x-goog-api-key", apiKey)
                         .POST(HttpRequest.BodyPublishers.ofString(requestBody))
@@ -493,10 +495,18 @@ public class AiClient {
                 if (response.statusCode() == 200) {
                     return response.body();
                 }
+                if (response.statusCode() == 429) {
+                    sawRateLimit = true;
+                }
+                System.err.println("[AiClient] Model " + model + " returned HTTP " + response.statusCode());
                 lastException = new IOException("HTTP " + response.statusCode() + ": " + response.body());
             } catch (Exception e) {
+                System.err.println("[AiClient] Model " + model + " error: " + e.getMessage());
                 lastException = e;
             }
+        }
+        if (sawRateLimit) {
+            throw new IOException("HTTP 429 RATE_LIMIT");
         }
         if (lastException != null) lastException.printStackTrace();
         return null;

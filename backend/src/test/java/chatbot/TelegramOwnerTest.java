@@ -226,6 +226,10 @@ public class TelegramOwnerTest {
                 TelegramBot.extractBatteryPercent("Percent: unknown, Status: Unknown"));
         check("Valid 53% Offline battery diagnostic parses as 53", 53,
                 TelegramBot.extractBatteryPercent("Percent: 53%, Status: Offline"));
+        check("Bare wake word 'julie' uses instant wake fast-path", true,
+                TelegramBot.isWakeGreetingFastPath("julie"));
+        check("Wake + command does NOT hijack instant wake fast-path", false,
+                TelegramBot.isWakeGreetingFastPath("julie open chrome"));
 
             System.out.println("Telegram Owner Tests: " + passed + " passed, 0 failed.");
         } finally {
