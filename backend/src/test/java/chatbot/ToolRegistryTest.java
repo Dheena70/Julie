@@ -170,6 +170,14 @@ public class ToolRegistryTest {
                     timedPause.contains("2 minute(s)"));
             chatbot.system.MediaControlHelper.setTestMode(false);
 
+            check("inspect_screen live vision tool is registered",
+                    registry.get("inspect_screen") != null);
+            registry.setDryRun(true);
+            String dryInspect = registry.execute("inspect_screen", Map.of("question", "List unread mails"), "sess-screen-1");
+            check("inspect_screen dry-run reports tool name cleanly",
+                    dryInspect.contains("DRY RUN") && dryInspect.contains("inspect_screen"));
+            registry.setDryRun(false);
+
             chatbot.system.BrowserSessionHelper.clearSessionForTest("sess-browser-1");
         } finally {
             chatbot.system.BrowserSessionHelper.setTestMode(false);

@@ -1089,5 +1089,45 @@ public class ToolRegistry {
                 return chatbot.system.BrowserSessionHelper.fillActiveForm(fieldsJson, submit);
             }
         ));
+
+        // 41. Live Screen Vision Reader (Gmail, Unigram, active browser tab, or desktop app)
+        register(new Tool(
+            "inspect_screen",
+            "Capture the user's live laptop screen right now and visually read what is displayed (e.g., signed-in Gmail unread emails, senders, subjects, active browser tabs, messages, errors). Use this whenever the user asks what is on screen, asks to read opened emails/tabs, or says 'athu ellam enna enna nu paathu sollu'.",
+            """
+            {
+              "type": "object",
+              "properties": {
+                "question": {
+                  "type": "string",
+                  "description": "What to read or check on the screen (e.g. 'List visible emails, senders, subjects, and unread count')"
+                },
+                "wait_seconds": {
+                  "type": "string",
+                  "description": "Optional wait in seconds (0 to 10, default 0) before capturing, e.g. '3' right after opening Gmail"
+                }
+              }
+            }
+            """,
+            args -> {
+                String question = args.getOrDefault("question", "").trim();
+                int waitSec = 0;
+                String ws = args.getOrDefault("wait_seconds", "0").replaceAll("[^0-9]", "");
+                if (!ws.isEmpty()) {
+                    try { waitSec = Math.min(10, Math.max(0, Integer.parseInt(ws))); } catch (Exception ignored) {}
+                }
+                if (waitSec > 0) {
+                    try { Thread.sleep(waitSec * 1000L); } catch (InterruptedException ignored) {}
+                }
+                Tool winTool = get("get_active_window");
+                String activeWin = winTool != null ? winTool.run(Map.of()) : "Unknown";
+                java.io.File shot = SystemController.captureScreenshotFile();
+                if (shot == null || !shot.exists()) {
+                    return "Active Window: " + activeWin + "\nCould not capture screen image.";
+                }
+                String analysis = ChatbotServer.analyzeImageFile(shot, question);
+                return "Active Window: " + activeWin + "\n" + analysis;
+            }
+        ));
     }
 }

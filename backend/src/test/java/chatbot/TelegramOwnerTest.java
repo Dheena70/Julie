@@ -211,6 +211,15 @@ public class TelegramOwnerTest {
                 TelegramBot.extractAppTargetClean("the whatsapp application"));
         check("Profile open command bypasses naive Telegram launchApp fast-path", true,
                 TelegramBot.isComplexOpenCommand("open chrome on my personal account"));
+        check("'show me' triggers screenshot request", true,
+                TelegramBot.isScreenshotRequest("show me"));
+        check("'show mee' typo triggers screenshot request", true,
+                TelegramBot.isScreenshotRequest("show mee"));
+        check("'show mee and ... paathu sollu' triggers screenshot + AI inspection", true,
+                TelegramBot.isScreenshotRequest("show mee and athu ellam enna enna nu paathu sollu")
+                        && TelegramBot.hasCompoundTaskWithScreenshot("show mee and athu ellam enna enna nu paathu sollu"));
+        check("'show me contacts' does NOT trigger screenshot", false,
+                TelegramBot.isScreenshotRequest("show me contacts"));
 
             System.out.println("Telegram Owner Tests: " + passed + " passed, 0 failed.");
         } finally {

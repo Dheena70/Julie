@@ -482,7 +482,9 @@ public class TelegramBot {
         return s.contains("open ") || s.contains("launch ") || s.contains("search ")
                 || s.contains("scroll") || s.contains("click ") || s.contains("link")
                 || s.contains("fill ") || s.contains("form") || s.contains("type ")
-                || s.contains("play ") || s.contains(" then ") || s.contains(" and ");
+                || s.contains("play ") || s.contains(" then ") || s.contains(" and ")
+                || s.contains("paathu") || s.contains("sollu") || s.contains("check")
+                || s.contains("read ") || s.contains("what") || s.contains("enna");
     }
 
     static boolean isUserPhotoRequest(String text) {
@@ -528,7 +530,16 @@ public class TelegramBot {
         if (s.contains("screenshot") || s.contains("screen shot")) {
             return true;
         }
-        if (s.contains("screen") && (s.contains("send") || s.contains("take") || s.contains("pic") || s.contains("photo") || s.contains("capture") || s.contains("snap") || s.contains("show") || s.contains("share") || s.contains("view") || s.contains("anuppu") || s.contains("kaattu"))) {
+        if (s.matches("^show\\s+mee?(?:\\s+(?:now|please|pls|screen|laptop|display|monitor|desktop|it|that|this|boss|da|julie|jarvis))*[?!.]*$")) {
+            return true;
+        }
+        if ((s.startsWith("show me ") || s.startsWith("show mee "))
+                && (s.contains(" and ") || s.contains(" then ") || s.contains(" & ") || s.contains(","))
+                && !s.contains("contact") && !s.contains("reminder") && !s.contains("memory")
+                && !s.contains("memories") && !s.contains("app list") && !s.contains("apps")) {
+            return true;
+        }
+        if (s.contains("screen") && (s.contains("send") || s.contains("take") || s.contains("pic") || s.contains("photo") || s.contains("capture") || s.contains("snap") || s.contains("show") || s.contains("share") || s.contains("view") || s.contains("anuppu") || s.contains("kaattu") || s.contains("kaatu"))) {
             return true;
         }
         return false;
