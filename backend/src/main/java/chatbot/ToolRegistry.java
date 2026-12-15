@@ -303,7 +303,7 @@ public class ToolRegistry {
         // 7. Create Desktop Note
         register(new Tool(
             "create_note",
-            "Create a text note on the user's Desktop.",
+            "Create a plain .txt note on the user's Desktop and open in Notepad. NEVER use create_note for .html webpages, scripts, or code — use save_desktop_file instead!",
             """
             {
               "type": "object",
@@ -1286,6 +1286,32 @@ public class ToolRegistry {
                 }
                 return chatbot.system.BrowserSessionHelper.uploadResumeInFileDialog(vr.file.getAbsolutePath());
             }
+        ));
+
+        // 47. Save Clean Webpage / Code File to Desktop (.html, .css, .js, .py, .java, etc.)
+        register(new Tool(
+            "save_desktop_file",
+            "Save a clean webpage or code file (.html, .css, .js, .py, .java, .md, .json, .svg) directly to the user's Desktop (exact extension, NO .txt added, NO note headers) and automatically open .html files in Chrome.",
+            """
+            {
+              "type": "object",
+              "properties": {
+                "filename": {
+                  "type": "string",
+                  "description": "Filename with extension (e.g. 'LoginAndSignup.html', 'index.html', 'app.py')"
+                },
+                "content": {
+                  "type": "string",
+                  "description": "Complete raw source code to save"
+                }
+              },
+              "required": ["filename", "content"]
+            }
+            """,
+            args -> chatbot.system.UserFileHelper.saveDesktopCodeFile(
+                args.getOrDefault("filename", "page.html"),
+                args.getOrDefault("content", "")
+            )
         ));
     }
 

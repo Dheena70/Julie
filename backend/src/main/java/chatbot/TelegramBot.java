@@ -910,6 +910,13 @@ public class TelegramBot {
         System.out.println("[Telegram] Replied to " + chatId + " (" + reply.length() + " chars)");
         sendMessage(chatId, reply);
 
+        // If a Desktop webpage/code file was created during this turn, also deliver it cleanly in Telegram
+        File createdDoc = chatbot.system.UserFileHelper.pollLastCreatedFile();
+        if (createdDoc != null && createdDoc.exists()) {
+            sendChatAction(chatId, "upload_document");
+            sendDocument(chatId, createdDoc, "File ready: " + createdDoc.getName());
+        }
+
         // If command asked for an action AND trailing screenshot, or engine captured a screenshot, send the live photo now!
         String lowerReply = reply.toLowerCase();
         if (trailingScreenshot
@@ -1118,14 +1125,43 @@ public class TelegramBot {
         sendMessageWithKeyboard(chatId, text, null);
     }
 
+    static java.util.List<String> splitTelegramChunks(String text, int maxLen) {
+        java.util.List<String> chunks = new java.util.ArrayList<>();
+        if (text == null || text.isEmpty()) return chunks;
+        int start = 0;
+        int len = text.length();
+        while (start < len) {
+            if (len - start <= maxLen) {
+                chunks.add(text.substring(start));
+                break;
+            }
+            int end = start + maxLen;
+            int nl = text.lastIndexOf('\n', end);
+            if (nl > start + (maxLen / 2)) {
+                end = nl + 1;
+            }
+            chunks.add(text.substring(start, end));
+            start = end;
+        }
+        return chunks;
+    }
+
     public void sendMessageWithKeyboard(long chatId, String text, String replyMarkupJson) {
         this.lastSentMessage = text;
         this.lastSentChatId = chatId;
-        try {
-            if (text.length() > 4000) {
-                text = text.substring(0, 4000) + "...";
-            }
+        if (text == null) return;
+        java.util.List<String> chunks = (replyMarkupJson == null && text.length() > 3900)
+                ? splitTelegramChunks(text, 3900)
+                : java.util.List.of(text.length() > 4000 ? text.substring(0, 4000) + "..." : text);
+        for (int i = 0; i < chunks.size(); i++) {
+            String chunk = chunks.get(i);
+            String kb = (i == chunks.size() - 1) ? replyMarkupJson : null;
+            sendSingleMessage(chatId, chunk, kb);
+        }
+    }
 
+    private void sendSingleMessage(long chatId, String text, String replyMarkupJson) {
+        try {
             // Normalize Windows line endings and tabs to prevent JSON parsing errors in Telegram API
             String normalized = text.replace("\r\n", "\n").replace("\r", "\n");
 
@@ -1170,92 +1206,62 @@ public class TelegramBot {
     }
 
     public void sendPhoto(long chatId, File file, String caption) {
-        try {
-            if (file == null || !file.exists()) {
-                sendMessage(chatId, "Screenshot file not found, Sir.");
-                return;
-            }
-            byte[] fileBytes = Files.readAllBytes(file.toPath());
-            String boundary = "----JarvisBoundary" + System.currentTimeMillis();
-            byte[] CRLF = "\r\n".getBytes(StandardCharsets.UTF_8);
-
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-
-            // Field: chat_id
-            baos.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
-            baos.write(("Content-Disposition: form-data; name=\"chat_id\"\r\n\r\n" + chatId + "\r\n").getBytes(StandardCharsets.UTF_8));
-
-            // Field: caption
-            if (caption != null && !caption.isBlank()) {
-                baos.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
-                baos.write(("Content-Disposition: form-data; name=\"caption\"\r\n\r\n" + caption + "\r\n").getBytes(StandardCharsets.UTF_8));
-            }
-
-            // Field: photo
-            baos.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
-            baos.write(("Content-Disposition: form-data; name=\"photo\"; filename=\"" + file.getName() + "\"\r\n").getBytes(StandardCharsets.UTF_8));
-            baos.write(("Content-Type: image/png\r\n\r\n").getBytes(StandardCharsets.UTF_8));
-            baos.write(fileBytes);
-            baos.write(CRLF);
-
-            // End boundary
-            baos.write(("--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
-
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(TELEGRAM_API + token + "/sendPhoto"))
-                    .header("Content-Type", "multipart/form-data; boundary=" + boundary)
-                    .POST(HttpRequest.BodyPublishers.ofByteArray(baos.toByteArray()))
-                    .build();
-
-            httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-            System.out.println("[Telegram] Photo sent successfully to " + chatId);
-        } catch (Exception e) {
-            System.err.println("[Telegram] Failed to send photo: " + e.getMessage());
+        if (file == null || !file.exists()) {
+            sendMessage(chatId, "Screenshot file not found, Sir.");
+            return;
         }
+        sendMultipartFile(chatId, "/sendPhoto", "photo", "image/png", file, caption, "Photo");
     }
 
     public void sendVideo(long chatId, File file, String caption) {
+        if (file == null || !file.exists()) {
+            sendMessage(chatId, "Recording video file not found, Sir.");
+            return;
+        }
+        sendMultipartFile(chatId, "/sendVideo", "video", "video/mp4", file, caption, "Video");
+    }
+
+    public void sendDocument(long chatId, File file, String caption) {
+        if (file == null || !file.exists()) {
+            sendMessage(chatId, "Document file not found, Sir.");
+            return;
+        }
+        sendMultipartFile(chatId, "/sendDocument", "document", "application/octet-stream", file, caption, "Document");
+    }
+
+    private void sendMultipartFile(long chatId, String endpoint, String fieldName, String contentType,
+            File file, String caption, String label) {
         try {
-            if (file == null || !file.exists()) {
-                sendMessage(chatId, "Recording video file not found, Sir.");
-                return;
-            }
             byte[] fileBytes = Files.readAllBytes(file.toPath());
             String boundary = "----JarvisBoundary" + System.currentTimeMillis();
             byte[] CRLF = "\r\n".getBytes(StandardCharsets.UTF_8);
 
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
-
-            // Field: chat_id
             baos.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
             baos.write(("Content-Disposition: form-data; name=\"chat_id\"\r\n\r\n" + chatId + "\r\n").getBytes(StandardCharsets.UTF_8));
 
-            // Field: caption
             if (caption != null && !caption.isBlank()) {
                 baos.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
                 baos.write(("Content-Disposition: form-data; name=\"caption\"\r\n\r\n" + caption + "\r\n").getBytes(StandardCharsets.UTF_8));
             }
 
-            // Field: video
             baos.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
-            baos.write(("Content-Disposition: form-data; name=\"video\"; filename=\"" + file.getName() + "\"\r\n").getBytes(StandardCharsets.UTF_8));
-            baos.write(("Content-Type: video/mp4\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+            baos.write(("Content-Disposition: form-data; name=\"" + fieldName + "\"; filename=\"" + file.getName() + "\"\r\n").getBytes(StandardCharsets.UTF_8));
+            baos.write(("Content-Type: " + contentType + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
             baos.write(fileBytes);
             baos.write(CRLF);
-
-            // End boundary
             baos.write(("--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
 
             HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(TELEGRAM_API + token + "/sendVideo"))
+                    .uri(URI.create(TELEGRAM_API + token + endpoint))
                     .header("Content-Type", "multipart/form-data; boundary=" + boundary)
                     .POST(HttpRequest.BodyPublishers.ofByteArray(baos.toByteArray()))
                     .build();
 
             httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-            System.out.println("[Telegram] Video sent successfully to " + chatId);
+            System.out.println("[Telegram] " + label + " sent successfully to " + chatId);
         } catch (Exception e) {
-            System.err.println("[Telegram] Failed to send video: " + e.getMessage());
+            System.err.println("[Telegram] Failed to send " + label.toLowerCase() + ": " + e.getMessage());
         }
     }
 

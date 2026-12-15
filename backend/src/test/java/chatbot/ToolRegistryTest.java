@@ -223,8 +223,23 @@ public class ToolRegistryTest {
                     uploadRes.contains("Deena_R_Resume.txt"));
             chatbot.system.BrowserSessionHelper.setTestMode(false);
 
+            String htmlSave = registry.execute("save_desktop_file",
+                    Map.of("filename", "LoginAndSignup.html", "content", "<html><body>Hi</body></html>"),
+                    "sess-file-2");
+            File created = chatbot.system.UserFileHelper.pollLastCreatedFile();
+            check("save_desktop_file saves exact .html extension without .txt",
+                    htmlSave.contains("LoginAndSignup.html")
+                            && created != null && "LoginAndSignup.html".equals(created.getName()));
+
+            String blockedBat = registry.execute("save_desktop_file",
+                    Map.of("filename", "evil.bat", "content", "echo hi"),
+                    "sess-file-2");
+            check("save_desktop_file blocks executable extensions like .bat",
+                    blockedBat.contains("Refused"));
+
             chatbot.system.BrowserSessionHelper.clearSessionForTest("sess-browser-1");
         } finally {
+            chatbot.system.UserFileHelper.pollLastCreatedFile();
             chatbot.system.UserFileHelper.setUserRootsForTest(null);
             chatbot.system.BrowserSessionHelper.setTestMode(false);
             chatbot.system.ChromeProfileHelper.setLocalStatePathForTest(null);

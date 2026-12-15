@@ -9,6 +9,8 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Safe read-only helper for locating and validating user documents (such as resumes/PDFs)
@@ -23,6 +25,83 @@ public final class UserFileHelper {
     private static volatile List<Path> rootsOverride = null;
 
     private UserFileHelper() {}
+
+    private static final Set<String> SAFE_CODE_EXTENSIONS = Set.of(
+            ".html", ".htm", ".css", ".js", ".py", ".java", ".txt", ".md", ".json", ".svg");
+    private static final AtomicReference<File> LAST_CREATED_FILE = new AtomicReference<>(null);
+    private static volatile boolean testMode = Boolean.getBoolean("jarvis.test");
+
+    public static void setTestMode(boolean enabled) {
+        testMode = enabled;
+    }
+
+    public static File pollLastCreatedFile() {
+        return LAST_CREATED_FILE.getAndSet(null);
+    }
+
+    /**
+     * Safely writes a webpage/code/text file (.html, .css, .js, .py, etc.) directly onto Desktop
+     * without appending .txt or wrapping in note headers, and opens .html files in Chrome.
+     */
+    public static String saveDesktopCodeFile(String rawFilename, String content) {
+        String name = rawFilename == null ? "" : rawFilename.trim();
+        name = Paths.get(name.isEmpty() ? "page.html" : name).getFileName().toString();
+        name = name.replaceAll("[\\\\/:*?\"<>|\\x00-\\x1F]", "_").trim();
+        if (name.isEmpty() || name.equals(".") || name.equals("..")) {
+            name = "page.html";
+        }
+        String lower = name.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".html.txt")) {
+            name = name.substring(0, name.length() - 4);
+            lower = name.toLowerCase(Locale.ROOT);
+        }
+        String ext = "";
+        int dot = lower.lastIndexOf('.');
+        if (dot >= 0) {
+            ext = lower.substring(dot);
+        }
+        if (ext.isEmpty()) {
+            name = name + ".html";
+            ext = ".html";
+        }
+        if (!SAFE_CODE_EXTENSIONS.contains(ext) || isSensitiveFilename(lower)) {
+            return "Refused: only safe web/code/text extensions (.html, .css, .js, .py, .java, .txt, .md, .json, .svg) are allowed.";
+        }
+
+        Path desktopRoot = (rootsOverride != null && !rootsOverride.isEmpty())
+                ? rootsOverride.get(0).toAbsolutePath().normalize()
+                : Paths.get(System.getProperty("user.home", "."), "Desktop").toAbsolutePath().normalize();
+        try {
+            Files.createDirectories(desktopRoot);
+            Path outPath = desktopRoot.resolve(name).normalize();
+            if (!outPath.startsWith(desktopRoot) || outPath.equals(desktopRoot)) {
+                return "Invalid Desktop filename.";
+            }
+            Files.writeString(outPath, content != null ? content : "", java.nio.charset.StandardCharsets.UTF_8);
+            File saved = outPath.toFile();
+            LAST_CREATED_FILE.set(saved);
+
+            String openNote = "";
+            if (!testMode && !Boolean.getBoolean("jarvis.test") && (ext.equals(".html") || ext.equals(".htm"))) {
+                File chromeExe = ChromeProfileHelper.findChromeExecutable();
+                if (chromeExe != null) {
+                    ChromeProfileHelper.Resolution res = ChromeProfileHelper.resolveProfile("alone");
+                    List<String> cmd = new ArrayList<>();
+                    cmd.add(chromeExe.getAbsolutePath());
+                    if (res.ok() && !res.directory().isEmpty()) {
+                        cmd.add("--profile-directory=" + res.directory());
+                    }
+                    cmd.add(saved.toURI().toString());
+                    if (ShellRunner.spawn(cmd)) {
+                        openNote = " and opened it in Google Chrome";
+                    }
+                }
+            }
+            return "Saved '" + name + "' cleanly to your Desktop (" + saved.getAbsolutePath() + ")" + openNote + ".";
+        } catch (Exception e) {
+            return "Failed to save Desktop file '" + name + "': " + e.getMessage();
+        }
+    }
 
     public static void setUserRootsForTest(List<Path> roots) {
         rootsOverride = roots;

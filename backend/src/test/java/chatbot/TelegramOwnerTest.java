@@ -231,6 +231,11 @@ public class TelegramOwnerTest {
         check("Wake + command does NOT hijack instant wake fast-path", false,
                 TelegramBot.isWakeGreetingFastPath("julie open chrome"));
 
+        String longHtml = ("<div>line</div>\n").repeat(350) + "</html>";
+        var chunks = TelegramBot.splitTelegramChunks(longHtml, 3900);
+        check("Long Telegram HTML splits into complete chunks without truncating </html>", true,
+                chunks.size() >= 2 && String.join("", chunks).equals(longHtml) && chunks.get(0).length() <= 3900);
+
             System.out.println("Telegram Owner Tests: " + passed + " passed, 0 failed.");
         } finally {
             TelegramBot.setOwnerFileForTest(null);
