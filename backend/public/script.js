@@ -721,16 +721,128 @@ function escapeHtml(str) {
     .replace(/'/g, "&#039;");
 }
 
+// --- Format message with interactive Code Preview cards & Side Panel links ---
+window.__julieCodeBlocks = window.__julieCodeBlocks || [];
+
+function openSidePanelWithHtml(title, htmlCode, sourceUrl) {
+  const panel = document.getElementById('previewSidePanel');
+  const toggleBtn = document.getElementById('sidePanelToggle');
+  const titleEl = document.getElementById('previewPanelTitle');
+  const iframe = document.getElementById('previewIframe');
+  const codePre = document.getElementById('previewCodePre');
+  const codeEl = document.getElementById('previewCodeEl');
+  const emptyEl = document.getElementById('previewEmptyState');
+  const openTabLink = document.getElementById('previewOpenTabLink');
+  const tabDemo = document.getElementById('previewTabDemo');
+  const tabCode = document.getElementById('previewTabCode');
+  if (!panel || !iframe) return;
+
+  panel.style.display = 'flex';
+  if (toggleBtn) toggleBtn.classList.add('active');
+  if (titleEl) titleEl.textContent = title || 'Live Demo';
+
+  panel.dataset.lastCode = htmlCode || '';
+  panel.dataset.lastUrl = sourceUrl || '';
+
+  if (codeEl) codeEl.textContent = htmlCode || (sourceUrl ? 'Preview URL: ' + sourceUrl : '');
+  if (emptyEl) emptyEl.style.display = 'none';
+
+  if (sourceUrl) {
+    iframe.removeAttribute('srcdoc');
+    iframe.src = sourceUrl;
+    if (openTabLink) {
+      openTabLink.href = sourceUrl;
+      openTabLink.style.display = 'inline-block';
+    }
+  } else if (htmlCode) {
+    iframe.removeAttribute('src');
+    iframe.srcdoc = htmlCode;
+    if (openTabLink) openTabLink.style.display = 'none';
+  }
+
+  iframe.style.display = 'block';
+  if (codePre) codePre.style.display = 'none';
+  if (tabDemo) tabDemo.classList.add('active');
+  if (tabCode) tabCode.classList.remove('active');
+}
+
+function previewCodeBlockByIndex(idx) {
+  const item = window.__julieCodeBlocks[idx];
+  if (!item) return;
+  openSidePanelWithHtml((item.lang || 'code').toUpperCase() + ' Live Demo', item.code, null);
+}
+
+function copyCodeBlockByIndex(idx, btn) {
+  const item = window.__julieCodeBlocks[idx];
+  if (!item) return;
+  navigator.clipboard.writeText(item.code);
+  if (btn) {
+    const old = btn.textContent;
+    btn.textContent = 'Copied';
+    setTimeout(() => { btn.textContent = old; }, 1400);
+  }
+}
+
+function openUrlInSidePanel(url) {
+  if (!url) return;
+  openSidePanelWithHtml(url.split('/').pop() || 'Link Preview', '', url);
+  if (url.startsWith('/previews/')) {
+    fetch(url).then(r => r.ok ? r.text() : '').then(src => {
+      if (src) {
+        const panel = document.getElementById('previewSidePanel');
+        const codeEl = document.getElementById('previewCodeEl');
+        if (panel) panel.dataset.lastCode = src;
+        if (codeEl) codeEl.textContent = src;
+      }
+    }).catch(() => {});
+  }
+}
+
 function formatMessage(text) {
-  let escaped = escapeHtml(text);
+  const placeholders = [];
+  let working = text.replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, function(m, lang, rawCode) {
+    const idx = window.__julieCodeBlocks.length;
+    const cleanLang = (lang || 'code').toLowerCase();
+    window.__julieCodeBlocks.push({ lang: cleanLang, code: rawCode });
+    const card = '<div class="code-card">'
+      + '<div class="code-card-bar"><span>' + escapeHtml(cleanLang) + '</span>'
+      + '<div class="code-card-actions">'
+      + (cleanLang === 'html' || cleanLang === 'htm' || cleanLang === 'svg'
+          ? '<button type="button" class="code-card-btn" onclick="previewCodeBlockByIndex(' + idx + ')">Preview in Side Panel</button>'
+          : '')
+      + '<button type="button" class="code-card-btn" onclick="copyCodeBlockByIndex(' + idx + ', this)">Copy</button>'
+      + '</div></div>'
+      + '<pre><code>' + escapeHtml(rawCode) + '</code></pre></div>';
+    const token = '@@CODE_CARD_' + placeholders.length + '@@';
+    placeholders.push({ token, html: card, autoPreviewIdx: (cleanLang === 'html' || cleanLang === 'htm') ? idx : -1 });
+    return token;
+  });
+
+  let escaped = escapeHtml(working);
   // Markdown images: ![alt](url)
   escaped = escaped.replace(/!\[(.*?)\]\((.*?)\)/g, function(match, alt, url) {
     return '<div class="generated-image-card"><img src="' + url + '" alt="' + alt + '" class="generated-ai-img" onclick="openLightbox(\'' + url + '\', \'' + alt + '\')"/><span class="img-caption">' + alt + '</span></div>';
+  });
+  // URLs -> clickable link + Open in Side Panel pill
+  escaped = escaped.replace(/(https?:\/\/[^\s<"]+|\/previews\/[^\s<"]+)/g, function(url) {
+    const clean = url.replace(/[.,;)]+$/, '');
+    const suffix = url.slice(clean.length);
+    const localHref = clean.startsWith('http://localhost:5000/?preview=')
+      ? decodeURIComponent(clean.split('?preview=')[1])
+      : clean;
+    const targetUrl = localHref.startsWith('/previews/') ? localHref : clean;
+    const safeInlineUrl = targetUrl.replace(/['"\\()<>]/g, '');
+    return '<a class="inline-preview-link" href="' + clean + '" target="_blank" rel="noopener noreferrer">' + clean + '</a>'
+      + '<button type="button" class="side-pill-btn" onclick="openUrlInSidePanel(\'' + safeInlineUrl + '\')">Side Panel</button>' + suffix;
   });
   escaped = escaped.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
   escaped = escaped.replace(/\*(.*?)\*/g, '<em>$1</em>');
   escaped = escaped.replace(/`([^`]+)`/g, '<code>$1</code>');
   escaped = escaped.replace(/\n/g, '<br>');
+
+  for (const ph of placeholders) {
+    escaped = escaped.replace(ph.token, ph.html);
+  }
   return escaped;
 }
 
@@ -1154,7 +1266,20 @@ function renderMessage(text, sender, actionExecuted, time, attachments) {
   const bubble = document.createElement('div');
   bubble.className = 'bubble';
   if (sender === 'bot') {
+    const prevBlockCount = window.__julieCodeBlocks ? window.__julieCodeBlocks.length : 0;
     bubble.innerHTML = formatMessage(text);
+    const previewMatch = text.match(/(\/previews\/[A-Za-z0-9_.-]+)/);
+    if (previewMatch) {
+      openUrlInSidePanel(previewMatch[1]);
+    } else if (window.__julieCodeBlocks && window.__julieCodeBlocks.length > prevBlockCount) {
+      for (let bi = window.__julieCodeBlocks.length - 1; bi >= prevBlockCount; bi--) {
+        const blk = window.__julieCodeBlocks[bi];
+        if (blk && (blk.lang === 'html' || blk.lang === 'htm')) {
+          openSidePanelWithHtml('Live HTML Demo', blk.code, null);
+          break;
+        }
+      }
+    }
   } else {
     bubble.textContent = text;
   }
@@ -1406,3 +1531,69 @@ if (clearBtn) {
     appendHistory(resetMsg, 'bot', null, timeNow);
   });
 }
+
+// --- Side Panel Toggle & Tab Wiring + ?preview= Deep Link ---
+(function initSidePanel() {
+  const panel = document.getElementById('previewSidePanel');
+  const toggleBtn = document.getElementById('sidePanelToggle');
+  const closeBtn = document.getElementById('previewCloseBtn');
+  const tabDemo = document.getElementById('previewTabDemo');
+  const tabCode = document.getElementById('previewTabCode');
+  const iframe = document.getElementById('previewIframe');
+  const codePre = document.getElementById('previewCodePre');
+  const emptyEl = document.getElementById('previewEmptyState');
+  const copyBtn = document.getElementById('previewCopyBtn');
+  if (!panel) return;
+
+  if (toggleBtn) {
+    toggleBtn.addEventListener('click', () => {
+      const hidden = panel.style.display === 'none' || !panel.style.display;
+      panel.style.display = hidden ? 'flex' : 'none';
+      toggleBtn.classList.toggle('active', hidden);
+      if (hidden && !panel.dataset.lastCode && !panel.dataset.lastUrl && emptyEl && iframe) {
+        iframe.style.display = 'none';
+        if (codePre) codePre.style.display = 'none';
+        emptyEl.style.display = 'block';
+      }
+    });
+  }
+  if (closeBtn) {
+    closeBtn.addEventListener('click', () => {
+      panel.style.display = 'none';
+      if (toggleBtn) toggleBtn.classList.remove('active');
+    });
+  }
+  if (tabDemo) {
+    tabDemo.addEventListener('click', () => {
+      tabDemo.classList.add('active');
+      if (tabCode) tabCode.classList.remove('active');
+      if (iframe) iframe.style.display = 'block';
+      if (codePre) codePre.style.display = 'none';
+      if (emptyEl) emptyEl.style.display = 'none';
+    });
+  }
+  if (tabCode) {
+    tabCode.addEventListener('click', () => {
+      tabCode.classList.add('active');
+      if (tabDemo) tabDemo.classList.remove('active');
+      if (iframe) iframe.style.display = 'none';
+      if (codePre) codePre.style.display = 'block';
+      if (emptyEl) emptyEl.style.display = 'none';
+    });
+  }
+  if (copyBtn) {
+    copyBtn.addEventListener('click', () => {
+      const val = panel.dataset.lastCode || panel.dataset.lastUrl || '';
+      if (!val) return;
+      navigator.clipboard.writeText(val);
+      copyBtn.textContent = 'Copied';
+      setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1400);
+    });
+  }
+
+  const params = new URLSearchParams(window.location.search);
+  const previewParam = params.get('preview');
+  if (previewParam && previewParam.startsWith('/previews/')) {
+    openUrlInSidePanel(previewParam);
+  }
+})();

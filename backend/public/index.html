@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+  <div class="workspace-shell" id="workspaceShell">
   <div class="chat-shell">
     <header class="chat-header">
       <div class="arc-reactor" id="arcReactor" title="J.A.R.V.I.S. Arc Reactor Core">
@@ -49,6 +50,9 @@
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
         </button>
         <a href="http://localhost:3000" target="_blank" class="header-btn" title="Launch Holographic 3D Orb HUD (ULTRON)" style="color: #38bdf8; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; font-size: 15px;"></a>
+        <button type="button" class="header-btn side-panel-toggle-btn" id="sidePanelToggle" aria-label="Toggle Live Preview Side Panel" title="Toggle Live Preview Side Panel">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+        </button>
         <button type="button" class="header-btn" id="themeToggle" aria-label="Toggle dark/light mode" title="Toggle theme">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
         </button>
@@ -165,6 +169,33 @@
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
       </button>
     </form>
+  </div>
+
+  <!-- Toggleable Live Demo & Code Side Panel -->
+  <aside class="preview-side-panel" id="previewSidePanel" style="display: none;">
+    <div class="preview-panel-header">
+      <div class="preview-title-group">
+        <span class="preview-badge">LIVE DEMO</span>
+        <span class="preview-title" id="previewPanelTitle">Interactive Preview</span>
+      </div>
+      <div class="preview-tabs">
+        <button type="button" class="preview-tab active" id="previewTabDemo">Live Demo</button>
+        <button type="button" class="preview-tab" id="previewTabCode">Code</button>
+      </div>
+      <div class="preview-actions">
+        <button type="button" class="preview-action-btn" id="previewCopyBtn" title="Copy code or URL">Copy</button>
+        <a class="preview-action-btn" id="previewOpenTabLink" href="#" target="_blank" style="display: none; text-decoration: none;">Open Tab</a>
+        <button type="button" class="preview-close-btn" id="previewCloseBtn" title="Close side panel">X</button>
+      </div>
+    </div>
+    <div class="preview-panel-body">
+      <iframe id="previewIframe" class="preview-iframe" sandbox="allow-scripts allow-forms allow-modals allow-same-origin" title="Live Interactive Demo"></iframe>
+      <pre id="previewCodePre" class="preview-code-pre" style="display: none;"><code id="previewCodeEl"></code></pre>
+      <div id="previewEmptyState" class="preview-empty-state" style="display: none;">
+        Ask Julie to build a webpage, UI, or share a link to interact with it here, Boss.
+      </div>
+    </div>
+  </aside>
   </div>
 
   <!-- Fullscreen Lightbox Modal for Photo Attachments -->

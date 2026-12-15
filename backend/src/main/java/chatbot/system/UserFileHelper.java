@@ -81,6 +81,22 @@ public final class UserFileHelper {
             File saved = outPath.toFile();
             LAST_CREATED_FILE.set(saved);
 
+            String previewUrl = null;
+            if (!testMode && !Boolean.getBoolean("jarvis.test")
+                    && (ext.equals(".html") || ext.equals(".htm") || ext.equals(".css") || ext.equals(".js") || ext.equals(".svg"))) {
+                try {
+                    Path previewDir = Paths.get("public", "previews").toAbsolutePath().normalize();
+                    Files.createDirectories(previewDir);
+                    Path mirror = previewDir.resolve(name).normalize();
+                    if (mirror.startsWith(previewDir)) {
+                        Files.writeString(mirror, content != null ? content : "", java.nio.charset.StandardCharsets.UTF_8);
+                        if (ext.equals(".html") || ext.equals(".htm")) {
+                            previewUrl = "http://localhost:5000/?preview=/previews/" + name;
+                        }
+                    }
+                } catch (Exception ignored) {}
+            }
+
             String openNote = "";
             if (!testMode && !Boolean.getBoolean("jarvis.test") && (ext.equals(".html") || ext.equals(".htm"))) {
                 File chromeExe = ChromeProfileHelper.findChromeExecutable();
@@ -91,13 +107,15 @@ public final class UserFileHelper {
                     if (res.ok() && !res.directory().isEmpty()) {
                         cmd.add("--profile-directory=" + res.directory());
                     }
-                    cmd.add(saved.toURI().toString());
+                    cmd.add("--new-window");
+                    cmd.add(previewUrl != null ? previewUrl : saved.toURI().toString());
                     if (ShellRunner.spawn(cmd)) {
-                        openNote = " and opened it in Google Chrome";
+                        openNote = " and opened the live Side Panel preview in Google Chrome";
                     }
                 }
             }
-            return "Saved '" + name + "' cleanly to your Desktop (" + saved.getAbsolutePath() + ")" + openNote + ".";
+            String demoPart = previewUrl != null ? ", Side Panel Live Demo: " + previewUrl : "";
+            return "Saved '" + name + "' cleanly to Desktop (" + saved.getAbsolutePath() + ")" + demoPart + openNote + ".";
         } catch (Exception e) {
             return "Failed to save Desktop file '" + name + "': " + e.getMessage();
         }

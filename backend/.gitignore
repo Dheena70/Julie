@@ -16,6 +16,7 @@ jarvis_vault.enc
 
 # Personal runtime data
 temp/
+public/previews/
 data/private/*
 !data/private/*.example
 data/chat_log.csv

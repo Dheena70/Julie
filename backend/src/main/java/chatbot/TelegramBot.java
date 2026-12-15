@@ -871,15 +871,10 @@ public class TelegramBot {
 
         // Live Screenshot command ONLY when standalone (no open/search/link/scroll/fill task alongside it)
         if (trailingScreenshot && !hasCompoundTaskWithScreenshot(lower)) {
-            sendChatAction(chatId, "upload_photo");
-            File screenshotFile = SystemController.captureScreenshotFile();
-            if (screenshotFile != null && screenshotFile.exists()) {
-                sendPhoto(chatId, screenshotFile, "Here is your laptop screen, Boss.");
-                return;
-            } else {
+            if (!sendLiveScreenshot(chatId, "Here is your laptop screen, Boss.", 0)) {
                 sendMessage(chatId, "Could not capture screen right now, Boss.");
-                return;
             }
+            return;
         }
 
         // Keep Telegram "typing..." indicator alive every 4s while Pro Agent executes multi-step tools
@@ -910,27 +905,29 @@ public class TelegramBot {
         System.out.println("[Telegram] Replied to " + chatId + " (" + reply.length() + " chars)");
         sendMessage(chatId, reply);
 
-        // If a Desktop webpage/code file was created during this turn, also deliver it cleanly in Telegram
+        // If a Desktop webpage/code file was created during this turn, send BOTH live rendered screenshot AND downloadable demo file
+        boolean sentPreviewPhoto = false;
         File createdDoc = chatbot.system.UserFileHelper.pollLastCreatedFile();
         if (createdDoc != null && createdDoc.exists()) {
+            String docLower = createdDoc.getName().toLowerCase();
+            boolean isHtml = docLower.endsWith(".html") || docLower.endsWith(".htm");
+            if (isHtml) {
+                sentPreviewPhoto = sendLiveScreenshot(chatId, "Live running preview of " + createdDoc.getName() + ", Boss.", 1800);
+            }
             sendChatAction(chatId, "upload_document");
-            sendDocument(chatId, createdDoc, "File ready: " + createdDoc.getName());
+            String demoCaption = isHtml
+                    ? "Interactive demo file: " + createdDoc.getName() + " | Side Panel: http://localhost:5000/?preview=/previews/" + createdDoc.getName()
+                    : "File ready: " + createdDoc.getName();
+            sendDocument(chatId, createdDoc, demoCaption);
         }
 
         // If command asked for an action AND trailing screenshot, or engine captured a screenshot, send the live photo now!
         String lowerReply = reply.toLowerCase();
-        if (trailingScreenshot
+        if (!sentPreviewPhoto && (trailingScreenshot
                 || lowerReply.contains("screenshot captured")
                 || lowerReply.contains("saved to your desktop")
-                || lowerReply.contains("saved directly to your desktop")) {
-            if (trailingScreenshot) {
-                try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
-            }
-            sendChatAction(chatId, "upload_photo");
-            File screenshotFile = SystemController.captureScreenshotFile();
-            if (screenshotFile != null && screenshotFile.exists()) {
-                sendPhoto(chatId, screenshotFile, "Here is your laptop screen, Boss.");
-            }
+                || lowerReply.contains("saved directly to your desktop"))) {
+            sendLiveScreenshot(chatId, "Here is your laptop screen, Boss.", trailingScreenshot ? 1500 : 0);
         }
 
         // If recording stopped, deliver the video directly to Telegram!
@@ -1203,6 +1200,19 @@ public class TelegramBot {
         } catch (Exception e) {
             System.err.println("[Telegram] Failed to send message: " + e.getMessage());
         }
+    }
+
+    private boolean sendLiveScreenshot(long chatId, String caption, int delayMs) {
+        if (delayMs > 0) {
+            try { Thread.sleep(delayMs); } catch (InterruptedException ignored) {}
+        }
+        sendChatAction(chatId, "upload_photo");
+        File screenshotFile = SystemController.captureScreenshotFile();
+        if (screenshotFile != null && screenshotFile.exists()) {
+            sendPhoto(chatId, screenshotFile, caption);
+            return true;
+        }
+        return false;
     }
 
     public void sendPhoto(long chatId, File file, String caption) {
