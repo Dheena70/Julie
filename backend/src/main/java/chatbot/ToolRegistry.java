@@ -1181,7 +1181,7 @@ public class ToolRegistry {
               "properties": {
                 "path": {
                   "type": "string",
-                  "description": "Full file path (e.g. C:\\Users\\ELCOT\\Desktop\\Deena R - Resume.pdf) or 'resume' to use stored/default resume"
+                  "description": "Full file path (e.g. C:/Users/ELCOT/Desktop/Deena R - Resume.pdf) or 'resume' to use stored/default resume"
                 },
                 "question": {
                   "type": "string",

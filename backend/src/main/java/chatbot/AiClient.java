@@ -1,63 +1,142 @@
 package chatbot;
 
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * AiClient
+ * AiClient - Multi-engine AI client with automatic failover across:
+ *   1. Anthropic Claude (/v1/messages)        via ANTHROPIC_API_KEY / anthropic_key.txt
+ *   2. OpenAI GPT       (/v1/chat/completions) via OPENAI_API_KEY / openai_key.txt
+ *   3. Google Gemini    (/v1beta generateContent) via GEMINI_API_KEY / gemini_key.txt
  *
- * Calls the Google Gemini API so the chatbot can answer questions that the
- * local rule-based ChatEngine doesn't recognize (or answers with low confidence).
- * Uses only the JDK's built-in java.net.http.HttpClient â€” no external HTTP or
- * JSON libraries.
- *
- * Gemini has a genuine free tier (no credit card required): get a key at
- * https://aistudio.google.com/apikey and set it as the GEMINI_API_KEY
- * environment variable. Free-tier requests are rate-limited (a handful of
- * requests per minute) â€” fine for a demo/project, not for heavy production
- * traffic.
+ * Supports conversation memory, multimodal image/PDF vision, and native OS/browser tool calling.
  */
 public class AiClient {
 
-    private static final String[] DEFAULT_MODELS = {
-        "gemini-2.5-flash",
-        "gemini-flash-latest",
-        "gemini-2.5-flash-lite",
-        "gemini-flash-lite-latest"
+    private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
+
+    private static final String[] DEFAULT_CLAUDE_MODELS = {
+        "claude-sonnet-4-5",
+        "claude-3-7-sonnet-latest",
+        "claude-3-5-sonnet-latest"
     };
+
+    private static final String[] DEFAULT_OPENAI_MODELS = {
+        "gpt-4o",
+        "gpt-4.1",
+        "gpt-4o-mini"
+    };
+
+    private static final String[] DEFAULT_MODELS = {
+        "gemini-flash-lite-latest",
+        "gemini-flash-latest"
+    };
+
+    private static final int MAX_AGENT_STEPS = 10;
 
     static {
         PromptLoader.validate();
     }
 
-    private final String apiKey;
+    private final String anthropicKey;
+    private final String openAiKey;
+    private final String apiKey; // Gemini API key
     private final HttpClient httpClient;
+    private final List<String> claudeModels;
+    private final List<String> openAiModels;
     private final List<String> models;
+    private final String preferredProvider;
 
-    public AiClient(String apiKey) {
-        this.apiKey = apiKey;
+    public AiClient(String geminiApiKey) {
+        this(null, null, geminiApiKey);
+    }
+
+    public AiClient(String anthropicKey, String openAiKey, String geminiApiKey) {
+        this.anthropicKey = normalizeKey(anthropicKey);
+        this.openAiKey = normalizeKey(openAiKey);
+        this.apiKey = normalizeKey(geminiApiKey);
         this.httpClient = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(8))
                 .build();
-        String envModel = System.getenv("GEMINI_MODEL");
-        if (envModel != null && !envModel.isBlank()) {
-            this.models = List.of(envModel.trim());
-        } else {
-            this.models = List.of(DEFAULT_MODELS);
-        }
+        this.claudeModels = resolveModelList("ANTHROPIC_MODEL", DEFAULT_CLAUDE_MODELS);
+        this.openAiModels = resolveModelList("OPENAI_MODEL", DEFAULT_OPENAI_MODELS);
+        this.models = resolveModelList("GEMINI_MODEL", DEFAULT_MODELS);
+        this.preferredProvider = System.getenv("AI_PROVIDER");
     }
 
-    /** True if an API key was configured (i.e. AI fallback is usable). */
+    private static String normalizeKey(String key) {
+        if (key == null) return null;
+        String trimmed = key.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private static List<String> resolveModelList(String envName, String[] defaults) {
+        String envModel = System.getenv(envName);
+        if (envModel != null && !envModel.isBlank()) {
+            return List.of(envModel.trim());
+        }
+        return List.of(defaults);
+    }
+
+    public boolean hasAnthropic() { return anthropicKey != null; }
+    public boolean hasOpenAi() { return openAiKey != null; }
+    public boolean hasGemini() { return apiKey != null; }
+
+    /** True if at least one AI provider key was configured. */
     public boolean isConfigured() {
-        return apiKey != null && !apiKey.isBlank();
+        return hasAnthropic() || hasOpenAi() || hasGemini();
+    }
+
+    public String getConfiguredProvidersSummary() {
+        List<String> active = new ArrayList<>();
+        for (String p : resolveProviderOrder(preferredProvider)) {
+            switch (p) {
+                case "claude" -> active.add("Claude (" + claudeModels.get(0) + ")");
+                case "openai" -> active.add("OpenAI (" + openAiModels.get(0) + ")");
+                case "gemini" -> active.add("Gemini (" + models.get(0) + ")");
+            }
+        }
+        return active.isEmpty() ? "None" : String.join(" -> ", active);
+    }
+
+    List<String> resolveProviderOrder(String preference) {
+        Set<String> ordered = new LinkedHashSet<>();
+        if (preference != null && !preference.isBlank()) {
+            for (String token : preference.split("[,;\\s]+")) {
+                String p = token.trim().toLowerCase(Locale.ROOT);
+                if (p.equals("anthropic")) p = "claude";
+                if (p.equals("gpt") || p.equals("chatgpt")) p = "openai";
+                addIfConfigured(ordered, p);
+            }
+        }
+        addIfConfigured(ordered, "claude");
+        addIfConfigured(ordered, "openai");
+        addIfConfigured(ordered, "gemini");
+        return new ArrayList<>(ordered);
+    }
+
+    private void addIfConfigured(Set<String> ordered, String provider) {
+        if ("claude".equals(provider) && hasAnthropic()) ordered.add("claude");
+        else if ("openai".equals(provider) && hasOpenAi()) ordered.add("openai");
+        else if ("gemini".equals(provider) && hasGemini()) ordered.add("gemini");
     }
 
     /** One turn of prior conversation, used to give the AI short-term memory of the session. */
@@ -87,11 +166,11 @@ public class AiClient {
 
         public boolean isImage() {
             return (mimeType != null && mimeType.startsWith("image/")) ||
-                    name.toLowerCase().matches(".*\\.(png|jpg|jpeg|webp|gif|bmp|svg)$");
+                    name.toLowerCase(Locale.ROOT).matches(".*\\.(png|jpg|jpeg|webp|gif|bmp|svg)$");
         }
 
         public boolean isPdf() {
-            return "application/pdf".equalsIgnoreCase(mimeType) || name.toLowerCase().endsWith(".pdf");
+            return "application/pdf".equalsIgnoreCase(mimeType) || name.toLowerCase(Locale.ROOT).endsWith(".pdf");
         }
     }
 
@@ -106,104 +185,48 @@ public class AiClient {
     }
 
     /**
-     * Sends the user's message and any attached photos or files to Gemini â€”
-     * including up to a few prior turns of this session for context â€” and returns the reply text.
-     * Automatically tries candidate models if one is under temporary high demand (503) or deprecated (404).
+     * Sends the user's message and any attached photos or files to the active AI engine chain
+     * (Claude -> OpenAI -> Gemini) and returns the reply text.
      */
-    public String ask(String userMessage, List<Turn> history, List<Attachment> attachments) throws IOException, InterruptedException {
-        StringBuilder contents = new StringBuilder("[");
-        for (Turn turn : history) {
-            contents.append("{\"role\":\"").append(turn.role).append("\",")
-                    .append("\"parts\":[{\"text\":\"").append(escapeJson(turn.text)).append("\"}]},");
-        }
-
-        // Build parts for user message
-        StringBuilder userParts = new StringBuilder("[");
-
-        // 1. Full text including code/document content if attached
-        StringBuilder fullTextMessage = new StringBuilder();
-        if (userMessage != null && !userMessage.isBlank()) {
-            fullTextMessage.append(userMessage.trim());
-        }
-
-        if (attachments != null) {
-            for (Attachment att : attachments) {
-                if (att.textContent != null && !att.textContent.isBlank()) {
-                    if (fullTextMessage.length() > 0) fullTextMessage.append("\n\n");
-                    fullTextMessage.append("--- Attached File: ").append(att.name).append(" ---\n");
-                    if (att.textContent.length() > 50000) {
-                        fullTextMessage.append(att.textContent.substring(0, 50000)).append("\n...[file truncated due to size]");
-                    } else {
-                        fullTextMessage.append(att.textContent);
-                    }
-                    fullTextMessage.append("\n--- End of Attached File ---");
-                }
-            }
-        }
-
-        if (fullTextMessage.length() == 0) {
-            fullTextMessage.append("Please inspect and analyze the attached file or image in detail, Sir.");
-        }
-
-        userParts.append("{\"text\":\"").append(escapeJson(fullTextMessage.toString())).append("\"}");
-
-        // 2. Multimodal media parts (Images, PDFs) via inlineData
-        if (attachments != null) {
-            for (Attachment att : attachments) {
-                if (att.base64 != null && !att.base64.isBlank()) {
-                    String cleanBase64 = att.base64.trim();
-                    if (cleanBase64.contains(",")) {
-                        cleanBase64 = cleanBase64.substring(cleanBase64.indexOf(',') + 1).trim();
-                    }
-                    String mime = att.mimeType;
-                    if (mime == null || mime.isBlank() || mime.equals("application/octet-stream")) {
-                        String lowerName = att.name.toLowerCase();
-                        if (lowerName.endsWith(".png")) mime = "image/png";
-                        else if (lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg")) mime = "image/jpeg";
-                        else if (lowerName.endsWith(".webp")) mime = "image/webp";
-                        else if (lowerName.endsWith(".gif")) mime = "image/gif";
-                        else if (lowerName.endsWith(".pdf")) mime = "application/pdf";
-                        else if (lowerName.endsWith(".ogg") || lowerName.endsWith(".oga")) mime = "audio/ogg";
-                        else if (lowerName.endsWith(".mp3")) mime = "audio/mp3";
-                        else if (lowerName.endsWith(".wav")) mime = "audio/wav";
-                        else if (lowerName.endsWith(".m4a")) mime = "audio/mp4";
-                        else if (lowerName.endsWith(".mp4") || lowerName.endsWith(".mov") || lowerName.endsWith(".avi")) mime = "video/mp4";
-                        else mime = "image/jpeg";
-                    }
-
-                    // For large video files (> 4MB base64), avoid HTTP request timeout by not embedding massive raw video bytes
-                    if (mime.startsWith("video/") && cleanBase64.length() > 4_000_000) {
-                        fullTextMessage.append("\n[Attached Video File: ").append(att.name)
-                                .append(" (size: ").append(cleanBase64.length() * 3 / 4 / 1024 / 1024).append(" MB). Video saved to local storage for editing and processing.]");
-                        continue;
-                    }
-
-                    userParts.append(",{\"inlineData\":{\"mimeType\":\"")
-                            .append(escapeJson(mime))
-                            .append("\",\"data\":\"")
-                            .append(escapeJson(cleanBase64))
-                            .append("\"}}");
-                }
-            }
-        }
-        userParts.append("]");
-
-        contents.append("{\"role\":\"user\",\"parts\":").append(userParts).append("}]");
+    public String ask(String userMessage, List<Turn> history, List<Attachment> attachments)
+            throws IOException, InterruptedException {
         String memContext = MemoryVault.getInstance().getContextSummary();
-        String memInstruction = "";
-        if (memContext != null && !memContext.isBlank()) {
-            memInstruction = "\n\n" + memContext;
+        String memInstruction = (memContext != null && !memContext.isBlank()) ? "\n\n" + memContext : "";
+        String systemPrompt = PromptLoader.compose("system_base", "action_tags", "tool_rules", "security_rules")
+                + memInstruction;
+
+        String combinedText = buildUserTextWithTextAttachments(userMessage, attachments,
+                "Please inspect and analyze the attached file or image in detail, Sir.");
+
+        Exception lastErr = null;
+        boolean sawRateLimit = false;
+        for (String provider : resolveProviderOrder(preferredProvider)) {
+            try {
+                String res = switch (provider) {
+                    case "claude" -> callClaudeSingle(systemPrompt, history, combinedText, attachments, "image/jpeg", 25);
+                    case "openai" -> callOpenAiSingle(systemPrompt, history, combinedText, attachments, "image/jpeg", 25);
+                    case "gemini" -> callGeminiSingle(systemPrompt, history, combinedText, attachments, 25);
+                    default -> null;
+                };
+                if (res != null && !res.isBlank()) {
+                    return res;
+                }
+            } catch (InterruptedException ie) {
+                throw ie;
+            } catch (Exception e) {
+                lastErr = e;
+                if (isRateLimitError(e)) sawRateLimit = true;
+                System.err.println("[AiClient] Provider " + provider + " failed: " + e.getMessage());
+            }
         }
-
-        String rawPrompt = PromptLoader.compose("system_base", "action_tags", "tool_rules", "security_rules") + memInstruction;
-        String systemInstruction = "{\"parts\":[{\"text\":\"" + escapeJson(rawPrompt) + "\"}]}";
-
-        String requestBody = "{\"system_instruction\":" + systemInstruction + ",\"contents\":" + contents + "}";
-        return postToGeminiWithFallback(requestBody);
+        if (sawRateLimit) throw new IOException("HTTP 429 RATE_LIMIT");
+        if (lastErr instanceof IOException io) throw io;
+        throw new RuntimeException("All configured AI providers failed: "
+                + (lastErr != null ? lastErr.getMessage() : "no provider configured"));
     }
 
     /**
-     * Analyzes a single image with Gemini multimodal vision without exposing tool declarations
+     * Analyzes a single image with multimodal vision without exposing tool declarations
      * or emitting [ACTION] tags. Used by the inspect_screen agent tool.
      */
     public String analyzeImage(String prompt, Attachment imageAttachment) throws IOException, InterruptedException {
@@ -223,7 +246,7 @@ public class AiClient {
     }
 
     /**
-     * Analyzes a single PDF or document attachment with Gemini multimodal vision without
+     * Analyzes a single PDF or document attachment with multimodal vision without
      * exposing tool declarations or emitting [ACTION] tags. Used by read_user_document.
      */
     public String analyzeDocument(String prompt, Attachment docAttachment) throws IOException, InterruptedException {
@@ -242,103 +265,42 @@ public class AiClient {
     private String analyzeAttachment(String prompt, Attachment attachment, String defaultMime,
             String defaultPrompt, String systemPrompt, String label) throws IOException, InterruptedException {
         if (!isConfigured()) {
-            return "AI " + label + " analysis is disabled (no Gemini API key configured).";
+            return "AI " + label + " analysis is disabled (no AI API key configured).";
         }
         if (attachment == null || attachment.base64 == null || attachment.base64.isBlank()) {
             return "No " + label + " data available to inspect.";
         }
-        String cleanBase64 = attachment.base64.trim();
-        if (cleanBase64.contains(",")) {
-            cleanBase64 = cleanBase64.substring(cleanBase64.indexOf(',') + 1).trim();
-        }
-        String mime = (attachment.mimeType != null && !attachment.mimeType.isBlank())
-                ? attachment.mimeType : defaultMime;
         String effectivePrompt = (prompt != null && !prompt.isBlank()) ? prompt.trim() : defaultPrompt;
+        List<Attachment> singleList = List.of(attachment);
 
-        String requestBody = "{\"system_instruction\":{\"parts\":[{\"text\":\"" + escapeJson(systemPrompt) + "\"}]},"
-                + "\"contents\":[{\"role\":\"user\",\"parts\":["
-                + "{\"text\":\"" + escapeJson(effectivePrompt) + "\"},"
-                + "{\"inlineData\":{\"mimeType\":\"" + escapeJson(mime) + "\",\"data\":\"" + escapeJson(cleanBase64) + "\"}}"
-                + "]}]}";
-        return postToGeminiWithFallback(requestBody);
-    }
-
-    private String postToGeminiWithFallback(String requestBody) throws IOException, InterruptedException {
-        Exception lastException = null;
-        for (String model : models) {
-            String apiUrl = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
+        Exception lastErr = null;
+        for (String provider : resolveProviderOrder(preferredProvider)) {
             try {
-                HttpRequest request = HttpRequest.newBuilder()
-                        .uri(URI.create(apiUrl))
-                        .timeout(Duration.ofSeconds(35))
-                        .header("Content-Type", "application/json")
-                        .header("x-goog-api-key", apiKey)
-                        .POST(HttpRequest.BodyPublishers.ofString(requestBody))
-                        .build();
-
-                HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-
-                if (response.statusCode() == 200) {
-                    String text = extractFirstTextBlock(response.body());
-                    if (text != null && !text.isBlank()) {
-                        return text;
-                    }
-                } else {
-                    lastException = new RuntimeException("Model " + model + " returned "
-                            + response.statusCode() + ": " + response.body());
+                String res = switch (provider) {
+                    case "claude" -> callClaudeSingle(systemPrompt, List.of(), effectivePrompt, singleList, defaultMime, 35);
+                    case "openai" -> callOpenAiSingle(systemPrompt, List.of(), effectivePrompt, singleList, defaultMime, 35);
+                    case "gemini" -> callGeminiSingle(systemPrompt, List.of(), effectivePrompt, singleList, 35);
+                    default -> null;
+                };
+                if (res != null && !res.isBlank()) {
+                    return res;
                 }
+            } catch (InterruptedException ie) {
+                throw ie;
             } catch (Exception e) {
-                lastException = e;
+                lastErr = e;
+                System.err.println("[AiClient] Vision/Doc provider " + provider + " failed: " + e.getMessage());
             }
         }
-
-        if (lastException instanceof IOException) throw (IOException) lastException;
-        if (lastException instanceof InterruptedException) throw (InterruptedException) lastException;
-        throw new RuntimeException("All Gemini models failed: "
-                + (lastException != null ? lastException.getMessage() : "unknown error"));
-    }
-
-    /**
-     * Pulls the first "text" field out of the response's
-     * candidates[0].content.parts[0].text path, decoding standard JSON escapes
-     * (including \\uXXXX). Hand-rolled on purpose to avoid a JSON library dependency.
-     */
-    private String extractFirstTextBlock(String json) {
-        if (json == null) return null;
-        try {
-            com.google.gson.JsonObject root = com.google.gson.JsonParser.parseString(json).getAsJsonObject();
-            com.google.gson.JsonArray candidates = root.getAsJsonArray("candidates");
-            if (candidates != null && candidates.size() > 0) {
-                com.google.gson.JsonObject content = candidates.get(0).getAsJsonObject().getAsJsonObject("content");
-                if (content != null) {
-                    com.google.gson.JsonArray parts = content.getAsJsonArray("parts");
-                    if (parts != null && parts.size() > 0) {
-                        for (com.google.gson.JsonElement p : parts) {
-                            if (p.isJsonObject() && p.getAsJsonObject().has("text")) {
-                                return p.getAsJsonObject().get("text").getAsString();
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (Exception e) {
-            return HttpUtil.extractJsonStringField(json, "text");
-        }
-        return null;
-    }
-
-    static String escapeJson(String s) {
-        return HttpUtil.escapeJson(s);
+        if (lastErr instanceof IOException io) throw io;
+        throw new RuntimeException("All AI models failed for " + label + ": "
+                + (lastErr != null ? lastErr.getMessage() : "unknown error"));
     }
 
     // ============================================================
-    //  PRO AGENT  â€“  Tool-calling loop
+    //  PRO AGENT  -  Multi-engine tool-calling loop
     // ============================================================
 
-    /**
-     * New agent-style method.
-     * Gemini can call tools multiple times before giving a final answer.
-     */
     public String askWithTools(String userMessage, List<Turn> history) throws IOException, InterruptedException {
         return askWithTools(userMessage, history, List.of(), null);
     }
@@ -355,30 +317,502 @@ public class AiClient {
 
     public String askWithTools(String userMessage, List<Turn> history, List<Attachment> attachments, String sessionId)
             throws IOException, InterruptedException {
+        String systemPrompt = buildRawAgentSystemPrompt();
+        boolean sawRateLimit = false;
 
-        // Build conversation so far
-        StringBuilder contents = new StringBuilder("[");
-        for (Turn turn : history) {
-            contents.append("{\"role\":\"").append(turn.role).append("\",")
-                    .append("\"parts\":[{\"text\":\"").append(escapeJson(turn.text)).append("\"}]},");
+        for (String provider : resolveProviderOrder(preferredProvider)) {
+            int[] executedTools = {0};
+            try {
+                String reply = switch (provider) {
+                    case "claude" -> runClaudeToolLoop(systemPrompt, userMessage, history, sessionId, executedTools);
+                    case "openai" -> runOpenAiToolLoop(systemPrompt, userMessage, history, sessionId, executedTools);
+                    case "gemini" -> runGeminiToolLoop(systemPrompt, userMessage, history, sessionId, executedTools);
+                    default -> null;
+                };
+                if (reply != null && !reply.isBlank()) {
+                    return reply;
+                }
+            } catch (InterruptedException ie) {
+                throw ie;
+            } catch (Exception e) {
+                if (isRateLimitError(e)) sawRateLimit = true;
+                System.err.println("[AiClient] Agent provider " + provider + " failed (toolsExecuted="
+                        + executedTools[0] + "): " + e.getMessage());
+                if (executedTools[0] > 0) {
+                    return sawRateLimit
+                            ? "AI rate limit reached mid-task, Boss — please wait 30 seconds and try again."
+                            : "Sorry Boss, the AI connection interrupted after starting the task: " + e.getMessage();
+                }
+            }
+        }
+        if (sawRateLimit) {
+            throw new IOException("HTTP 429 RATE_LIMIT");
+        }
+        return "Sorry Sir, I could not reach any configured AI service right now.";
+    }
+
+    // ==================== 1. ANTHROPIC CLAUDE ENGINE ====================
+
+    private String callClaudeSingle(String systemPrompt, List<Turn> history, String userText,
+            List<Attachment> attachments, String defaultMime, int timeoutSec)
+            throws IOException, InterruptedException {
+        JsonObject body = new JsonObject();
+        body.addProperty("max_tokens", 2048);
+        body.addProperty("system", systemPrompt);
+
+        JsonArray messages = new JsonArray();
+        if (history != null) {
+            for (Turn t : history) {
+                JsonObject msg = new JsonObject();
+                msg.addProperty("role", "model".equalsIgnoreCase(t.role) ? "assistant" : "user");
+                msg.addProperty("content", t.text != null ? t.text : "");
+                messages.add(msg);
+            }
         }
 
-        // Current user message
-        StringBuilder userParts = new StringBuilder("[{\"text\":\"").append(escapeJson(userMessage)).append("\"}]");
-        contents.append("{\"role\":\"user\",\"parts\":").append(userParts).append("}");
+        JsonArray contentParts = new JsonArray();
+        if (attachments != null) {
+            for (Attachment att : attachments) {
+                if (att.base64 == null || att.base64.isBlank()) continue;
+                String cleanB64 = stripDataUrlPrefix(att.base64);
+                if (mimeIsVideoSkipped(att, defaultMime, cleanB64)) continue;
+                String mime = resolveAttachmentMime(att, defaultMime);
+                JsonObject block = new JsonObject();
+                JsonObject src = new JsonObject();
+                src.addProperty("type", "base64");
+                src.addProperty("media_type", mime);
+                src.addProperty("data", cleanB64);
+                if ("application/pdf".equalsIgnoreCase(mime)) {
+                    block.addProperty("type", "document");
+                } else {
+                    block.addProperty("type", "image");
+                }
+                block.add("source", src);
+                contentParts.add(block);
+            }
+        }
+        JsonObject txtPart = new JsonObject();
+        txtPart.addProperty("type", "text");
+        txtPart.addProperty("text", userText);
+        contentParts.add(txtPart);
 
-        // Build tools in Gemini format
+        JsonObject userMsg = new JsonObject();
+        userMsg.addProperty("role", "user");
+        userMsg.add("content", contentParts);
+        messages.add(userMsg);
+        body.add("messages", messages);
+
+        JsonObject resp = postToClaudeWithFallback(body, timeoutSec);
+        return extractClaudeText(resp);
+    }
+
+    private String runClaudeToolLoop(String systemPrompt, String userMessage, List<Turn> history,
+            String sessionId, int[] executedTools) throws IOException, InterruptedException {
+        JsonArray messages = new JsonArray();
+        if (history != null) {
+            for (Turn t : history) {
+                JsonObject msg = new JsonObject();
+                msg.addProperty("role", "model".equalsIgnoreCase(t.role) ? "assistant" : "user");
+                msg.addProperty("content", t.text != null ? t.text : "");
+                messages.add(msg);
+            }
+        }
+        JsonObject firstUser = new JsonObject();
+        firstUser.addProperty("role", "user");
+        firstUser.addProperty("content", userMessage);
+        messages.add(firstUser);
+
+        JsonArray tools = buildAnthropicToolsArray();
+
+        for (int step = 0; step < MAX_AGENT_STEPS; step++) {
+            JsonObject body = new JsonObject();
+            body.addProperty("max_tokens", 2048);
+            body.addProperty("system", systemPrompt);
+            body.add("messages", messages);
+            body.add("tools", tools);
+
+            JsonObject resp = postToClaudeWithFallback(body, 25);
+            JsonArray assistantContent = resp.has("content") && resp.get("content").isJsonArray()
+                    ? resp.getAsJsonArray("content") : new JsonArray();
+
+            List<JsonObject> toolUses = extractClaudeToolUses(resp);
+            if (toolUses.isEmpty()) {
+                String txt = extractClaudeText(resp);
+                return (txt != null && !txt.isBlank()) ? txt : "Done, Sir.";
+            }
+
+            JsonObject assistantMsg = new JsonObject();
+            assistantMsg.addProperty("role", "assistant");
+            assistantMsg.add("content", assistantContent);
+            messages.add(assistantMsg);
+
+            JsonArray toolResultsContent = new JsonArray();
+            for (JsonObject tu : toolUses) {
+                String toolId = tu.has("id") ? tu.get("id").getAsString() : "";
+                String toolName = tu.has("name") ? tu.get("name").getAsString() : "";
+                String argsJson = tu.has("input") && tu.get("input").isJsonObject()
+                        ? tu.get("input").getAsJsonObject().toString() : "{}";
+
+                System.out.println("[Agent:Claude] Calling tool: " + toolName + " with "
+                        + chatbot.system.SecretFilter.mask(argsJson));
+                Map<String, String> args = parseSimpleArgs(argsJson);
+                executedTools[0]++;
+                String toolResult = chatbot.system.SecretFilter.mask(
+                        ToolRegistry.getInstance().execute(toolName, args, sessionId));
+                System.out.println("[Agent:Claude] Tool result: " + toolResult);
+
+                if (toolResult != null && toolResult.contains("[HUMAN-IN-THE-LOOP SECURITY ALERT]")) {
+                    return toolResult;
+                }
+
+                JsonObject resultBlock = new JsonObject();
+                resultBlock.addProperty("type", "tool_result");
+                resultBlock.addProperty("tool_use_id", toolId);
+                resultBlock.addProperty("content", toolResult != null ? toolResult : "");
+                toolResultsContent.add(resultBlock);
+            }
+
+            JsonObject toolTurn = new JsonObject();
+            toolTurn.addProperty("role", "user");
+            toolTurn.add("content", toolResultsContent);
+            messages.add(toolTurn);
+        }
+        return "Done, Sir. All requested actions have been completed.";
+    }
+
+    private JsonObject postToClaudeWithFallback(JsonObject bodyTemplate, int timeoutSec)
+            throws IOException, InterruptedException {
+        Exception lastEx = null;
+        boolean sawRateLimit = false;
+        for (String model : claudeModels) {
+            bodyTemplate.addProperty("model", model);
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create("https://api.anthropic.com/v1/messages"))
+                    .timeout(Duration.ofSeconds(timeoutSec))
+                    .header("Content-Type", "application/json")
+                    .header("x-api-key", anthropicKey)
+                    .header("anthropic-version", "2023-06-01")
+                    .POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(bodyTemplate)))
+                    .build();
+            try {
+                HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+                if (resp.statusCode() == 200) {
+                    return JsonParser.parseString(resp.body()).getAsJsonObject();
+                }
+                if (resp.statusCode() == 429) sawRateLimit = true;
+                System.err.println("[AiClient:Claude] Model " + model + " returned HTTP " + resp.statusCode());
+                lastEx = new IOException("Claude HTTP " + resp.statusCode() + ": " + resp.body());
+            } catch (InterruptedException ie) {
+                throw ie;
+            } catch (Exception e) {
+                lastEx = e;
+            }
+        }
+        if (sawRateLimit) throw new IOException("HTTP 429 RATE_LIMIT");
+        if (lastEx instanceof IOException io) throw io;
+        throw new IOException("Claude request failed: " + (lastEx != null ? lastEx.getMessage() : "unknown"));
+    }
+
+    static JsonArray buildAnthropicToolsArray() {
+        JsonArray arr = new JsonArray();
+        for (Tool tool : ToolRegistry.getInstance().getAll()) {
+            JsonObject obj = new JsonObject();
+            obj.addProperty("name", tool.name);
+            obj.addProperty("description", tool.description);
+            obj.add("input_schema", JsonParser.parseString(tool.parametersJson));
+            arr.add(obj);
+        }
+        return arr;
+    }
+
+    static List<JsonObject> extractClaudeToolUses(JsonObject resp) {
+        List<JsonObject> uses = new ArrayList<>();
+        if (resp == null || !resp.has("content") || !resp.get("content").isJsonArray()) return uses;
+        for (JsonElement el : resp.getAsJsonArray("content")) {
+            if (el.isJsonObject()) {
+                JsonObject o = el.getAsJsonObject();
+                if (o.has("type") && "tool_use".equals(o.get("type").getAsString())) {
+                    uses.add(o);
+                }
+            }
+        }
+        return uses;
+    }
+
+    static String extractClaudeText(JsonObject resp) {
+        if (resp == null || !resp.has("content") || !resp.get("content").isJsonArray()) return null;
+        StringBuilder sb = new StringBuilder();
+        for (JsonElement el : resp.getAsJsonArray("content")) {
+            if (el.isJsonObject()) {
+                JsonObject o = el.getAsJsonObject();
+                if (o.has("type") && "text".equals(o.get("type").getAsString()) && o.has("text")) {
+                    if (sb.length() > 0) sb.append("\n");
+                    sb.append(o.get("text").getAsString());
+                }
+            }
+        }
+        return sb.length() > 0 ? sb.toString() : null;
+    }
+
+    // ==================== 2. OPENAI GPT ENGINE ====================
+
+    private String callOpenAiSingle(String systemPrompt, List<Turn> history, String userText,
+            List<Attachment> attachments, String defaultMime, int timeoutSec)
+            throws IOException, InterruptedException {
+        JsonArray messages = new JsonArray();
+        JsonObject sysMsg = new JsonObject();
+        sysMsg.addProperty("role", "system");
+        sysMsg.addProperty("content", systemPrompt);
+        messages.add(sysMsg);
+
+        if (history != null) {
+            for (Turn t : history) {
+                JsonObject msg = new JsonObject();
+                msg.addProperty("role", "model".equalsIgnoreCase(t.role) ? "assistant" : "user");
+                msg.addProperty("content", t.text != null ? t.text : "");
+                messages.add(msg);
+            }
+        }
+
+        JsonObject userMsg = new JsonObject();
+        userMsg.addProperty("role", "user");
+        boolean hasMedia = attachments != null && attachments.stream().anyMatch(a -> a.base64 != null && !a.base64.isBlank());
+        if (!hasMedia) {
+            userMsg.addProperty("content", userText);
+        } else {
+            JsonArray parts = new JsonArray();
+            JsonObject textPart = new JsonObject();
+            textPart.addProperty("type", "text");
+            textPart.addProperty("text", userText);
+            parts.add(textPart);
+
+            for (Attachment att : attachments) {
+                if (att.base64 == null || att.base64.isBlank()) continue;
+                String cleanB64 = stripDataUrlPrefix(att.base64);
+                if (mimeIsVideoSkipped(att, defaultMime, cleanB64)) continue;
+                String mime = resolveAttachmentMime(att, defaultMime);
+                if ("application/pdf".equalsIgnoreCase(mime)) {
+                    JsonObject fileObj = new JsonObject();
+                    fileObj.addProperty("filename", att.name);
+                    fileObj.addProperty("file_data", "data:application/pdf;base64," + cleanB64);
+                    JsonObject part = new JsonObject();
+                    part.addProperty("type", "file");
+                    part.add("file", fileObj);
+                    parts.add(part);
+                } else {
+                    JsonObject imgObj = new JsonObject();
+                    imgObj.addProperty("url", "data:" + mime + ";base64," + cleanB64);
+                    JsonObject part = new JsonObject();
+                    part.addProperty("type", "image_url");
+                    part.add("image_url", imgObj);
+                    parts.add(part);
+                }
+            }
+            userMsg.add("content", parts);
+        }
+        messages.add(userMsg);
+
+        JsonObject body = new JsonObject();
+        body.add("messages", messages);
+        JsonObject resp = postToOpenAiWithFallback(body, timeoutSec);
+        return extractOpenAiText(resp);
+    }
+
+    private String runOpenAiToolLoop(String systemPrompt, String userMessage, List<Turn> history,
+            String sessionId, int[] executedTools) throws IOException, InterruptedException {
+        JsonArray messages = new JsonArray();
+        JsonObject sysMsg = new JsonObject();
+        sysMsg.addProperty("role", "system");
+        sysMsg.addProperty("content", systemPrompt);
+        messages.add(sysMsg);
+
+        if (history != null) {
+            for (Turn t : history) {
+                JsonObject msg = new JsonObject();
+                msg.addProperty("role", "model".equalsIgnoreCase(t.role) ? "assistant" : "user");
+                msg.addProperty("content", t.text != null ? t.text : "");
+                messages.add(msg);
+            }
+        }
+        JsonObject firstUser = new JsonObject();
+        firstUser.addProperty("role", "user");
+        firstUser.addProperty("content", userMessage);
+        messages.add(firstUser);
+
+        JsonArray tools = buildOpenAiToolsArray();
+
+        for (int step = 0; step < MAX_AGENT_STEPS; step++) {
+            JsonObject body = new JsonObject();
+            body.add("messages", messages);
+            body.add("tools", tools);
+
+            JsonObject resp = postToOpenAiWithFallback(body, 25);
+            JsonObject assistantMsg = extractOpenAiChoiceMessage(resp);
+            List<JsonObject> toolCalls = extractOpenAiToolCalls(resp);
+            if (toolCalls.isEmpty()) {
+                String txt = extractOpenAiText(resp);
+                return (txt != null && !txt.isBlank()) ? txt : "Done, Sir.";
+            }
+
+            if (assistantMsg != null) {
+                messages.add(assistantMsg);
+            }
+
+            for (JsonObject tc : toolCalls) {
+                String callId = tc.has("id") ? tc.get("id").getAsString() : "";
+                JsonObject fn = tc.has("function") && tc.get("function").isJsonObject()
+                        ? tc.getAsJsonObject("function") : new JsonObject();
+                String toolName = fn.has("name") ? fn.get("name").getAsString() : "";
+                String argsJson = fn.has("arguments") ? fn.get("arguments").getAsString() : "{}";
+
+                System.out.println("[Agent:OpenAI] Calling tool: " + toolName + " with "
+                        + chatbot.system.SecretFilter.mask(argsJson));
+                Map<String, String> args = parseSimpleArgs(argsJson);
+                executedTools[0]++;
+                String toolResult = chatbot.system.SecretFilter.mask(
+                        ToolRegistry.getInstance().execute(toolName, args, sessionId));
+                System.out.println("[Agent:OpenAI] Tool result: " + toolResult);
+
+                if (toolResult != null && toolResult.contains("[HUMAN-IN-THE-LOOP SECURITY ALERT]")) {
+                    return toolResult;
+                }
+
+                JsonObject toolMsg = new JsonObject();
+                toolMsg.addProperty("role", "tool");
+                toolMsg.addProperty("tool_call_id", callId);
+                toolMsg.addProperty("content", toolResult != null ? toolResult : "");
+                messages.add(toolMsg);
+            }
+        }
+        return "Done, Sir. All requested actions have been completed.";
+    }
+
+    private JsonObject postToOpenAiWithFallback(JsonObject bodyTemplate, int timeoutSec)
+            throws IOException, InterruptedException {
+        Exception lastEx = null;
+        boolean sawRateLimit = false;
+        for (String model : openAiModels) {
+            bodyTemplate.addProperty("model", model);
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create("https://api.openai.com/v1/chat/completions"))
+                    .timeout(Duration.ofSeconds(timeoutSec))
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer " + openAiKey)
+                    .POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(bodyTemplate)))
+                    .build();
+            try {
+                HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+                if (resp.statusCode() == 200) {
+                    return JsonParser.parseString(resp.body()).getAsJsonObject();
+                }
+                if (resp.statusCode() == 429) sawRateLimit = true;
+                System.err.println("[AiClient:OpenAI] Model " + model + " returned HTTP " + resp.statusCode());
+                lastEx = new IOException("OpenAI HTTP " + resp.statusCode() + ": " + resp.body());
+            } catch (InterruptedException ie) {
+                throw ie;
+            } catch (Exception e) {
+                lastEx = e;
+            }
+        }
+        if (sawRateLimit) throw new IOException("HTTP 429 RATE_LIMIT");
+        if (lastEx instanceof IOException io) throw io;
+        throw new IOException("OpenAI request failed: " + (lastEx != null ? lastEx.getMessage() : "unknown"));
+    }
+
+    static JsonArray buildOpenAiToolsArray() {
+        JsonArray arr = new JsonArray();
+        for (Tool tool : ToolRegistry.getInstance().getAll()) {
+            JsonObject fn = new JsonObject();
+            fn.addProperty("name", tool.name);
+            fn.addProperty("description", tool.description);
+            fn.add("parameters", JsonParser.parseString(tool.parametersJson));
+            JsonObject wrapper = new JsonObject();
+            wrapper.addProperty("type", "function");
+            wrapper.add("function", fn);
+            arr.add(wrapper);
+        }
+        return arr;
+    }
+
+    static JsonObject extractOpenAiChoiceMessage(JsonObject resp) {
+        if (resp == null || !resp.has("choices") || !resp.get("choices").isJsonArray()) return null;
+        JsonArray choices = resp.getAsJsonArray("choices");
+        if (choices.size() == 0) return null;
+        JsonObject first = choices.get(0).getAsJsonObject();
+        return (first.has("message") && first.get("message").isJsonObject())
+                ? first.getAsJsonObject("message") : null;
+    }
+
+    static List<JsonObject> extractOpenAiToolCalls(JsonObject resp) {
+        List<JsonObject> list = new ArrayList<>();
+        JsonObject msg = extractOpenAiChoiceMessage(resp);
+        if (msg == null || !msg.has("tool_calls") || !msg.get("tool_calls").isJsonArray()) return list;
+        for (JsonElement el : msg.getAsJsonArray("tool_calls")) {
+            if (el.isJsonObject()) list.add(el.getAsJsonObject());
+        }
+        return list;
+    }
+
+    static String extractOpenAiText(JsonObject resp) {
+        JsonObject msg = extractOpenAiChoiceMessage(resp);
+        if (msg == null || !msg.has("content") || msg.get("content").isJsonNull()) return null;
+        return msg.get("content").getAsString();
+    }
+
+    // ==================== 3. GOOGLE GEMINI ENGINE ====================
+
+    private String callGeminiSingle(String systemPrompt, List<Turn> history, String userText,
+            List<Attachment> attachments, int timeoutSec) throws IOException, InterruptedException {
+        StringBuilder contents = new StringBuilder("[");
+        if (history != null) {
+            for (Turn turn : history) {
+                contents.append("{\"role\":\"").append(turn.role).append("\",")
+                        .append("\"parts\":[{\"text\":\"").append(escapeJson(turn.text)).append("\"}]},");
+            }
+        }
+
+        StringBuilder userParts = new StringBuilder("[");
+        userParts.append("{\"text\":\"").append(escapeJson(userText)).append("\"}");
+
+        if (attachments != null) {
+            for (Attachment att : attachments) {
+                if (att.base64 != null && !att.base64.isBlank()) {
+                    String cleanBase64 = stripDataUrlPrefix(att.base64);
+                    String mime = resolveAttachmentMime(att, "image/jpeg");
+                    if (mime.startsWith("video/") && cleanBase64.length() > 4_000_000) {
+                        continue;
+                    }
+                    userParts.append(",{\"inlineData\":{\"mimeType\":\"")
+                            .append(escapeJson(mime))
+                            .append("\",\"data\":\"")
+                            .append(escapeJson(cleanBase64))
+                            .append("\"}}");
+                }
+            }
+        }
+        userParts.append("]");
+        contents.append("{\"role\":\"user\",\"parts\":").append(userParts).append("}]");
+
+        String systemInstruction = "{\"parts\":[{\"text\":\"" + escapeJson(systemPrompt) + "\"}]}";
+        String requestBody = "{\"system_instruction\":" + systemInstruction + ",\"contents\":" + contents + "}";
+        return postToGeminiWithFallback(requestBody, timeoutSec);
+    }
+
+    private String runGeminiToolLoop(String systemPrompt, String userMessage, List<Turn> history,
+            String sessionId, int[] executedTools) throws IOException, InterruptedException {
+        StringBuilder contents = new StringBuilder("[");
+        if (history != null) {
+            for (Turn turn : history) {
+                contents.append("{\"role\":\"").append(turn.role).append("\",")
+                        .append("\"parts\":[{\"text\":\"").append(escapeJson(turn.text)).append("\"}]},");
+            }
+        }
+        contents.append("{\"role\":\"user\",\"parts\":[{\"text\":\"").append(escapeJson(userMessage)).append("\"}]}");
+
         String toolsJson = buildToolsJson();
+        String systemInstruction = "{\"parts\":[{\"text\":\"" + escapeJson(systemPrompt) + "\"}]}";
 
-        // System instruction for the agent
-        String systemInstruction = buildAgentSystemPrompt();
-
-        // Maximum tool calls to prevent infinite loops
-        final int MAX_STEPS = 10;
-        String finalReply = null;
-
-        for (int step = 0; step < MAX_STEPS; step++) {
-
+        for (int step = 0; step < MAX_AGENT_STEPS; step++) {
             String requestBody = "{"
                     + "\"system_instruction\":" + systemInstruction + ","
                     + "\"contents\":" + contents.toString() + "],"
@@ -387,42 +821,32 @@ public class AiClient {
 
             String responseBody = callGemini(requestBody);
             if (responseBody == null) {
-                return "Sorry Sir, I could not reach the AI service right now.";
+                return null;
             }
 
             String modelContent = extractModelContent(responseBody);
-
-            // Check if Gemini wants to call a tool
             String functionCall = extractFunctionCall(responseBody);
-
             if (functionCall == null) {
-                // No tool call â†’ this is the final text answer
-                finalReply = extractFirstTextBlock(responseBody);
-                break;
+                String txt = extractFirstTextBlock(responseBody);
+                return (txt != null && !txt.isBlank()) ? txt : "Done, Sir.";
             }
 
-            // Parse the function call: name + arguments
             String toolName = extractJsonString(functionCall, "name");
             String toolId = extractJsonString(functionCall, "id");
             String argsJson = extractJsonObject(functionCall, "args");
 
-            System.out.println("[Agent] Calling tool: " + toolName + " with "
+            System.out.println("[Agent:Gemini] Calling tool: " + toolName + " with "
                     + chatbot.system.SecretFilter.mask(argsJson));
-
-            // Execute the tool through ToolRegistry.execute (audited, dry-run aware, masked)
             Map<String, String> args = parseSimpleArgs(argsJson);
+            executedTools[0]++;
             String toolResult = chatbot.system.SecretFilter.mask(
                     ToolRegistry.getInstance().execute(toolName, args, sessionId));
+            System.out.println("[Agent:Gemini] Tool result: " + toolResult);
 
-            System.out.println("[Agent] Tool result: " + toolResult);
-
-            // If an action was sandboxed by SecurityGuard, return the alert directly to the user
             if (toolResult != null && toolResult.contains("[HUMAN-IN-THE-LOOP SECURITY ALERT]")) {
-                finalReply = toolResult;
-                break;
+                return toolResult;
             }
 
-            // Add the model turn (preserving thoughtSignature) back into the conversation
             if (modelContent != null) {
                 contents.append(",").append(modelContent);
             } else {
@@ -440,40 +864,46 @@ public class AiClient {
                     + "\"response\":{\"result\":\"" + escapeJson(toolResult) + "\"}"
                     + "}}]}");
         }
-
-        if (finalReply == null || finalReply.isBlank()) {
-            finalReply = "Done, Sir. All requested actions have been completed.";
-        }
-
-        return finalReply;
+        return "Done, Sir. All requested actions have been completed.";
     }
 
-    // ---------- Helper methods for the agent ----------
+    private String postToGeminiWithFallback(String requestBody, int timeoutSec) throws IOException, InterruptedException {
+        Exception lastException = null;
+        boolean sawRateLimit = false;
+        for (String model : models) {
+            String apiUrl = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
+            try {
+                HttpRequest request = HttpRequest.newBuilder()
+                        .uri(URI.create(apiUrl))
+                        .timeout(Duration.ofSeconds(timeoutSec))
+                        .header("Content-Type", "application/json")
+                        .header("x-goog-api-key", apiKey)
+                        .POST(HttpRequest.BodyPublishers.ofString(requestBody))
+                        .build();
 
-    private String buildToolsJson() {
-        StringBuilder sb = new StringBuilder("[{\"functionDeclarations\":[");
-        boolean first = true;
-        for (Tool tool : ToolRegistry.getInstance().getAll()) {
-            if (!first) sb.append(",");
-            first = false;
-            sb.append("{")
-              .append("\"name\":\"").append(escapeJson(tool.name)).append("\",")
-              .append("\"description\":\"").append(escapeJson(tool.description)).append("\",")
-              .append("\"parameters\":").append(tool.parametersJson)
-              .append("}");
+                HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+
+                if (response.statusCode() == 200) {
+                    String text = extractFirstTextBlock(response.body());
+                    if (text != null && !text.isBlank()) {
+                        return text;
+                    }
+                } else {
+                    if (response.statusCode() == 429) sawRateLimit = true;
+                    System.err.println("[AiClient:Gemini] Model " + model + " returned HTTP " + response.statusCode());
+                    lastException = new IOException("Model " + model + " returned "
+                            + response.statusCode() + ": " + response.body());
+                }
+            } catch (InterruptedException ie) {
+                throw ie;
+            } catch (Exception e) {
+                lastException = e;
+            }
         }
-        sb.append("]}]");
-        return sb.toString();
-    }
-
-    private String buildAgentSystemPrompt() {
-        String memContext = MemoryVault.getInstance().getContextSummary();
-        String memPart = (memContext != null && !memContext.isBlank())
-                ? "\n\n" + memContext
-                : "";
-
-        String prompt = PromptLoader.compose("system_base", "tool_rules", "security_rules") + memPart;
-        return "{\"parts\":[{\"text\":\"" + escapeJson(prompt) + "\"}]}";
+        if (sawRateLimit) throw new IOException("HTTP 429 RATE_LIMIT");
+        if (lastException instanceof IOException io) throw io;
+        throw new IOException("All Gemini models failed: "
+                + (lastException != null ? lastException.getMessage() : "unknown error"));
     }
 
     private String callGemini(String requestBody) throws IOException, InterruptedException {
@@ -491,17 +921,16 @@ public class AiClient {
                         .build();
 
                 HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-
                 if (response.statusCode() == 200) {
                     return response.body();
                 }
-                if (response.statusCode() == 429) {
-                    sawRateLimit = true;
-                }
-                System.err.println("[AiClient] Model " + model + " returned HTTP " + response.statusCode());
+                if (response.statusCode() == 429) sawRateLimit = true;
+                System.err.println("[AiClient:Gemini] Model " + model + " returned HTTP " + response.statusCode());
                 lastException = new IOException("HTTP " + response.statusCode() + ": " + response.body());
+            } catch (InterruptedException ie) {
+                throw ie;
             } catch (Exception e) {
-                System.err.println("[AiClient] Model " + model + " error: " + e.getMessage());
+                System.err.println("[AiClient:Gemini] Model " + model + " error: " + e.getMessage());
                 lastException = e;
             }
         }
@@ -512,10 +941,117 @@ public class AiClient {
         return null;
     }
 
-    /**
-     * Extracts candidates[0].content JSON object from the Gemini response.
-     * Preserves thoughtSignature and all parts exactly as returned by the model.
-     */
+    // ==================== SHARED HELPERS ====================
+
+    private static String buildUserTextWithTextAttachments(String userMessage, List<Attachment> attachments, String emptyFallback) {
+        StringBuilder sb = new StringBuilder();
+        if (userMessage != null && !userMessage.isBlank()) {
+            sb.append(userMessage.trim());
+        }
+        if (attachments != null) {
+            for (Attachment att : attachments) {
+                if (att.textContent != null && !att.textContent.isBlank()) {
+                    if (sb.length() > 0) sb.append("\n\n");
+                    sb.append("--- Attached File: ").append(att.name).append(" ---\n");
+                    if (att.textContent.length() > 50000) {
+                        sb.append(att.textContent, 0, 50000).append("\n...[file truncated due to size]");
+                    } else {
+                        sb.append(att.textContent);
+                    }
+                    sb.append("\n--- End of Attached File ---");
+                }
+            }
+        }
+        if (sb.length() == 0) {
+            sb.append(emptyFallback);
+        }
+        return sb.toString();
+    }
+
+    private static String stripDataUrlPrefix(String raw) {
+        String clean = raw.trim();
+        int idx = clean.indexOf(',');
+        return idx >= 0 ? clean.substring(idx + 1).trim() : clean;
+    }
+
+    private static boolean mimeIsVideoSkipped(Attachment att, String defaultMime, String cleanBase64) {
+        String mime = resolveAttachmentMime(att, defaultMime);
+        return mime.startsWith("video/") && cleanBase64.length() > 4_000_000;
+    }
+
+    private static String resolveAttachmentMime(Attachment att, String fallback) {
+        String mime = att.mimeType;
+        if (mime != null && !mime.isBlank() && !mime.equals("application/octet-stream")) {
+            return mime;
+        }
+        String lowerName = att.name.toLowerCase(Locale.ROOT);
+        if (lowerName.endsWith(".png")) return "image/png";
+        if (lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg")) return "image/jpeg";
+        if (lowerName.endsWith(".webp")) return "image/webp";
+        if (lowerName.endsWith(".gif")) return "image/gif";
+        if (lowerName.endsWith(".pdf")) return "application/pdf";
+        if (lowerName.endsWith(".ogg") || lowerName.endsWith(".oga")) return "audio/ogg";
+        if (lowerName.endsWith(".mp3")) return "audio/mp3";
+        if (lowerName.endsWith(".wav")) return "audio/wav";
+        if (lowerName.endsWith(".m4a")) return "audio/mp4";
+        if (lowerName.endsWith(".mp4") || lowerName.endsWith(".mov") || lowerName.endsWith(".avi")) return "video/mp4";
+        return fallback != null ? fallback : "image/jpeg";
+    }
+
+    private static boolean isRateLimitError(Throwable t) {
+        return t != null && t.getMessage() != null && t.getMessage().contains("429");
+    }
+
+    private String buildToolsJson() {
+        StringBuilder sb = new StringBuilder("[{\"functionDeclarations\":[");
+        boolean first = true;
+        for (Tool tool : ToolRegistry.getInstance().getAll()) {
+            if (!first) sb.append(",");
+            first = false;
+            sb.append("{")
+              .append("\"name\":\"").append(escapeJson(tool.name)).append("\",")
+              .append("\"description\":\"").append(escapeJson(tool.description)).append("\",")
+              .append("\"parameters\":").append(tool.parametersJson)
+              .append("}");
+        }
+        sb.append("]}]");
+        return sb.toString();
+    }
+
+    private String buildRawAgentSystemPrompt() {
+        String memContext = MemoryVault.getInstance().getContextSummary();
+        String memPart = (memContext != null && !memContext.isBlank()) ? "\n\n" + memContext : "";
+        return PromptLoader.compose("system_base", "tool_rules", "security_rules") + memPart;
+    }
+
+    private String extractFirstTextBlock(String json) {
+        if (json == null) return null;
+        try {
+            JsonObject root = JsonParser.parseString(json).getAsJsonObject();
+            JsonArray candidates = root.getAsJsonArray("candidates");
+            if (candidates != null && candidates.size() > 0) {
+                JsonObject content = candidates.get(0).getAsJsonObject().getAsJsonObject("content");
+                if (content != null) {
+                    JsonArray parts = content.getAsJsonArray("parts");
+                    if (parts != null && parts.size() > 0) {
+                        for (JsonElement p : parts) {
+                            if (p.isJsonObject() && p.getAsJsonObject().has("text")) {
+                                return p.getAsJsonObject().get("text").getAsString();
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            return HttpUtil.extractJsonStringField(json, "text");
+        }
+        return null;
+    }
+
+    static String escapeJson(String s) {
+        return HttpUtil.escapeJson(s);
+    }
+
     private String extractModelContent(String json) {
         if (json == null) return null;
         int candIdx = json.indexOf("\"candidates\"");
@@ -530,36 +1066,20 @@ public class AiClient {
         boolean escaped = false;
         for (int i = start; i < json.length(); i++) {
             char c = json.charAt(i);
-            if (escaped) {
-                escaped = false;
-                continue;
-            }
-            if (c == '\\') {
-                escaped = true;
-                continue;
-            }
-            if (c == '"') {
-                inQuotes = !inQuotes;
-                continue;
-            }
+            if (escaped) { escaped = false; continue; }
+            if (c == '\\') { escaped = true; continue; }
+            if (c == '"') { inQuotes = !inQuotes; continue; }
             if (!inQuotes) {
                 if (c == '{') depth++;
-                else if (c == '}') {
-                    depth--;
-                    if (depth == 0) {
-                        return json.substring(start, i + 1);
-                    }
-                }
+                else if (c == '}' && --depth == 0) return json.substring(start, i + 1);
             }
         }
         return null;
     }
 
-    /** Extracts the first functionCall object from Gemini response (simple parser). */
     private String extractFunctionCall(String json) {
         int idx = json.indexOf("\"functionCall\"");
         if (idx == -1) return null;
-
         int start = json.indexOf('{', idx);
         if (start == -1) return null;
 
@@ -568,26 +1088,12 @@ public class AiClient {
         boolean escaped = false;
         for (int i = start; i < json.length(); i++) {
             char c = json.charAt(i);
-            if (escaped) {
-                escaped = false;
-                continue;
-            }
-            if (c == '\\') {
-                escaped = true;
-                continue;
-            }
-            if (c == '"') {
-                inQuotes = !inQuotes;
-                continue;
-            }
+            if (escaped) { escaped = false; continue; }
+            if (c == '\\') { escaped = true; continue; }
+            if (c == '"') { inQuotes = !inQuotes; continue; }
             if (!inQuotes) {
                 if (c == '{') depth++;
-                else if (c == '}') {
-                    depth--;
-                    if (depth == 0) {
-                        return json.substring(start, i + 1);
-                    }
-                }
+                else if (c == '}' && --depth == 0) return json.substring(start, i + 1);
             }
         }
         return null;
@@ -599,7 +1105,7 @@ public class AiClient {
         if (idx == -1) return "";
         int start = json.indexOf('"', idx + search.length());
         if (start == -1) return "";
-        start++; // after opening quote
+        start++;
         StringBuilder sb = new StringBuilder();
         for (int i = start; i < json.length(); i++) {
             char c = json.charAt(i);
@@ -626,24 +1132,12 @@ public class AiClient {
         boolean escaped = false;
         for (int i = start; i < json.length(); i++) {
             char c = json.charAt(i);
-            if (escaped) {
-                escaped = false;
-                continue;
-            }
-            if (c == '\\') {
-                escaped = true;
-                continue;
-            }
-            if (c == '"') {
-                inQuotes = !inQuotes;
-                continue;
-            }
+            if (escaped) { escaped = false; continue; }
+            if (c == '\\') { escaped = true; continue; }
+            if (c == '"') { inQuotes = !inQuotes; continue; }
             if (!inQuotes) {
                 if (c == '{') depth++;
-                else if (c == '}') {
-                    depth--;
-                    if (depth == 0) return json.substring(start, i + 1);
-                }
+                else if (c == '}' && --depth == 0) return json.substring(start, i + 1);
             }
         }
         return "{}";
@@ -654,10 +1148,10 @@ public class AiClient {
         Map<String, String> map = new HashMap<>();
         if (argsJson == null || argsJson.isBlank()) return map;
         try {
-            com.google.gson.JsonElement elem = com.google.gson.JsonParser.parseString(argsJson);
+            JsonElement elem = JsonParser.parseString(argsJson);
             if (elem.isJsonObject()) {
-                for (Map.Entry<String, com.google.gson.JsonElement> entry : elem.getAsJsonObject().entrySet()) {
-                    com.google.gson.JsonElement val = entry.getValue();
+                for (Map.Entry<String, JsonElement> entry : elem.getAsJsonObject().entrySet()) {
+                    JsonElement val = entry.getValue();
                     if (val != null && !val.isJsonNull()) {
                         map.put(entry.getKey(), val.isJsonPrimitive() ? val.getAsString() : val.toString());
                     }

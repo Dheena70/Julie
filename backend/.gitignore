@@ -7,6 +7,8 @@ bin/
 telegram_token.txt
 telegram_owner.txt
 gemini_key.txt
+anthropic_key.txt
+openai_key.txt
 picovoice_key.txt
 jarvis_vault.enc
 *.enc.bak

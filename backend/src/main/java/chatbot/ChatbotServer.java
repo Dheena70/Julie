@@ -42,8 +42,10 @@ public class ChatbotServer {
         }));
 
         engine = new ChatEngine("data/intents.csv");
-        aiClient = new AiClient(resolveApiKey());
-        System.out.println(aiClient.isConfigured() ? "AI fallback enabled." : "AI fallback DISABLED.");
+        aiClient = new AiClient(resolveClaudeKey(), resolveOpenAiKey(), resolveApiKey());
+        System.out.println(aiClient.isConfigured()
+                ? "AI engines enabled: " + aiClient.getConfiguredProvidersSummary()
+                : "AI fallback DISABLED.");
 
         int port = DEFAULT_PORT;
         String portEnv = System.getenv("PORT");
@@ -194,13 +196,29 @@ public class ChatbotServer {
     }
 
     static String resolveApiKey() {
-        String fromEnv = System.getenv("GEMINI_API_KEY");
+        return resolveKey("GEMINI_API_KEY", "gemini_key.txt");
+    }
+
+    static String resolveClaudeKey() {
+        return resolveKey("ANTHROPIC_API_KEY", "anthropic_key.txt");
+    }
+
+    static String resolveOpenAiKey() {
+        return resolveKey("OPENAI_API_KEY", "openai_key.txt");
+    }
+
+    static String resolveKey(String envName, String fileName) {
+        String fromEnv = System.getenv(envName);
         if (fromEnv != null && !fromEnv.isBlank()) return fromEnv.trim();
-        Path keyFile = Path.of("gemini_key.txt");
+        Path keyFile = Path.of(fileName);
         if (Files.exists(keyFile)) {
             try {
-                String fromFile = Files.readString(keyFile).trim();
-                if (!fromFile.isBlank() && !fromFile.contains("paste-your-real-gemini-api-key-here")) return fromFile;
+                for (String line : Files.readAllLines(keyFile, java.nio.charset.StandardCharsets.UTF_8)) {
+                    String trimmed = line.trim();
+                    if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
+                    if (trimmed.startsWith("paste-your-real-")) return null;
+                    return trimmed;
+                }
             } catch (IOException ignored) {}
         }
         return null;
