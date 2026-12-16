@@ -37,6 +37,7 @@ public class SecurityAndMemoryTest {
             testSecretFilterHardening();
             testSecurityHandlersFailClosed();
             testPinLogPrivacy(tempDir);
+            testExactHourlyHydration(tempDir);
         } finally {
             MemoryVault.getInstance().setVaultFile(null);
             SecurityGuard.getInstance().setAuditLogFile(null);
@@ -253,6 +254,81 @@ public class SecurityAndMemoryTest {
             failed++;
         } finally {
             ChatLogger.resetLogPath();
+        }
+    }
+
+    private static void testExactHourlyHydration(java.nio.file.Path tempDir) {
+        ProactiveManager pm = ProactiveManager.getInstance();
+        java.nio.file.Path stateFile = tempDir.resolve("hydration_last_alert.txt");
+        java.util.List<String> spoken = new java.util.ArrayList<>();
+        java.time.ZoneId ist = java.time.ZoneId.of("Asia/Kolkata");
+        final java.time.Instant[] nowRef = new java.time.Instant[] {
+                java.time.ZonedDateTime.of(2026, 12, 16, 13, 59, 0, 0, ist).toInstant()
+        };
+        java.time.Clock testClock = new java.time.Clock() {
+            @Override public java.time.ZoneId getZone() { return ist; }
+            @Override public java.time.Clock withZone(java.time.ZoneId zone) { return this; }
+            @Override public java.time.Instant instant() { return nowRef[0]; }
+        };
+        FakeSystemActions spyActions = new FakeSystemActions() {
+            @Override
+            public String speak(String text) {
+                spoken.add(text);
+                return super.speak(text);
+            }
+        };
+        try {
+            ProactiveManager.setHydrationStateFileForTest(stateFile);
+            ProactiveManager.resetHydrationStateForTest();
+            pm.setSystemActions(spyActions);
+            pm.setTelegramBot(null);
+            pm.setClock(testClock);
+
+            // Off-hour ticks must NOT fire hydration
+            pm.checkHealthAndRoutineGuardianForTest(); // 13:59
+            check("13:59 does not fire hydration", 0, spoken.size());
+
+            // 14:00 -> fires ONCE with 2:00 PM label
+            nowRef[0] = java.time.ZonedDateTime.of(2026, 12, 16, 14, 0, 5, 0, ist).toInstant();
+            pm.checkHealthAndRoutineGuardianForTest();
+            check("14:00 fires exactly once", 1, spoken.size());
+            check("14:00 message has 2:00 PM label", true, spoken.get(0).contains("2:00 PM"));
+
+            // Repeated tick inside 14:00 and simulated restart must NOT duplicate
+            nowRef[0] = java.time.ZonedDateTime.of(2026, 12, 16, 14, 0, 45, 0, ist).toInstant();
+            pm.checkHealthAndRoutineGuardianForTest();
+            ProactiveManager.resetHydrationStateForTest();
+            nowRef[0] = java.time.ZonedDateTime.of(2026, 12, 16, 14, 0, 55, 0, ist).toInstant();
+            pm.checkHealthAndRoutineGuardianForTest();
+            check("Same hour after restart does not duplicate", 1, spoken.size());
+
+            // Intermediate minutes (14:10, 14:20, 14:35) must NOT fire hydration
+            for (int min : new int[] { 10, 20, 35 }) {
+                nowRef[0] = java.time.ZonedDateTime.of(2026, 12, 16, 14, min, 0, 0, ist).toInstant();
+                pm.checkHealthAndRoutineGuardianForTest();
+            }
+            check("14:10 / 14:20 / 14:35 never fire hydration", 1, spoken.size());
+
+            // 15:00 fires cleanly
+            nowRef[0] = java.time.ZonedDateTime.of(2026, 12, 16, 15, 0, 2, 0, ist).toInstant();
+            pm.checkHealthAndRoutineGuardianForTest();
+            check("15:00 fires once", 2, spoken.size());
+            check("15:00 message has 3:00 PM label", true, spoken.get(1).contains("3:00 PM"));
+
+            // Overnight boundary: 23:00 -> 00:00 -> 01:00 all fire cleanly
+            nowRef[0] = java.time.ZonedDateTime.of(2026, 12, 16, 23, 0, 0, 0, ist).toInstant();
+            pm.checkHealthAndRoutineGuardianForTest();
+            nowRef[0] = java.time.ZonedDateTime.of(2026, 12, 17, 0, 0, 0, 0, ist).toInstant();
+            pm.checkHealthAndRoutineGuardianForTest();
+            nowRef[0] = java.time.ZonedDateTime.of(2026, 12, 17, 1, 0, 0, 0, ist).toInstant();
+            pm.checkHealthAndRoutineGuardianForTest();
+            check("23:00, 00:00, and 01:00 fire once each", 5, spoken.size());
+            check("00:00 message has 12:00 AM label", true, spoken.get(3).contains("12:00 AM"));
+            check("01:00 message has 1:00 AM label", true, spoken.get(4).contains("1:00 AM"));
+        } finally {
+            ProactiveManager.resetHydrationStateForTest();
+            ProactiveManager.setHydrationStateFileForTest(null);
+            pm.setClock(java.time.Clock.systemDefaultZone());
         }
     }
 }

@@ -78,9 +78,12 @@ public class ProactiveManager {
     private static volatile java.nio.file.Path lateNightStateFile =
             java.nio.file.Paths.get("temp", "latenight_last_alert.txt");
 
-    // Hydration tracker (cooldown 60 minutes / 1 hour, persisted across restarts)
+    // Hydration tracker (exact clock-hour :00 schedule across 24 hours, persisted across restarts)
+    private final Object hydrationLock = new Object();
     private final AtomicLong lastHydrationAlertTime = new AtomicLong(0);
-    private static final long HYDRATION_COOLDOWN = 60 * 60 * 1000L; // 60 minutes
+    private volatile String lastHydrationHourKey = "";
+    private static final long HYDRATION_COOLDOWN = 60 * 60 * 1000L; // 60 minutes (nominal hourly period)
+    private static final long HYDRATION_GLITCH_FLOOR_MS = 2 * 60 * 1000L; // Prevent double fire on minor clock jitter
     private static volatile java.nio.file.Path hydrationStateFile =
             java.nio.file.Paths.get("temp", "hydration_last_alert.txt");
 
@@ -92,13 +95,38 @@ public class ProactiveManager {
         hydrationStateFile = p;
     }
 
+    static void resetHydrationStateForTest() {
+        INSTANCE.lastHydrationAlertTime.set(0);
+        INSTANCE.lastHydrationHourKey = "";
+        INSTANCE.lastMorningWishDate = "";
+        INSTANCE.lastBreakfastDate = "";
+        INSTANCE.lastLunchDate = "";
+        INSTANCE.lastEveningWishDate = "";
+        INSTANCE.lastDinnerDate = "";
+        INSTANCE.lastLateNightCareDate = "";
+        INSTANCE.lastLateNightCareTime.set(0);
+    }
+
     private void loadHydrationState() {
         if (Boolean.getBoolean("jarvis.test") && hydrationStateFile == null) return;
         try {
             if (hydrationStateFile != null && java.nio.file.Files.exists(hydrationStateFile)) {
-                long saved = Long.parseLong(java.nio.file.Files.readString(hydrationStateFile).trim());
-                if (saved > 0) {
-                    lastHydrationAlertTime.compareAndSet(0, saved);
+                String raw = java.nio.file.Files.readString(hydrationStateFile).trim();
+                if (!raw.isEmpty()) {
+                    String[] parts = raw.split("\\|", 2);
+                    long saved = Long.parseLong(parts[0].trim());
+                    if (saved > 0) {
+                        lastHydrationAlertTime.compareAndSet(0, saved);
+                        if (parts.length == 2 && !parts[1].trim().isEmpty()) {
+                            if (lastHydrationHourKey.isEmpty()) {
+                                lastHydrationHourKey = parts[1].trim();
+                            }
+                        } else if (lastHydrationHourKey.isEmpty()) {
+                            LocalDateTime savedDt = LocalDateTime.ofInstant(
+                                    java.time.Instant.ofEpochMilli(saved), clock.getZone());
+                            lastHydrationHourKey = formatHourKey(savedDt);
+                        }
+                    }
                 }
             }
         } catch (Exception ignored) {}
@@ -110,6 +138,10 @@ public class ProactiveManager {
                 }
             }
         } catch (Exception ignored) {}
+    }
+
+    private static String formatHourKey(LocalDateTime dt) {
+        return String.format("%s-%02d", dt.toLocalDate().toString(), dt.getHour());
     }
 
     private void saveLateNightState(long ts) {
@@ -124,14 +156,14 @@ public class ProactiveManager {
         } catch (Exception ignored) {}
     }
 
-    private void saveHydrationState(long ts) {
+    private void saveHydrationState(long ts, String hourKey) {
         if (Boolean.getBoolean("jarvis.test") && hydrationStateFile == null) return;
         try {
             if (hydrationStateFile != null) {
                 if (hydrationStateFile.getParent() != null) {
                     java.nio.file.Files.createDirectories(hydrationStateFile.getParent());
                 }
-                java.nio.file.Files.writeString(hydrationStateFile, String.valueOf(ts));
+                java.nio.file.Files.writeString(hydrationStateFile, ts + "|" + hourKey);
             }
         } catch (Exception ignored) {}
     }
@@ -163,8 +195,8 @@ public class ProactiveManager {
             }
         }, 2500, TimeUnit.MILLISECONDS);
 
-        // 2. Periodic monitor loop (every 45 seconds)
-        scheduler.scheduleAtFixedRate(this::tick, 15, 45, TimeUnit.SECONDS);
+        // 2. Periodic monitor loop (every 15 seconds so exact :00 hour boundaries are never missed)
+        scheduler.scheduleAtFixedRate(this::tick, 5, 15, TimeUnit.SECONDS);
         System.out.println("[Proactive] Jarvis proactive engine started.");
     }
 
@@ -200,7 +232,7 @@ public class ProactiveManager {
     // ==================== DAILY MORNING BRIEFING ====================
 
     private void checkMorningBriefing() {
-        LocalTime now = LocalTime.now();
+        LocalTime now = LocalTime.now(clock);
         int hour = now.getHour();
         long current = clock.millis();
 
@@ -258,7 +290,7 @@ public class ProactiveManager {
     // ==================== TIME-BASED REMARKS ====================
 
     private void checkTimeBasedRemarks() {
-        LocalTime now = LocalTime.now();
+        LocalTime now = LocalTime.now(clock);
         int hour = now.getHour();
         long current = clock.millis();
 
@@ -281,96 +313,117 @@ public class ProactiveManager {
 
     // ==================== AUTONOMOUS HEALTH & ROUTINE GUARDIAN ====================
 
+    void checkHealthAndRoutineGuardianForTest() {
+        checkHealthAndRoutineGuardian();
+    }
+
+    private boolean checkHourlyHydrationReminder(LocalDateTime nowDt, long currentMs) {
+        if (nowDt.getMinute() != 0) {
+            return false;
+        }
+        String hourKey = formatHourKey(nowDt);
+        synchronized (hydrationLock) {
+            loadHydrationState();
+            if (hourKey.equals(lastHydrationHourKey)) {
+                return false;
+            }
+            long prev = lastHydrationAlertTime.get();
+            if (prev > 0 && currentMs >= prev && (currentMs - prev) < HYDRATION_GLITCH_FLOOR_MS) {
+                return false;
+            }
+            lastHydrationHourKey = hourKey;
+            lastHydrationAlertTime.set(currentMs);
+            saveHydrationState(currentMs, hourKey);
+        }
+        String hourLabel = nowDt.format(
+                java.time.format.DateTimeFormatter.ofPattern("h:00 a", java.util.Locale.ENGLISH));
+        String voice = "Boss, " + hourLabel + " hydration check: please drink a glass of water.";
+        String tele = "Boss, " + hourLabel + " hydration reminder: konjam thanni kudicheengala? Oru glass thanni kudichittu continue pannunga Boss.";
+        dispatchHealthCare(voice, tele);
+        return true;
+    }
+
     private void checkHealthAndRoutineGuardian() {
-        LocalTime now = LocalTime.now();
-        int hour = now.getHour();
-        int minute = now.getMinute();
-        String today = java.time.LocalDate.now(clock).toString();
+        LocalDateTime nowDt = LocalDateTime.now(clock);
+        int hour = nowDt.getHour();
+        int minute = nowDt.getMinute();
+        String today = nowDt.toLocalDate().toString();
         long currentMs = clock.millis();
 
-        // 1. Morning Wish & Sleep Check (7:00 AM - 9:00 AM)
-        if (hour >= 7 && hour < 9 && !today.equals(lastMorningWishDate)) {
+        // Exact-hour hydration check runs first so top-of-hour (:00) is never skipped or duplicated
+        if (checkHourlyHydrationReminder(nowDt, currentMs)) {
+            return;
+        }
+
+        // 1. Morning Wish & Sleep Check (7:30 AM - 7:45 AM, well away from :00 hydration)
+        if (hour == 7 && minute >= 30 && minute <= 45 && !today.equals(lastMorningWishDate)) {
             lastMorningWishDate = today;
-            String voice = "Good morning, Boss! Did you sleep well last night? Please have a healthy breakfast and drink plenty of water.";
+            String voice = "Good morning, Boss! Did you sleep well last night? Please have a healthy breakfast.";
             String tele = "Good morning, Boss!\n"
                         + "Nethu night olunga thoonguneengala? Hope you are well rested.\n"
-                        + "Kaalaila breakfast saapteengala? Marakkaama thanni kudichittu unga day-ai start pannunga Boss!\n"
+                        + "Kaalaila breakfast time-ku saapidunga Boss!\n"
                         + "System telemetry: All systems nominal.";
             dispatchHealthCare(voice, tele);
             return;
         }
 
-        // 2. Breakfast Care Reminder (9:15 AM - 10:15 AM)
-        if (hour == 9 && minute >= 15 && !today.equals(lastBreakfastDate)) {
+        // 2. Breakfast Care Reminder (9:15 AM - 9:45 AM)
+        if (hour == 9 && minute >= 15 && minute <= 45 && !today.equals(lastBreakfastDate)) {
             lastBreakfastDate = today;
-            String voice = "Boss, did you have your breakfast? Please make sure to eat on time and stay hydrated.";
+            String voice = "Boss, did you have your breakfast? Please make sure to eat on time.";
             String tele = "Boss, breakfast saapteengala?\n"
-                        + "Time-ku saapidunga, skip pannaatheenga. Konjam thanni kudichikonga Boss!";
+                        + "Time-ku saapidunga, skip pannaatheenga Boss!";
             dispatchHealthCare(voice, tele);
             return;
         }
 
-        // 3. Lunch Care Reminder (1:00 PM - 2:30 PM)
-        if ((hour == 13 || (hour == 14 && minute <= 15)) && !today.equals(lastLunchDate)) {
+        // 3. Lunch Care Reminder (1:15 PM - 1:45 PM)
+        if (hour == 13 && minute >= 15 && minute <= 45 && !today.equals(lastLunchDate)) {
             lastLunchDate = today;
-            String voice = "Good afternoon, Boss. It is lunch time. Did you have your lunch and drink water?";
+            String voice = "Good afternoon, Boss. It is lunch time. Did you have your lunch?";
             String tele = "Good afternoon, Boss!\n"
-                        + "Lunch saapteengala? Work-la busy-aa irunthaalum time-ku saapidunga, thanni nalla kudinga Boss!";
+                        + "Lunch saapteengala? Work-la busy-aa irunthaalum time-ku saapidunga Boss!";
             dispatchHealthCare(voice, tele);
             return;
         }
 
-        // 4. Evening Refreshment & Eye Break (5:30 PM - 6:45 PM)
-        if ((hour == 17 && minute >= 30) || (hour == 18 && minute <= 30)) {
+        // 4. Evening Refreshment & Eye Break (5:30 PM - 5:50 PM)
+        if (hour == 17 && minute >= 30 && minute <= 50) {
             if (!today.equals(lastEveningWishDate)) {
                 lastEveningWishDate = today;
-                String voice = "Good evening, Boss. Take a quick refreshment break, have some water or tea, and relax your eyes.";
+                String voice = "Good evening, Boss. Take a quick refreshment break and relax your eyes.";
                 String tele = "Good evening, Boss!\n"
-                            + "Konjam tea allathu water break eduthu, screen-la irunthu kannukku rest kudunga Boss.";
+                            + "Konjam break eduthu, screen-la irunthu kannukku rest kudunga Boss.";
                 dispatchHealthCare(voice, tele);
                 return;
             }
         }
 
-        // 5. Dinner Care Reminder (8:30 PM - 10:00 PM)
-        if ((hour == 20 && minute >= 30) || hour == 21) {
+        // 5. Dinner Care Reminder (8:30 PM - 8:50 PM)
+        if (hour == 20 && minute >= 30 && minute <= 50) {
             if (!today.equals(lastDinnerDate)) {
                 lastDinnerDate = today;
-                String voice = "Good evening, Boss. Dinner time. Did you have your dinner and drink water?";
+                String voice = "Good evening, Boss. Dinner time. Did you have your dinner?";
                 String tele = "Boss, dinner saapteengala?\n"
-                            + "Time-ku saapidunga Boss, night late-aa saapidaatheenga. Thanni nalla kudichikonga!";
+                            + "Time-ku saapidunga Boss, night late-aa saapidaatheenga!";
                 dispatchHealthCare(voice, tele);
                 return;
             }
         }
 
-        // 6. Late Night Sleep & Health Care (11:30 PM - 4:30 AM, persisted max once per 8h night)
-        if (hour >= 23 || hour < 4) {
+        // 6. Late Night Sleep & Health Care (11:30 PM - 11:50 PM or 1:15 AM - 1:45 AM, max once per 8h night)
+        if ((hour == 23 && minute >= 30 && minute <= 50) || (hour == 1 && minute >= 15 && minute <= 45)) {
             loadHydrationState();
             if (!today.equals(lastLateNightCareDate)
                     && (currentMs - lastLateNightCareTime.get() >= LATE_NIGHT_CARE_COOLDOWN)) {
                 lastLateNightCareDate = today;
                 lastLateNightCareTime.set(currentMs);
                 saveLateNightState(currentMs);
-                String voice = "Boss, it is late night. Your health and rest are top priority. Please drink some water and get proper sleep.";
+                String voice = "Boss, it is late night. Your health and rest are top priority. Please get proper sleep.";
                 String tele = "Boss, time romba late aagiduchu!\n"
-                            + "Olunga thoongunga Boss. Continuous-aa muzhikkirathu udambukku nallathilla.\n"
-                            + "Konjam thanni kudichittu ippove thoonga ponga Boss, health romba mukkiyam!";
+                            + "Olunga thoongunga Boss. Continuous-aa muzhikkirathu udambukku nallathilla.";
                 dispatchHealthCare(voice, tele);
                 return;
-            }
-        }
-
-        // 7. Periodic Daytime Water & Hydration Reminder (Every 1 hour between 10:00 AM and 10:00 PM)
-        if (hour >= 10 && hour <= 22) {
-            loadHydrationState();
-            long prev = lastHydrationAlertTime.get();
-            if (currentMs - prev >= HYDRATION_COOLDOWN) {
-                lastHydrationAlertTime.set(currentMs);
-                saveHydrationState(currentMs);
-                String voice = "Boss, hydration check: please drink a glass of water.";
-                String tele = "Boss, hydration reminder: konjam thanni kudicheengala? Oru glass thanni kudichittu continue pannunga Boss.";
-                dispatchHealthCare(voice, tele);
             }
         }
     }
@@ -397,7 +450,7 @@ public class ProactiveManager {
     }
 
     public String getPersonalHealthCareResponse(String userMessage) {
-        LocalTime now = LocalTime.now();
+        LocalTime now = LocalTime.now(clock);
         int hour = now.getHour();
         int minute = now.getMinute();
         String timeStr = String.format("%02d:%02d", hour, minute);
@@ -503,7 +556,7 @@ public class ProactiveManager {
     }
 
     private String buildStartupGreeting(String batteryInfo) {
-        int hour = LocalTime.now().getHour();
+        int hour = LocalTime.now(clock).getHour();
         String timeGreeting;
 
         if (hour >= 5 && hour < 12) {
@@ -555,7 +608,7 @@ public class ProactiveManager {
                 String timeStr = hours > 0 ? hours + " hour(s) and " + remMins + " minutes" : minutes + " minutes";
 
                 String activeWin = actions.getActiveWindowTitle();
-                String remark = "Boss, you have been focused in your workspace for " + timeStr + ". Focused window: " + activeWin + ". May I suggest a brief eye break and hydration? Peak cognitive performance requires periodic rest.";
+                String remark = "Boss, you have been focused in your workspace for " + timeStr + ". Focused window: " + activeWin + ". May I suggest a brief eye break? Peak cognitive performance requires periodic rest.";
                 speakSafely(remark);
             }
         }
