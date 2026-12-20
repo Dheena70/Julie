@@ -236,6 +236,37 @@ public class TelegramOwnerTest {
         check("Long Telegram HTML splits into complete chunks without truncating </html>", true,
                 chunks.size() >= 2 && String.join("", chunks).equals(longHtml) && chunks.get(0).length() <= 3900);
 
+        // Battery 100% full-charge notification + anti-spam + re-arm tests
+        TelegramBot batBot = new TelegramBot("dummy-token");
+        check("Initial 80% charging sample sets baseline cleanly", 0,
+                batBot.evaluateBatterySample(80, true, 1000L).size());
+        var at100 = batBot.evaluateBatterySample(100, true, 46_000L);
+        check("Reaching 100% while charging fires FULL battery alert once", true,
+                at100.size() == 1 && at100.get(0).contains("100%"));
+        check("Staying at 100% while charging does NOT duplicate FULL alert", 0,
+                batBot.evaluateBatterySample(100, true, 91_000L).size());
+        var unplugged = batBot.evaluateBatterySample(100, false, 136_000L);
+        check("Unplugging at 100% sends UNPLUGGED notice", true,
+                unplugged.size() == 1 && unplugged.get(0).contains("Charger Disconnected"));
+        var replugged = batBot.evaluateBatterySample(100, true, 181_000L);
+        check("Re-plugging at 100% sends Charger Connected and 100% Full notice", true,
+                replugged.size() == 2 && replugged.get(0).contains("Charger Connected") && replugged.get(1).contains("100%"));
+
+        // Direct Gmail open + Telegram phone-open inline button checks
+        check("'gmail open pannu' uses direct single-open fast-path", true,
+                TelegramBot.isDirectGmailOpenRequest("gmail open pannu"));
+        check("'tele la gmail open pannu and phone layum open aakanum' uses direct fast-path", true,
+                TelegramBot.isDirectGmailOpenRequest("tele la gmail open pannu and phone layum open aakanum"));
+        check("'gmail open panni enna mail vanthurukku nu paathu sollu' goes to Pro Agent (not fast-path)", false,
+                TelegramBot.isDirectGmailOpenRequest("gmail open panni enna mail vanthurukku nu paathu sollu"));
+        check("'open gmail and check unread mails' goes to Pro Agent", false,
+                TelegramBot.isDirectGmailOpenRequest("open gmail and check unread mails"));
+        String kb = TelegramBot.buildPhoneLinkKeyboardJson("https://mail.google.com/mail/u/0/#inbox", "Open Gmail on Phone");
+        check("Inline phone keyboard contains URL button JSON", true,
+                kb != null && kb.contains("\"inline_keyboard\"") && kb.contains("https://mail.google.com/mail/u/0/#inbox"));
+        check("Localhost URLs are never attached as phone inline buttons", null,
+                TelegramBot.buildPhoneLinkKeyboardJson("http://localhost:5000/water3d.html", "Open"));
+
             System.out.println("Telegram Owner Tests: " + passed + " passed, 0 failed.");
         } finally {
             TelegramBot.setOwnerFileForTest(null);

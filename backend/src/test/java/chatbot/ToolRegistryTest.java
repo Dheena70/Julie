@@ -123,6 +123,21 @@ public class ToolRegistryTest {
             check("open_chrome_profile gates private friend profile via SecurityGuard",
                     privGate.contains("[CONFIRMATION REQUIRED]"));
 
+            // Rapid duplicate Gmail/Chrome launch prevention
+            chatbot.system.ChromeProfileHelper.clearLaunchHistoryForTest();
+            chatbot.system.ChromeProfileHelper.setTestMode(true);
+            String firstGmail = chatbot.system.ChromeProfileHelper.launchChrome("Thala", "https://mail.google.com/mail/u/0/#inbox");
+            String secondGmail = chatbot.system.ChromeProfileHelper.launchChrome("Thala", "https://mail.google.com/mail/u/0/#inbox");
+            check("First Gmail Chrome launch opens normally",
+                    firstGmail.contains("Opened Google Chrome in profile 'Thala'"));
+            check("Second rapid Gmail launch is deduplicated",
+                    secondGmail.contains("skipped duplicate launch"));
+            check("AiClient dedup key normalizes duplicate open_chrome_profile calls",
+                    AiClient.dedupBrowserToolKey("open_chrome_profile", Map.of("profile", "Thala", "url", "https://mail.google.com/"))
+                            .equals(AiClient.dedupBrowserToolKey("open_chrome_profile", Map.of("profile", "thala", "url", "https://mail.google.com/"))));
+            chatbot.system.ChromeProfileHelper.clearLaunchHistoryForTest();
+            chatbot.system.ChromeProfileHelper.setTestMode(false);
+
             String profList = registry.execute("open_chrome_profile", Map.of("profile", "list"), "sess-chrome-1");
             check("open_chrome_profile list shows all roles without emails",
                     profList.contains("Alone") && profList.contains("Thala") && profList.contains("PRIVATE") && !profList.contains("@"));

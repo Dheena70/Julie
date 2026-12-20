@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Resolves and launches Google Chrome profiles cleanly via --profile-directory
@@ -45,8 +46,19 @@ public final class ChromeProfileHelper {
     }
 
     private static volatile Path localStateOverride = null;
+    private static volatile boolean testMode = false;
+    private static final long DEDUP_WINDOW_MS = 15_000L;
+    private static final ConcurrentHashMap<String, Long> RECENT_LAUNCHES = new ConcurrentHashMap<>();
 
     private ChromeProfileHelper() {}
+
+    public static void setTestMode(boolean enabled) {
+        testMode = enabled;
+    }
+
+    public static void clearLaunchHistoryForTest() {
+        RECENT_LAUNCHES.clear();
+    }
 
     public static void setLocalStatePathForTest(Path path) {
         localStateOverride = path;
@@ -221,16 +233,24 @@ public final class ChromeProfileHelper {
                 return "Blocked invalid or unsafe URL: " + candidate;
             }
             finalUrl = candidate;
-            if (finalUrl.contains("mail.google.com")) {
-                cmd.add("--new-window");
-            }
             cmd.add(finalUrl);
         }
 
-        boolean spawned = ShellRunner.spawn(cmd);
+        String dedupKey = res.directory() + "|" + (finalUrl != null ? finalUrl.toLowerCase(Locale.ROOT) : "");
+        long now = System.currentTimeMillis();
+        Long prev = RECENT_LAUNCHES.get(dedupKey);
+        if (prev != null && (now - prev) < DEDUP_WINDOW_MS) {
+            return "Google Chrome is already open in profile '" + res.displayName() + "' (" + res.role()
+                    + ", directory '" + res.directory() + "')"
+                    + (finalUrl != null ? " with URL: " + finalUrl : "")
+                    + " (skipped duplicate launch).";
+        }
+
+        boolean spawned = (testMode || Boolean.getBoolean("jarvis.test")) ? true : ShellRunner.spawn(cmd);
         if (!spawned) {
             return "Failed to launch Google Chrome for profile '" + res.displayName() + "', Boss.";
         }
+        RECENT_LAUNCHES.put(dedupKey, now);
         return "Opened Google Chrome in profile '" + res.displayName() + "' (" + res.role()
                 + ", directory '" + res.directory() + "')"
                 + (finalUrl != null ? " with URL: " + finalUrl : "");

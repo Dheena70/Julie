@@ -68,6 +68,7 @@ public class TelegramBot {
     // Battery monitoring
     private int lastBatteryPercent = -1;
     private boolean lastCharging = false;
+    private boolean fullBatteryNotified = false;
     private long lastAlertTime = 0;
 
     // Test verification hooks
@@ -454,6 +455,46 @@ public class TelegramBot {
                 || lower.equals("/resume") || lower.contains("resume surveillance");
     }
 
+    static boolean isDirectGmailOpenRequest(String lower) {
+        if (lower == null) return false;
+        boolean mentionsMail = lower.contains("gmail") || lower.contains("my mail") || lower.contains("open mail") || lower.contains("mail open");
+        if (!mentionsMail) return false;
+        boolean wantsOpen = lower.contains("open") || lower.contains("launch") || lower.contains("start") || lower.contains("kattu") || lower.contains("kaatu");
+        if (!wantsOpen) return false;
+        // Compound / read / summarize / job-apply requests go to Pro Agent
+        boolean isInspectionOrCompound = lower.contains("check") || lower.contains("read") || lower.contains("unread")
+                || lower.contains("summar") || lower.contains("what") || lower.contains("enna")
+                || lower.contains("paathu") || lower.contains("pathu") || lower.contains("sollu")
+                || lower.contains("search") || lower.contains("find")
+                || lower.contains("job") || lower.contains("apply") || lower.contains("resume")
+                || lower.contains("pavithra") || lower.contains("alone") || lower.contains("safehire")
+                || lower.contains("peral") || lower.contains("mallika") || lower.contains("personal")
+                || lower.contains("friend") || lower.contains("private");
+        return !isInspectionOrCompound;
+    }
+
+    static String buildPhoneLinkKeyboardJson(String url, String buttonLabel) {
+        if (url == null || url.isBlank()) return null;
+        String cleanUrl = url.trim();
+        if (!(cleanUrl.startsWith("https://") || cleanUrl.startsWith("http://"))
+                || cleanUrl.contains("localhost") || cleanUrl.contains("127.0.0.1")) {
+            return null;
+        }
+        String label = (buttonLabel == null || buttonLabel.isBlank()) ? "Open on Phone" : buttonLabel.trim();
+        String escapedLabel = label.replace("\\", "\\\\").replace("\"", "\\\"");
+        String escapedUrl = cleanUrl.replace("\\", "\\\\").replace("\"", "\\\"");
+        return "{\"inline_keyboard\":[[{\"text\":\"" + escapedLabel + "\",\"url\":\"" + escapedUrl + "\"}]]}";
+    }
+
+    static String extractFirstExternalUrl(String text) {
+        if (text == null || text.isBlank()) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("https://[^\\s\\)\\]\"'<>]+").matcher(text);
+        if (m.find()) {
+            return m.group();
+        }
+        return null;
+    }
+
     static String extractAppTargetClean(String trimmedRemainder) {
         if (trimmedRemainder == null) return "";
         return trimmedRemainder
@@ -830,6 +871,20 @@ public class TelegramBot {
             }
         }
 
+        // Fast-path: Direct Gmail Open (1 single Chrome Thala launch + instant phone-open button)
+        if (isDirectGmailOpenRequest(lower)) {
+            String gmailUrl = "https://mail.google.com/mail/u/0/#inbox";
+            chatbot.system.ChromeProfileHelper.Resolution res =
+                    chatbot.system.ChromeProfileHelper.resolveProfile("Thala");
+            chatbot.system.BrowserSessionHelper.recordProfileAndLinks(
+                    TELEGRAM_SESSION_ID, res.displayName(), gmailUrl, null);
+            String launchMsg = chatbot.system.ChromeProfileHelper.launchChrome("Thala", gmailUrl);
+            String replyText = launchMsg + "\n\nTap the button below to open Gmail on your phone too, Boss:";
+            sendMessageWithKeyboard(chatId, replyText,
+                    buildPhoneLinkKeyboardJson(gmailUrl, "Open Gmail on Phone"));
+            return;
+        }
+
         // Fast-path: Specific application open / launch (skip profile/multi-step browser commands -> Pro Agent)
         if ((lower.startsWith("open ") || lower.startsWith("launch ") || lower.startsWith("start ")
                 || lower.endsWith(" open pannu") || lower.contains(" ah open") || lower.contains(" a open"))
@@ -903,7 +958,14 @@ public class TelegramBot {
         if (reply == null || reply.isBlank()) reply = "Done, Sir.";
 
         System.out.println("[Telegram] Replied to " + chatId + " (" + reply.length() + " chars)");
-        sendMessage(chatId, reply);
+        String replyUrl = extractFirstExternalUrl(reply);
+        if (replyUrl != null && replyUrl.contains("mail.google.com")) {
+            sendMessageWithKeyboard(chatId, reply, buildPhoneLinkKeyboardJson(replyUrl, "Open Gmail on Phone"));
+        } else if (replyUrl != null && (lower.contains("phone") || lower.contains("open ") || lower.contains("link"))) {
+            sendMessageWithKeyboard(chatId, reply, buildPhoneLinkKeyboardJson(replyUrl, "Open Link on Phone"));
+        } else {
+            sendMessage(chatId, reply);
+        }
 
         // If a Desktop webpage/code file was created during this turn, send BOTH live rendered screenshot AND downloadable demo file
         boolean sentPreviewPhoto = false;
@@ -1028,6 +1090,51 @@ public class TelegramBot {
         sendMessageWithKeyboard(chatId, text, keyboard);
     }
 
+    java.util.List<String> evaluateBatterySample(int percent, boolean charging, long nowMs) {
+        java.util.List<String> alerts = new java.util.ArrayList<>();
+        if (percent < 0 || percent > 100) {
+            return alerts;
+        }
+        if (lastBatteryPercent >= 35 && percent <= 5) {
+            // Single-sample telemetry glitch guard (cannot drop from >=35% to <=5% in 45s)
+            return alerts;
+        }
+
+        // Low battery alert (only once every 10 minutes)
+        if (percent > 0 && percent <= 20 && !charging && (nowMs - lastAlertTime > 10 * 60 * 1000L)) {
+            alerts.add("[ALERT] *Battery Alert*\n\nSir, laptop battery has dropped to *" + percent + "%*.\nPlease connect the charger.");
+            lastAlertTime = nowMs;
+            System.out.println("[Telegram] Sent low battery alert: " + percent + "%");
+        }
+
+        // Charger connected
+        if (charging && !lastCharging && lastBatteryPercent != -1) {
+            alerts.add("[CHARGING] *Charger Connected*\n\nPower restored, Sir. Battery is now charging (" + percent + "%).");
+        }
+
+        // Charger disconnected
+        if (!charging && lastCharging && lastBatteryPercent != -1) {
+            alerts.add("[UNPLUGGED] *Charger Disconnected*\n\nRunning on battery power (" + percent + "%).");
+        }
+
+        // Full battery (100%) notification once per charge cycle
+        if (!charging || percent <= 95) {
+            fullBatteryNotified = false;
+        } else if (percent == 100 && !fullBatteryNotified) {
+            if (lastBatteryPercent == -1) {
+                fullBatteryNotified = true;
+            } else if (lastBatteryPercent < 100 || !lastCharging) {
+                fullBatteryNotified = true;
+                alerts.add("[FULL] *Battery Fully Charged (100%)*\n\nBoss, laptop battery has reached *100%*. You can unplug the charger now.");
+                System.out.println("[Telegram] Sent full battery alert: 100%");
+            }
+        }
+
+        lastBatteryPercent = percent;
+        lastCharging = charging;
+        return alerts;
+    }
+
     // ==================== PROACTIVE BATTERY MONITOR ====================
     private void batteryMonitorLoop() {
         System.out.println("[Telegram] Battery monitor started.");
@@ -1036,7 +1143,8 @@ public class TelegramBot {
                 Thread.sleep(45_000); // check every 45 seconds
 
                 Long chatId = lastChatId.get();
-                if (chatId == null) continue; // no one has talked to the bot yet
+                long targetChatId = (chatId != null && chatId != 0) ? chatId : getOwnerChatId();
+                if (targetChatId == 0) continue;
 
                 String diag = SystemController.getPowerDiagnostics();
                 int percent = extractBatteryPercent(diag);
@@ -1044,34 +1152,10 @@ public class TelegramBot {
                 if (percent < 0 || percent > 100 || unknownStatus) {
                     continue;
                 }
-                if (lastBatteryPercent >= 35 && percent <= 5) {
-                    // Single-sample telemetry glitch guard (cannot drop from >=35% to <=5% in 45s)
-                    continue;
-                }
                 boolean charging = diag.toLowerCase().contains("online") || diag.toLowerCase().contains("charging");
-
-                long now = System.currentTimeMillis();
-
-                // Low battery alert (only once every 10 minutes)
-                if (percent > 0 && percent <= 20 && !charging && (now - lastAlertTime > 10 * 60 * 1000)) {
-                    String msg = "[ALERT] *Battery Alert*\n\nSir, laptop battery has dropped to *" + percent + "%*.\nPlease connect the charger.";
-                    sendMessage(chatId, msg);
-                    lastAlertTime = now;
-                    System.out.println("[Telegram] Sent low battery alert: " + percent + "%");
+                for (String alert : evaluateBatterySample(percent, charging, System.currentTimeMillis())) {
+                    sendMessage(targetChatId, alert);
                 }
-
-                // Charger connected
-                if (charging && !lastCharging && lastBatteryPercent != -1) {
-                    sendMessage(chatId, "[CHARGING] *Charger Connected*\n\nPower restored, Sir. Battery is now charging (" + percent + "%).");
-                }
-
-                // Charger disconnected
-                if (!charging && lastCharging && lastBatteryPercent != -1) {
-                    sendMessage(chatId, "[UNPLUGGED] *Charger Disconnected*\n\nRunning on battery power (" + percent + "%).");
-                }
-
-                lastBatteryPercent = percent;
-                lastCharging = charging;
 
             } catch (Exception e) {
                 System.err.println("[BatteryMonitor] Error: " + e.getMessage());
@@ -1189,7 +1273,11 @@ public class TelegramBot {
                 // Markdown formatting parse failure fallback: send as clean plain text without parse_mode
                 StringBuilder plainJson = new StringBuilder();
                 plainJson.append("{\"chat_id\":").append(chatId)
-                         .append(",\"text\":\"").append(escaped).append("\"}");
+                         .append(",\"text\":\"").append(escaped).append("\"");
+                if (replyMarkupJson != null) {
+                    plainJson.append(",\"reply_markup\":").append(replyMarkupJson.trim());
+                }
+                plainJson.append("}");
                 HttpRequest fallbackReq = HttpRequest.newBuilder()
                         .uri(URI.create(TELEGRAM_API + token + "/sendMessage"))
                         .header("Content-Type", "application/json")

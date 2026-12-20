@@ -65,6 +65,7 @@ public class ProactiveManager {
     // Charger status tracking
     private int lastBatteryPercent = -1;
     private boolean lastCharging = false;
+    private boolean fullBatteryNotified = false;
 
     // Daily health and routine date trackers (e.g. "2026-10-12")
     private volatile String lastBreakfastDate = "";
@@ -545,6 +546,19 @@ public class ProactiveManager {
             if (!charging && lastCharging && lastBatteryPercent != -1) {
                 speakSafely("Charger disconnected. Running on battery power.");
                 System.out.println("[Proactive] Charger disconnected alert spoken.");
+            }
+
+            // Full battery (100%) notification once per charge cycle
+            if (!charging || percent <= 95) {
+                fullBatteryNotified = false;
+            } else if (percent == 100 && !fullBatteryNotified) {
+                if (lastBatteryPercent == -1) {
+                    fullBatteryNotified = true;
+                } else if (lastBatteryPercent < 100 || !lastCharging) {
+                    fullBatteryNotified = true;
+                    speakSafely("Battery has reached 100 percent, Boss. You may unplug the charger.");
+                    System.out.println("[Proactive] Full battery alert spoken: 100%");
+                }
             }
 
             lastBatteryPercent = percent;

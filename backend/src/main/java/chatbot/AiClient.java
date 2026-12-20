@@ -423,6 +423,7 @@ public class AiClient {
         messages.add(firstUser);
 
         JsonArray tools = buildAnthropicToolsArray();
+        Set<String> openedInTurn = new java.util.HashSet<>();
 
         for (int step = 0; step < MAX_AGENT_STEPS; step++) {
             JsonObject body = new JsonObject();
@@ -457,8 +458,7 @@ public class AiClient {
                         + chatbot.system.SecretFilter.mask(argsJson));
                 Map<String, String> args = parseSimpleArgs(argsJson);
                 executedTools[0]++;
-                String toolResult = chatbot.system.SecretFilter.mask(
-                        ToolRegistry.getInstance().execute(toolName, args, sessionId));
+                String toolResult = executeAgentToolOnce(toolName, args, sessionId, openedInTurn);
                 System.out.println("[Agent:Claude] Tool result: " + toolResult);
 
                 if (toolResult != null && toolResult.contains("[HUMAN-IN-THE-LOOP SECURITY ALERT]")) {
@@ -640,6 +640,7 @@ public class AiClient {
         messages.add(firstUser);
 
         JsonArray tools = buildOpenAiToolsArray();
+        Set<String> openedInTurn = new java.util.HashSet<>();
 
         for (int step = 0; step < MAX_AGENT_STEPS; step++) {
             JsonObject body = new JsonObject();
@@ -669,8 +670,7 @@ public class AiClient {
                         + chatbot.system.SecretFilter.mask(argsJson));
                 Map<String, String> args = parseSimpleArgs(argsJson);
                 executedTools[0]++;
-                String toolResult = chatbot.system.SecretFilter.mask(
-                        ToolRegistry.getInstance().execute(toolName, args, sessionId));
+                String toolResult = executeAgentToolOnce(toolName, args, sessionId, openedInTurn);
                 System.out.println("[Agent:OpenAI] Tool result: " + toolResult);
 
                 if (toolResult != null && toolResult.contains("[HUMAN-IN-THE-LOOP SECURITY ALERT]")) {
@@ -811,6 +811,7 @@ public class AiClient {
 
         String toolsJson = buildToolsJson();
         String systemInstruction = "{\"parts\":[{\"text\":\"" + escapeJson(systemPrompt) + "\"}]}";
+        Set<String> openedInTurn = new java.util.HashSet<>();
 
         for (int step = 0; step < MAX_AGENT_STEPS; step++) {
             String requestBody = "{"
@@ -839,8 +840,7 @@ public class AiClient {
                     + chatbot.system.SecretFilter.mask(argsJson));
             Map<String, String> args = parseSimpleArgs(argsJson);
             executedTools[0]++;
-            String toolResult = chatbot.system.SecretFilter.mask(
-                    ToolRegistry.getInstance().execute(toolName, args, sessionId));
+            String toolResult = executeAgentToolOnce(toolName, args, sessionId, openedInTurn);
             System.out.println("[Agent:Gemini] Tool result: " + toolResult);
 
             if (toolResult != null && toolResult.contains("[HUMAN-IN-THE-LOOP SECURITY ALERT]")) {
@@ -1141,6 +1141,34 @@ public class AiClient {
             }
         }
         return "{}";
+    }
+
+    static String dedupBrowserToolKey(String toolName, Map<String, String> args) {
+        if (toolName == null || args == null) return null;
+        if ("open_chrome_profile".equals(toolName)) {
+            String p = args.getOrDefault("profile", "alone").trim().toLowerCase(Locale.ROOT);
+            String u = args.getOrDefault("url", "").trim().toLowerCase(Locale.ROOT);
+            if ("list".equals(p)) return null;
+            return "open_chrome|" + p + "|" + u;
+        }
+        if ("open_app".equals(toolName)) {
+            String app = args.getOrDefault("app_name", "").trim().toLowerCase(Locale.ROOT);
+            String p = args.getOrDefault("profile", "").trim().toLowerCase(Locale.ROOT);
+            return "open_app|" + app + "|" + p;
+        }
+        if ("open_search_link".equals(toolName)) {
+            return "open_link|" + args.getOrDefault("index", "") + "|" + args.getOrDefault("match", "").trim().toLowerCase(Locale.ROOT);
+        }
+        return null;
+    }
+
+    private String executeAgentToolOnce(String toolName, Map<String, String> args, String sessionId, Set<String> openedInTurn) {
+        String key = dedupBrowserToolKey(toolName, args);
+        if (key != null && !openedInTurn.add(key)) {
+            return "Already opened cleanly once in this turn (" + toolName + "). Do not launch it again; proceed to reply or next distinct action.";
+        }
+        return chatbot.system.SecretFilter.mask(
+                ToolRegistry.getInstance().execute(toolName, args, sessionId));
     }
 
     /** Argument parser using Gson for flat string or primitive values. */
