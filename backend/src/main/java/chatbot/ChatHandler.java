@@ -142,37 +142,48 @@ public class ChatHandler implements HttpHandler {
             boolean needsAi = (!attachments.isEmpty() || "fallback".equals(result.intent) || "joke".equals(result.intent) || !ChatEngine.isConfident(result) || isVisionRequest || isWebcamRequest)
                     && !"jarvis_video_edit".equals(result.intent)
                     && !"jarvis_generate_image".equals(result.intent)
-                    && !"jarvis_3d_water".equals(result.intent)
-                    && aiClient != null && aiClient.isConfigured();
+                    && !"jarvis_3d_water".equals(result.intent);
 
             if (needsAi) {
-                try {
-                    List<AiClient.Turn> history = getHistory(sessionId);
+                if (aiClient != null && aiClient.isConfigured()) {
+                    try {
+                        List<AiClient.Turn> history = getHistory(sessionId);
 
-                    if (attachments == null || attachments.isEmpty()) {
-                        System.out.println("[Jarvis] Using Pro Agent (tool-calling mode)");
-                        reply = aiClient.askWithTools(message, history, sessionId);
-                        intent = "ai_agent";
-                    } else {
-                        System.out.println("[Jarvis] Using multimodal vision path");
-                        String visionPrompt = message;
-                        if (isVisionRequest) {
-                            visionPrompt = message + "\n\n(You are seeing a live screenshot of the user's screen right now. Answer based on what is visible.)";
-                        } else if (isWebcamRequest) {
-                            visionPrompt = message + "\n\n(You are seeing a live photo taken from the user's laptop webcam right now. Describe clearly who or what you see. Be natural and helpful like Jarvis.)";
+                        if (attachments == null || attachments.isEmpty()) {
+                            System.out.println("[Jarvis] Using Pro Agent (tool-calling mode)");
+                            reply = aiClient.askWithTools(message, history, sessionId);
+                            intent = "ai_agent";
+                            if (chatbot.chat.OfflineAssistant.isOfflineStatusReply(reply)) {
+                                reply = chatbot.chat.OfflineAssistant.answerOffline(
+                                        message, result, engine != null ? engine.getActions() : null, null);
+                                intent = "offline_fallback";
+                            }
+                        } else {
+                            System.out.println("[Jarvis] Using multimodal vision path");
+                            String visionPrompt = message;
+                            if (isVisionRequest) {
+                                visionPrompt = message + "\n\n(You are seeing a live screenshot of the user's screen right now. Answer based on what is visible.)";
+                            } else if (isWebcamRequest) {
+                                visionPrompt = message + "\n\n(You are seeing a live photo taken from the user's laptop webcam right now. Describe clearly who or what you see. Be natural and helpful like Jarvis.)";
+                            }
+                            reply = aiClient.ask(visionPrompt, history, attachments);
+                            intent = isWebcamRequest ? "vision_webcam" : "vision_screen";
                         }
-                        reply = aiClient.ask(visionPrompt, history, attachments);
-                        intent = isWebcamRequest ? "vision_webcam" : "vision_screen";
+                    } catch (Exception e) {
+                        System.err.println("AI / Agent failed (switching to offline fallback): " + e.getMessage());
+                        if (attachments != null && !attachments.isEmpty()) {
+                            reply = "I received your attached file (" + attachments.get(0).name
+                                    + "), Boss, but network/AI is unavailable right now: " + e.getMessage();
+                        } else {
+                            reply = chatbot.chat.OfflineAssistant.answerOffline(
+                                    message, result, engine != null ? engine.getActions() : null, e);
+                            intent = "offline_fallback";
+                        }
                     }
-                } catch (Exception e) {
-                    System.err.println("AI / Agent failed: " + e.getMessage());
-                    e.printStackTrace();
-                    if (attachments != null && !attachments.isEmpty()) {
-                        reply = "I received your attached file (" + attachments.get(0).name 
-                                + "), Sir, but encountered an issue: " + e.getMessage();
-                    } else {
-                        reply = "Sorry Sir, I faced a temporary issue while processing your request.";
-                    }
+                } else if (attachments == null || attachments.isEmpty()) {
+                    reply = chatbot.chat.OfflineAssistant.answerOffline(
+                            message, result, engine != null ? engine.getActions() : null, null);
+                    intent = "offline_fallback";
                 }
             }
 
@@ -399,27 +410,35 @@ public class ChatHandler implements HttpHandler {
             String reply = result.reply;
             String intent = result.intent;
 
-            boolean needsAi = ("fallback".equals(result.intent) 
-                    || "joke".equals(result.intent) 
+            boolean needsAi = ("fallback".equals(result.intent)
+                    || "joke".equals(result.intent)
                     || !ChatEngine.isConfident(result))
                     && !"jarvis_video_edit".equals(result.intent)
-                    && !"jarvis_generate_image".equals(result.intent)
-                    && aiClient != null && aiClient.isConfigured();
+                    && !"jarvis_generate_image".equals(result.intent);
 
             if (needsAi) {
-                List<AiClient.Turn> history = getHistory(sessionId);
+                if (aiClient != null && aiClient.isConfigured()) {
+                    List<AiClient.Turn> history = getHistory(sessionId);
 
-                System.out.println("[Jarvis] Using Pro Agent (tool-calling mode)");
-                try {
-                    reply = aiClient.askWithTools(message, history, sessionId);
-                } catch (Exception aiEx) {
-                    if (aiEx.getMessage() != null && aiEx.getMessage().contains("429")) {
-                        reply = "Gemini AI rate limit reached right now, Boss — please wait 30 seconds and try again.";
-                    } else {
-                        reply = "Sorry Boss, AI request timed out or hit an error: " + aiEx.getMessage();
+                    System.out.println("[Jarvis] Using Pro Agent (tool-calling mode)");
+                    try {
+                        reply = aiClient.askWithTools(message, history, sessionId);
+                        intent = "ai_agent";
+                        if (chatbot.chat.OfflineAssistant.isOfflineStatusReply(reply)) {
+                            reply = chatbot.chat.OfflineAssistant.answerOffline(
+                                    message, result, engine != null ? engine.getActions() : null, null);
+                            intent = "offline_fallback";
+                        }
+                    } catch (Exception aiEx) {
+                        reply = chatbot.chat.OfflineAssistant.answerOffline(
+                                message, result, engine != null ? engine.getActions() : null, aiEx);
+                        intent = "offline_fallback";
                     }
+                } else {
+                    reply = chatbot.chat.OfflineAssistant.answerOffline(
+                            message, result, engine != null ? engine.getActions() : null, null);
+                    intent = "offline_fallback";
                 }
-                intent = "ai_agent";
             }
 
             recordTurn(sessionId, message, reply);

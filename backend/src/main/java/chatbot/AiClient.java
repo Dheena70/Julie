@@ -336,6 +336,9 @@ public class AiClient {
                 throw ie;
             } catch (Exception e) {
                 if (isRateLimitError(e)) sawRateLimit = true;
+                if (chatbot.chat.OfflineAssistant.isNetworkUnavailableError(e)) {
+                    throw (e instanceof IOException io) ? io : new IOException(e.getMessage(), e);
+                }
                 System.err.println("[AiClient] Agent provider " + provider + " failed (toolsExecuted="
                         + executedTools[0] + "): " + e.getMessage());
                 if (executedTools[0] > 0) {
@@ -898,6 +901,9 @@ public class AiClient {
                 throw ie;
             } catch (Exception e) {
                 lastException = e;
+                if (chatbot.chat.OfflineAssistant.isNetworkUnavailableError(e)) {
+                    break;
+                }
             }
         }
         if (sawRateLimit) throw new IOException("HTTP 429 RATE_LIMIT");
@@ -932,10 +938,16 @@ public class AiClient {
             } catch (Exception e) {
                 System.err.println("[AiClient:Gemini] Model " + model + " error: " + e.getMessage());
                 lastException = e;
+                if (chatbot.chat.OfflineAssistant.isNetworkUnavailableError(e)) {
+                    break;
+                }
             }
         }
         if (sawRateLimit) {
             throw new IOException("HTTP 429 RATE_LIMIT");
+        }
+        if (lastException != null && chatbot.chat.OfflineAssistant.isNetworkUnavailableError(lastException)) {
+            throw (lastException instanceof IOException io) ? io : new IOException(lastException.getMessage(), lastException);
         }
         if (lastException != null) lastException.printStackTrace();
         return null;

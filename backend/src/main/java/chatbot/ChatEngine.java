@@ -289,7 +289,7 @@ public class ChatEngine {
     public static final double LOW_CONFIDENCE_THRESHOLD = 0.34;
 
     private final SystemActions actions;
-    private final Clock clock;
+    private final Clock clock; public SystemActions getActions() { return actions; }
 
     public ChatEngine(String csvPath) throws IOException {
         this(csvPath, new RealSystemActions(), Clock.systemDefaultZone());

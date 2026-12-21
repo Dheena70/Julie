@@ -38,6 +38,7 @@ public class SecurityAndMemoryTest {
             testSecurityHandlersFailClosed();
             testPinLogPrivacy(tempDir);
             testExactHourlyHydration(tempDir);
+            testOfflineAssistant();
         } finally {
             MemoryVault.getInstance().setVaultFile(null);
             SecurityGuard.getInstance().setAuditLogFile(null);
@@ -330,5 +331,28 @@ public class SecurityAndMemoryTest {
             ProactiveManager.setHydrationStateFileForTest(null);
             pm.setClock(java.time.Clock.systemDefaultZone());
         }
+    }
+
+    private static void testOfflineAssistant() {
+        check("Detects UnknownHostException as network unavailable", true,
+                chatbot.chat.OfflineAssistant.isNetworkUnavailableError(
+                        new java.net.UnknownHostException("generativelanguage.googleapis.com")));
+        check("Detects ConnectException as network unavailable", true,
+                chatbot.chat.OfflineAssistant.isNetworkUnavailableError(
+                        new java.net.ConnectException("Connection refused")));
+
+        FakeSystemActions fake = new FakeSystemActions();
+        String mathReply = chatbot.chat.OfflineAssistant.answerOffline(
+                "what is 25 * 4 + 10", null, fake, new java.net.UnknownHostException("offline"));
+        check("Computes arithmetic offline", true, mathReply.contains("110"));
+
+        String statusReply = chatbot.chat.OfflineAssistant.answerOffline(
+                "internet illa offline mode status", null, fake, null);
+        check("Explains offline mode status cleanly", true, statusReply.contains("Offline Mode Active"));
+
+        String fallbackReply = chatbot.chat.OfflineAssistant.answerOffline(
+                "explain quantum mechanics", null, fake, new java.net.ConnectException("Connection timed out"));
+        check("Never leaks raw exception on offline fallback", true,
+                fallbackReply.contains("[Offline Mode]") && !fallbackReply.contains("ConnectException"));
     }
 }
