@@ -339,6 +339,10 @@ public class TelegramBot {
                     return;
                 }
             }
+            if (isDirectGmailOpenRequest(lowerT)) {
+                handleDirectGmailOpen(chatId, lowerT);
+                return;
+            }
 
             // 4. Process with full Jarvis brain
             sendChatAction(chatId, "typing");
@@ -493,6 +497,38 @@ public class TelegramBot {
             return m.group();
         }
         return null;
+    }
+
+    private void handleDirectGmailOpen(long chatId, String lower) {
+        String gmailUrl = "https://mail.google.com/mail/u/0/#inbox";
+        boolean phoneOnly = lower.contains("phone only")
+                || lower.contains("only phone")
+                || lower.contains("phone la mattum")
+                || lower.contains("phone-la mattum");
+
+        StringBuilder replyText = new StringBuilder();
+        if (!phoneOnly) {
+            chatbot.system.ChromeProfileHelper.Resolution res =
+                    chatbot.system.ChromeProfileHelper.resolveProfile("Thala");
+            chatbot.system.BrowserSessionHelper.recordProfileAndLinks(
+                    TELEGRAM_SESSION_ID, res.displayName(), gmailUrl, null);
+            String launchMsg = chatbot.system.ChromeProfileHelper.launchChrome("Thala", gmailUrl);
+            replyText.append(launchMsg);
+        }
+
+        if (chatbot.system.PhoneBridgeHelper.isConfigured()) {
+            chatbot.system.PhoneBridgeHelper.PhoneTriggerResult phoneRes =
+                    chatbot.system.PhoneBridgeHelper.triggerPhoneAction("julie_open_gmail");
+            if (replyText.length() > 0) replyText.append("\n\n");
+            replyText.append("Phone: ").append(phoneRes.message());
+        } else if (replyText.length() > 0) {
+            replyText.append("\n\nTap below to open Gmail on your phone too, Boss:");
+        } else {
+            replyText.append("Tap below to open Gmail on your phone, Boss:");
+        }
+
+        sendMessageWithKeyboard(chatId, replyText.toString(),
+                buildPhoneLinkKeyboardJson(gmailUrl, "Open Gmail on Phone"));
     }
 
     static String extractAppTargetClean(String trimmedRemainder) {
@@ -873,35 +909,7 @@ public class TelegramBot {
 
         // Fast-path: Direct Gmail Open (1 single Chrome Thala launch + MacroDroid automatic phone launch)
         if (isDirectGmailOpenRequest(lower)) {
-            String gmailUrl = "https://mail.google.com/mail/u/0/#inbox";
-            boolean phoneOnly = lower.contains("phone only")
-                    || lower.contains("only phone")
-                    || lower.contains("phone la mattum")
-                    || lower.contains("phone-la mattum");
-
-            StringBuilder replyText = new StringBuilder();
-            if (!phoneOnly) {
-                chatbot.system.ChromeProfileHelper.Resolution res =
-                        chatbot.system.ChromeProfileHelper.resolveProfile("Thala");
-                chatbot.system.BrowserSessionHelper.recordProfileAndLinks(
-                        TELEGRAM_SESSION_ID, res.displayName(), gmailUrl, null);
-                String launchMsg = chatbot.system.ChromeProfileHelper.launchChrome("Thala", gmailUrl);
-                replyText.append(launchMsg);
-            }
-
-            if (chatbot.system.PhoneBridgeHelper.isConfigured()) {
-                chatbot.system.PhoneBridgeHelper.PhoneTriggerResult phoneRes =
-                        chatbot.system.PhoneBridgeHelper.triggerPhoneAction("julie_open_gmail");
-                if (replyText.length() > 0) replyText.append("\n\n");
-                replyText.append("Phone: ").append(phoneRes.message());
-            } else if (replyText.length() > 0) {
-                replyText.append("\n\nTap below to open Gmail on your phone too, Boss:");
-            } else {
-                replyText.append("Tap below to open Gmail on your phone, Boss:");
-            }
-
-            sendMessageWithKeyboard(chatId, replyText.toString(),
-                    buildPhoneLinkKeyboardJson(gmailUrl, "Open Gmail on Phone"));
+            handleDirectGmailOpen(chatId, lower);
             return;
         }
 
