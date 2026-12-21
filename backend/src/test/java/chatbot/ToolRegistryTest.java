@@ -252,9 +252,37 @@ public class ToolRegistryTest {
             check("save_desktop_file blocks executable extensions like .bat",
                     blockedBat.contains("Refused"));
 
+            // 7. MacroDroid phone bridge webhook validation, UUID privacy, and dedup
+            Path phoneWebhook = tempDir.resolve("phone_webhook.txt");
+            Files.writeString(phoneWebhook, "https://trigger.macrodroid.com/11111111-2222-3333-4444-555555555555/julie_open_gmail");
+            chatbot.system.PhoneBridgeHelper.setWebhookFileForTest(phoneWebhook);
+            chatbot.system.PhoneBridgeHelper.setTestModeForTest(true);
+            chatbot.system.PhoneBridgeHelper.clearHistoryForTest();
+            check("PhoneBridgeHelper resolves MacroDroid base URL",
+                    "https://trigger.macrodroid.com/11111111-2222-3333-4444-555555555555"
+                            .equals(chatbot.system.PhoneBridgeHelper.resolveBaseUrl()));
+            check("PhoneBridgeHelper maps gmail to julie_open_gmail",
+                    "julie_open_gmail".equals(chatbot.system.PhoneBridgeHelper.resolveTriggerName("gmail")));
+            String phoneToolOut1 = registry.execute("open_on_phone", Map.of("action", "gmail"), "sess-phone-1");
+            String phoneToolOut2 = registry.execute("open_on_phone", Map.of("action", "gmail"), "sess-phone-1");
+            check("open_on_phone executes without leaking device UUID",
+                    phoneToolOut1.contains("julie_open_gmail") && !phoneToolOut1.contains("11111111-2222"));
+            check("Second rapid open_on_phone call deduplicates cleanly",
+                    phoneToolOut2.contains("skipped duplicate"));
+
+            Files.writeString(phoneWebhook, "https://evil.example.com/hook");
+            check("PhoneBridgeHelper rejects non-MacroDroid hosts",
+                    null == chatbot.system.PhoneBridgeHelper.resolveBaseUrl());
+            chatbot.system.PhoneBridgeHelper.clearHistoryForTest();
+            chatbot.system.PhoneBridgeHelper.setTestModeForTest(false);
+            chatbot.system.PhoneBridgeHelper.setWebhookFileForTest(null);
+
             chatbot.system.BrowserSessionHelper.clearSessionForTest("sess-browser-1");
         } finally {
             chatbot.system.UserFileHelper.pollLastCreatedFile();
+            chatbot.system.PhoneBridgeHelper.clearHistoryForTest();
+            chatbot.system.PhoneBridgeHelper.setTestModeForTest(false);
+            chatbot.system.PhoneBridgeHelper.setWebhookFileForTest(null);
             chatbot.system.UserFileHelper.setUserRootsForTest(null);
             chatbot.system.BrowserSessionHelper.setTestMode(false);
             chatbot.system.ChromeProfileHelper.setLocalStatePathForTest(null);

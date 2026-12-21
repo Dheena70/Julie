@@ -1313,6 +1313,32 @@ public class ToolRegistry {
                 args.getOrDefault("content", "")
             )
         ));
+
+        // 48. Launch / Trigger Action on Boss's Android Phone via MacroDroid Webhook
+        register(new Tool(
+            "open_on_phone",
+            "Trigger an app launch or URL action on the user's Android phone automatically via the configured MacroDroid cloud webhook (e.g. action='gmail' or 'julie_open_gmail').",
+            """
+            {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "type": "string",
+                  "description": "App or trigger name on phone, e.g. 'gmail' (maps to 'julie_open_gmail') or another configured MacroDroid trigger identifier"
+                },
+                "url": {
+                  "type": "string",
+                  "description": "Optional https:// URL parameter to pass along if the MacroDroid trigger reads ?url=..."
+                }
+              },
+              "required": ["action"]
+            }
+            """,
+            args -> chatbot.system.PhoneBridgeHelper.triggerPhoneAction(
+                args.getOrDefault("action", "gmail"),
+                args.getOrDefault("url", "")
+            ).message()
+        ));
     }
 
     private static String resolveResumeOrDocPath(String pathArg) {
