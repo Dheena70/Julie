@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Julie" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#00E5FF</item>
+        <item name="colorOnPrimary">#04131A</item>
+        <item name="colorSecondary">#FFB300</item>
+        <item name="android:windowBackground">#060B14</item>
+        <item name="android:statusBarColor">#060B14</item>
+        <item name="android:navigationBarColor">#060B14</item>
+    </style>
+
+    <style name="Theme.Julie.Overlay" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">#99040911</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+    </style>
+</resources>

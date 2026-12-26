@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#060B14"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="JULIE"
+            android:textColor="#00E5FF"
+            android:textSize="24sp"
+            android:textStyle="bold"
+            android:letterSpacing="0.22" />
+
+        <TextView
+            android:id="@+id/tvSubtitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Standalone Mobile &amp; Voice Assistant"
+            android:textColor="#8AA3B8"
+            android:textSize="13sp" />
+
+        <com.dheena.julie.ui.JulieOrbView
+            android:id="@+id/mainOrb"
+            android:layout_width="180dp"
+            android:layout_height="180dp"
+            android:layout_marginTop="16dp" />
+
+        <TextView
+            android:id="@+id/tvMainState"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Tap the orb to speak, Boss"
+            android:textColor="#00E5FF"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:background="#0E1726"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:id="@+id/tvMainTranscript"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="You: -"
+                android:textColor="#8AA3B8"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/tvMainReply"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="At your service, Boss. Say 'open gmail', 'set alarm 7 am', 'flashlight on', or ask anything."
+                android:textColor="#FFFFFF"
+                android:textSize="15sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/etCommand"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:background="#101B2D"
+                android:hint="Type a command (e.g. open gmail)..."
+                android:imeOptions="actionSend"
+                android:inputType="text"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#5E768E"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btnSend"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:layout_marginStart="8dp"
+                android:text="Run" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:background="#0E1726"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <Button
+                android:id="@+id/btnDefaultAssistant"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Set Julie as Phone Default Assistant (Power Hold)" />
+
+            <Button
+                android:id="@+id/btnApiKey"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Configure Gemini API Key (Encrypted)" />
+
+            <Switch
+                android:id="@+id/swHydration"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="Exact Hourly (:00) Hydration Alerts"
+                android:textColor="#D9E6F2" />
+
+            <Switch
+                android:id="@+id/swHotword"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Hands-Free 'Hey Julie' (Screen ON)"
+                android:textColor="#D9E6F2" />
+
+            <Switch
+                android:id="@+id/swTts"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Speak Replies Aloud (Voice TTS)"
+                android:textColor="#D9E6F2" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>
